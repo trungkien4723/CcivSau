@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx="35%" cy="22%" r="85%">
+      <stop offset="0" stop-color="#1a2d3d"/>
+      <stop offset="1" stop-color="#081018"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff2c0"/>
+      <stop offset="0.45" stop-color="#e8c35a"/>
+      <stop offset="1" stop-color="#a77e2b"/>
+    </linearGradient>
+    <linearGradient id="tower" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#dbe9f2"/>
+      <stop offset="1" stop-color="#7fa0b5"/>
+    </linearGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="7" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <circle cx="256" cy="238" r="152" fill="#e8c35a" opacity="0.08"/>
+  <path d="M256 84 L404 170 L404 342 L256 428 L108 342 L108 170 Z" fill="#0e1a24" stroke="url(#gold)" stroke-width="14" stroke-linejoin="round"/>
+  <path d="M256 112 L380 184 L380 328 L256 400 L132 328 L132 184 Z" fill="none" stroke="#e8c35a" stroke-width="3" opacity="0.45" stroke-linejoin="round"/>
+  <g filter="url(#glow)">
+    <circle cx="256" cy="196" r="34" fill="url(#gold)" opacity="0.95"/>
+    <path d="M196 340 L196 270 L216 270 L216 250 L236 250 L236 270 L256 270 L256 226 L276 226 L276 270 L296 270 L296 250 L316 250 L316 270 L336 270 L336 340 Z" fill="url(#tower)"/>
+    <rect x="180" y="340" width="172" height="16" rx="5" fill="url(#gold)"/>
+    <path d="M166 372 L366 372" stroke="#e8c35a" stroke-width="7" stroke-linecap="round" opacity="0.7"/>
+  </g>
+  <g fill="#0c1620">
+    <rect x="208" y="288" width="12" height="20" rx="2"/>
+    <rect x="230" y="288" width="12" height="20" rx="2"/>
+    <rect x="268" y="288" width="12" height="20" rx="2"/>
+    <rect x="290" y="288" width="12" height="20" rx="2"/>
+    <rect x="246" y="306" width="20" height="34" rx="3"/>
+  </g>
+  <g stroke="#e8c35a" stroke-width="5" stroke-linecap="round" opacity="0.85">
+    <path d="M146 232 L128 244"/>
+    <path d="M366 232 L384 244"/>
+    <path d="M256 92 L256 74"/>
+  </g>
+</svg>
