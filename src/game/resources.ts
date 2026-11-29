@@ -1,0 +1,190 @@
+import type { Civ, GameState, UnitDef } from './types';
+import { RESOURCE_BY_ID, resourceImprovementForTile } from './data/terrain';
+import { UNIT_BY_ID } from './data/units';
+import { gameSpeedCostMultiplier } from './speed';
+import { cityBuildingIsPillaged } from './yields';
+import { getSuzerain, hasSuzerainBonus } from './mods';
+import { hasAmaniCityStatePromotion, hasGovernorPromotion } from './governors';
+import { WONDER_BY_ID } from './data/wonders';
+import { goldenAgeDedicationApplies } from './dedications';
+import { hasActiveGovernment } from './government';
+import { recordUnitFuelCO2 } from './climate';
+import { gameHasExpansion, rulesetIncludes } from './ruleset';
+import { DISTRICT_BY_ID } from './data/districts';
+
+// Ordu replaces the Stable and contributes the same stockpile capacity.
+const STOCKPILE_BUILDINGS = new Set(['barracks', 'stable', 'armory', 'militaryAcademy', 'ordu']);
+
+export function strategicResourceStockpileCap(state: GameState, civ: Civ): number {
+  const buildings = new Set<string>();
+  for (const city of state.cities) {
+    if (city.owner !== civ.id) continue;
+    for (const id of city.buildings) if (STOCKPILE_BUILDINGS.has(id) && !cityBuildingIsPillaged(city, id)) buildings.add(`${city.id}:${id}`);
+  }
+  for (const tile of state.tiles) {
+    if (tile.owner !== civ.id || !tile.district?.complete) continue;
+    for (const id of tile.district.buildings) {
+      if (STOCKPILE_BUILDINGS.has(id) && !tile.district.pillagedBuildings?.includes(id)) {
+        buildings.add(`${tile.cityId ?? `${tile.q},${tile.r}`}:${id}`);
+      }
+    }
+  }
+  return 50 + buildings.size * 10;
+}
+
+export function addStrategicResource(state: GameState, civ: Civ, resourceId: string, amount: number): number {
+  const resource = RESOURCE_BY_ID[resourceId];
+  if (resource?.kind !== 'strategic' || amount <= 0) return 0;
+  const cap = strategicResourceStockpileCap(state, civ);
+  const current = civ.strategicStockpile[resourceId] ?? 0;
+  const added = Math.min(amount, Math.max(0, cap - current));
+  civ.strategicStockpile[resourceId] = current + added;
+  return added;
+}
+
+export function unitStrategicResourceCost(state: GameState, unit: UnitDef, cityId?: number, formationSize = 1): number {
+  if (unit.resourceRequiredRuleset && !rulesetIncludes(state, unit.resourceRequiredRuleset)) return 0;
+  // Vanilla and Rise & Fall do not consume strategic resources to train or
+  // upgrade units; those profiles use improved-copy access instead.
+  if (!gameHasExpansion(state, 'gatheringStorm')) return 0;
+  if (!unit.resource) return 0;
+  const cost = (unit.resourceCost ?? 0) * formationSize * gameSpeedCostMultiplier(state.gameSpeed);
+  const discount = cityId !== undefined && hasGovernorPromotion(state, cityId, 'magnus', 'blackMarketeer') ? 80 : 0;
+  return Math.round(cost * (1 - discount / 100));
+}
+
+export function canAffordUnitResource(state: GameState, civ: Civ, unit: UnitDef, cityId?: number, formationSize = 1): boolean {
+  if (unit.resourceRequiredRuleset && !rulesetIncludes(state, unit.resourceRequiredRuleset)) return true;
+  if (!unit.resource) return true;
+  if (!gameHasExpansion(state, 'gatheringStorm')) {
+    const copies = strategicResourceAccessCount(state, civ, unit.resource);
+    if (copies >= 2) return true;
+    if (copies < 1 || cityId === undefined) return false;
+    const requiredDistrict = unit.domain === 'sea' ? 'harbor'
+      : unit.district === 'aerodrome' ? 'aerodrome' : 'encampment';
+    const city = state.cities.find((candidate) => candidate.id === cityId && candidate.owner === civ.id);
+    if (!city) return false;
+    return state.tiles.some((tile) => tile.cityId === city.id && tile.district?.complete && !tile.district.pillaged &&
+      (tile.district.type === requiredDistrict || DISTRICT_BY_ID[tile.district.type]?.replaces === requiredDistrict));
+  }
+  return (civ.strategicStockpile[unit.resource] ?? 0) >= unitStrategicResourceCost(state, unit, cityId, formationSize);
+}
+
+/** Unit upgrades need resource access, but the Base/R&F district production gate does not apply. */
+export function hasUnitUpgradeResourceAccess(state: GameState, civ: Civ, unit: UnitDef): boolean {
+  if (unit.resourceRequiredRuleset && !rulesetIncludes(state, unit.resourceRequiredRuleset)) return true;
+  if (!unit.resource) return true;
+  return gameHasExpansion(state, 'gatheringStorm')
+    ? (civ.strategicStockpile[unit.resource] ?? 0) >= unitStrategicResourceCost(state, unit)
+    : strategicResourceAccessCount(state, civ, unit.resource) > 0;
+}
+
+export function spendUnitResource(state: GameState, civ: Civ, unit: UnitDef, cityId?: number, formationSize = 1): void {
+  if (unit.resourceRequiredRuleset && !rulesetIncludes(state, unit.resourceRequiredRuleset)) return;
+  if (!unit.resource) return;
+  const cost = unitStrategicResourceCost(state, unit, cityId, formationSize);
+  civ.strategicStockpile[unit.resource] = (civ.strategicStockpile[unit.resource] ?? 0) - cost;
+}
+
+export function resourceShortagePenalty(civ: Civ, unit: UnitDef): number {
+  if (!unit.resourceMaintenance) return 0;
+  // Gathering Storm applies a shared -1 per unit that could not pay upkeep,
+  // capped at -20; it is not the absolute size of the resource deficit.
+  return Math.min(20, Math.max(0, civ.flags.strategicResourceShortagePenalty ?? 0));
+}
+
+/** GS resource nodes yield 2 units per turn while their required improvement works. */
+export function strategicResourceIncome(state: GameState, civ: Civ): Map<string, number> {
+  const income = new Map<string, number>();
+  for (const tile of state.tiles) {
+    const tileOwner = tile.owner === undefined ? undefined : state.civs.find((candidate) => candidate.id === tile.owner);
+    const suzerainTile = !!tileOwner?.isCityState && getSuzerain(state, tileOwner.id) === civ.id;
+    const foreignInvestorTile = !!tileOwner?.isCityState && hasAmaniCityStatePromotion(state, civ.id, tileOwner.id, 'foreignInvestor');
+    if ((tile.owner !== civ.id && !suzerainTile && !foreignInvestorTile) || !tile.resource || tile.improvementPillaged) continue;
+    const resource = RESOURCE_BY_ID[tile.resource];
+    if (resource?.kind !== 'strategic' || !resource.revealTech || !civ.techs.includes(resource.revealTech)) continue;
+    const isCityCenter = state.cities.some((city) => city.q === tile.q && city.r === tile.r);
+    const automaticallyExtracted = isCityCenter || !!tile.wonder || !!tile.district?.complete;
+    if (resource.improvement && tile.improvement !== resourceImprovementForTile(resource, tile) && !automaticallyExtracted) continue;
+    const englandMineBonus = tile.owner === civ.id && civ.civ === 'england' && tile.improvement === 'mine' &&
+      (resource.id === 'iron' || resource.id === 'coal') ? 2 : 0;
+    const canadaColdResourceBonus = tile.owner === civ.id && civ.civ === 'canada' &&
+      ['tundra', 'snow'].includes(tile.terrain) ? (resource.extractionRate ?? 2) : 0;
+    const resourceManagementBonus = tile.owner === civ.id && civ.policies.includes('resourceManagement') &&
+      (resource.id === 'aluminum' || resource.id === 'oil') &&
+      tile.improvement === resourceImprovementForTile(resource, tile) ? 1 : 0;
+    const equestrianOrdersBonus = tile.owner === civ.id && civ.policies.includes('equestrianOrders') &&
+      (resource.id === 'horses' || resource.id === 'iron') &&
+      tile.improvement === resourceImprovementForTile(resource, tile) ? 1 : 0;
+    const drillManualsBonus = tile.owner === civ.id && civ.policies.includes('drillManuals') &&
+      (resource.id === 'niter' || resource.id === 'coal') &&
+      tile.improvement === resourceImprovementForTile(resource, tile) ? 1 : 0;
+    const corporateLibertarianismBonus = tile.owner === civ.id && hasActiveGovernment(civ, 'corporateLibertarianism') &&
+      !!resource.improvement && tile.improvement === resourceImprovementForTile(resource, tile) ? 1 : 0;
+    const victorBonus = tile.cityId !== undefined && hasGovernorPromotion(state, tile.cityId, 'victor', 'defenseLogistics') ? 1 : 0;
+    const baseIncome = (resource.extractionRate ?? 2) + canadaColdResourceBonus + englandMineBonus + resourceManagementBonus + equestrianOrdersBonus + drillManualsBonus + corporateLibertarianismBonus + victorBonus;
+    income.set(resource.id, (income.get(resource.id) ?? 0) + baseIncome * (foreignInvestorTile && suzerainTile ? 2 : 1));
+  }
+  if (goldenAgeDedicationApplies(civ, 'automatonWarfare')) {
+    let uraniumBonus = 3;
+    uraniumBonus += state.tiles.filter((tile) => tile.owner === civ.id && tile.resource === 'uranium' &&
+      tile.improvement === 'mine' && !tile.improvementPillaged).length;
+    income.set('uranium', (income.get('uranium') ?? 0) + uraniumBonus);
+  }
+  for (const tile of state.tiles) {
+    if (tile.owner !== civ.id || !tile.wonder) continue;
+    for (const [resourceId, amount] of Object.entries(WONDER_BY_ID[tile.wonder]?.strategicResourcePerTurn ?? {})) {
+      if (amount > 0) income.set(resourceId, (income.get(resourceId) ?? 0) + amount);
+    }
+  }
+  const hattusa = state.civs.find((cityState) => cityState.isCityState && cityState.civ === 'hattusa');
+  if (hattusa && hasSuzerainBonus(state, civ.id, hattusa.id)) {
+    for (const resource of Object.values(RESOURCE_BY_ID)) {
+      if (resource.kind !== 'strategic' || !resource.revealTech || !civ.techs.includes(resource.revealTech)) continue;
+      if (!income.has(resource.id)) income.set(resource.id, 2);
+    }
+  }
+  return income;
+}
+
+export function processStrategicResourceIncome(state: GameState, civ: Civ): void {
+  if (!gameHasExpansion(state, 'gatheringStorm')) return;
+  for (const [resourceId, amount] of strategicResourceIncome(state, civ)) addStrategicResource(state, civ, resourceId, amount);
+}
+
+/** Base/R&F strategic access is the number of improved, revealed copies. */
+export function strategicResourceAccessCount(state: GameState, civ: Civ, resourceId: string): number {
+  const resource = RESOURCE_BY_ID[resourceId];
+  if (resource?.kind !== 'strategic' || resource.revealTech && !civ.techs.includes(resource.revealTech)) return 0;
+  return state.tiles.filter((tile) => {
+    const owner = tile.owner === undefined ? undefined : state.civs.find((candidate) => candidate.id === tile.owner);
+    const cityStateAccess = !!owner?.isCityState && getSuzerain(state, owner.id) === civ.id;
+    if ((tile.owner !== civ.id && !cityStateAccess) || tile.resource !== resourceId || tile.improvementPillaged) return false;
+    const automatic = !!tile.wonder || !!tile.district?.complete || state.cities.some((city) => city.q === tile.q && city.r === tile.r);
+    return automatic || !resource.improvement || tile.improvement === resourceImprovementForTile(resource, tile);
+  }).length;
+}
+
+export function processStrategicResourceMaintenance(state: GameState, civ: Civ): void {
+  if (!gameHasExpansion(state, 'gatheringStorm')) {
+    delete civ.flags.strategicResourceShortagePenalty;
+    return;
+  }
+  const upkeep = new Map<string, number>();
+  const available = new Map(Object.entries(civ.strategicStockpile));
+  let unpaidUnits = 0;
+  for (const unit of state.units) {
+    if (unit.owner !== civ.id || unit.greatPersonNoResourceMaintenance) continue;
+    const requirement = UNIT_BY_ID[unit.type]?.resourceMaintenance;
+    if (!requirement || requirement.amount <= 0) continue;
+    const remaining = available.get(requirement.resource) ?? 0;
+    if (remaining < requirement.amount) unpaidUnits++;
+    available.set(requirement.resource, remaining - requirement.amount);
+    upkeep.set(requirement.resource, (upkeep.get(requirement.resource) ?? 0) + requirement.amount);
+  }
+  for (const [resourceId, amount] of upkeep) {
+    civ.strategicStockpile[resourceId] = (civ.strategicStockpile[resourceId] ?? 0) - amount;
+    recordUnitFuelCO2(civ, resourceId, amount);
+  }
+  civ.flags.strategicResourceShortagePenalty = Math.min(20, unpaidUnits);
+}

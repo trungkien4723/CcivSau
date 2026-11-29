@@ -1,12 +1,36 @@
-import type { City, Civ, GameState, Unit } from './types';
+import { eraIndex, type City, type Civ, type Domain, type GameState, type Tile, type Unit } from './types';
+import { tileKey } from './types';
 import { UNIT_BY_ID, PROMOTION_BY_ID } from './data/units';
-import { getCiv, getTile, isWater, tileDistance, tileNeighbors, unitsAt } from './map';
-import { cityDefenseStrength } from './yields';
-import { civMods } from './mods';
+import { DISTRICT_BY_ID } from './data/districts';
+import { BUILDING_BY_ID } from './data/buildings';
+import { WONDER_BY_ID } from './data/wonders';
+import { embarkedDefenseStrength, getCiv, getTile, isAtWar, isWater, movementCostForTurnStep, nearestCityRefuge, riverBetween, tileDistance, tileMovementCost, tileNeighbors, unitVisibleToCiv, unitsAt, canEnterTile, unitOccupiesTile } from './map';
+import { cityBuildings, cityDefenseStrength, cityRangedStrength } from './yields';
+import { aztecLuxuryAttackBonus, civMods, getSuzerain, hasSuzerainBonus, governmentUnitCombatBonus, governmentUnitDefenseBonus } from './mods';
 import { captureCity } from './cities';
-import { removeUnit } from './spawn';
+import { removeUnit, spawnUnit } from './spawn';
 import { triggerBoost } from './boosts';
+import { DIFFICULTY_BY_ID } from './data/cityStates';
 import { RNG } from './rng';
+import { resourceShortagePenalty } from './resources';
+import { hexDistance, hexLines, HEX_DIRS } from './hex';
+import { baseGovernmentLegacyPct, hasActiveGovernment, hasGovernmentEffect } from './government';
+import { outerDefenseHp, outerDefenseMaxHp } from './cityDefense';
+import { addUnitExperience } from './experience';
+import { canDeclareWar, diplomaticVisibilityLevel } from './diplomacy';
+import { gameSpeedCostMultiplier } from './speed';
+import { addRelic, applyTheologicalCombatPressure, religionById } from './religion';
+import { addGreatPersonPoints } from './greatPersonPoints';
+import { greatPersonAuraCombatStrength } from './greatGeneral';
+import { activeAllianceAgreements, allianceAgreement } from './alliances';
+import { recordWarWearinessCombat } from './warWeariness';
+import { hasGovernorPromotion } from './governors';
+import { goldenAgeDedicationApplies, normalAgeDedicationApplies } from './dedications';
+import { addEraScore } from './moments';
+import { formationCombatBonus } from './formations';
+import { receivesFounderBelief } from './beliefAccess';
+import { gameHasExpansion } from './ruleset';
+import { clearUnitFortification } from './units';
 
 export interface CombatResult {
   ok: boolean;
@@ -15,8 +39,12 @@ export interface CombatResult {
   defenderDamage?: number;
   killed?: boolean;
   captured?: boolean;
+  retreated?: boolean;
+  captureChance?: number;
   cityCaptured?: boolean;
+  districtConquered?: boolean;
   xpGained?: number;
+  plunderGold?: number;
 }
 
 function damageFactor(attack: number, defense: number): number {
@@ -24,169 +52,1237 @@ function damageFactor(attack: number, defense: number): number {
 }
 
 function rollVariance(rng: RNG): number {
-  return 0.85 + rng.next() * 0.3;
+  return 0.8 + rng.next() * 0.4;
 }
 
-function grantXp(unit: Unit, amount: number): void {
+function cityHpDamageThroughWalls(damage: number, wallHp: number, maxWallHp: number, siegeTower = false): number {
+  if (wallHp <= 0 || maxWallHp <= 0) return damage;
+  if (siegeTower) return damage;
+  // Intact walls keep attacks from damaging the city itself (minimum 1 HP).
+  if (wallHp >= maxWallHp) return 1;
+  // City HP damage rises as the outer defenses lose integrity.
+  const integrity = Math.min(1, wallHp / maxWallHp);
+  return Math.max(1, Math.round(damage * (1 - integrity)));
+}
+
+function groupedCitySiegeSupport(state: GameState, unit: Unit, city: City): { ram: boolean; tower: boolean } {
+  const unitClass = UNIT_BY_ID[unit.type]?.class;
+  if (unitClass !== 'melee' && unitClass !== 'antiCavalry') return { ram: false, tower: false };
+  const grouped = state.units.filter((support) => support.id !== unit.id && support.owner === unit.owner &&
+    support.q === unit.q && support.r === unit.r);
+  const akkad = state.civs.some((cityState) => cityState.isCityState && cityState.civ === 'akkad' &&
+    hasSuzerainBonus(state, unit.owner, cityState.id));
+  const hasRam = grouped.some((support) => support.type === 'batteringRam');
+  const hasTower = grouped.some((support) => support.type === 'siegeTower');
+  return {
+    ram: city.walls > 0 && (akkad || (city.urbanDefenseHp === undefined && hasRam && city.walls === 1)),
+    tower: hasTower && city.walls > 0 && city.walls <= 2 && city.urbanDefenseHp === undefined,
+  };
+}
+
+function cityWallDamagePercent(state: GameState, unit: Unit, city: City, ranged: boolean): number {
+  const def = UNIT_BY_ID[unit.type];
+  if ((def?.bombardStrength ?? 0) > 0) return 1;
+  if (groupedCitySiegeSupport(state, unit, city).ram) return 1;
+  const cityStateSuzerain = state.civs.some((cityState) =>
+    cityState.isCityState && cityState.civ === 'akkad' && hasSuzerainBonus(state, unit.owner, cityState.id));
+  if (cityStateSuzerain && (def?.class === 'melee' || def?.class === 'antiCavalry')) return 1;
+  return ranged ? 0.5 : 0.15;
+}
+
+function grantXp(state: GameState, unit: Unit, amount: number, initiatedBattle = false): number {
+  if (unit.hp <= 0 || amount <= 0) return 0;
+  const civ = getCiv(state, unit.owner);
+  if (civ && !civ.isCityState) {
+    const difficulty = DIFFICULTY_BY_ID[state.difficulty];
+    const bonus = civ.isHuman ? difficulty?.playerCombatXpPct ?? 0 : difficulty?.aiCombatXpPct ?? 0;
+    amount *= 1 + bonus / 100;
+    if (initiatedBattle && state.civs.some((cityState) =>
+      cityState.isCityState && cityState.civ === 'kabul' && hasSuzerainBonus(state, civ.id, cityState.id))) {
+      amount *= 2;
+    }
+    if (gameHasExpansion(state, 'riseAndFall')) {
+      if (hasActiveGovernment(civ, 'oligarchy')) amount *= 1.2;
+    } else {
+      amount *= 1 + baseGovernmentLegacyPct(state, civ, 'oligarchy', 20, 5) / 100;
+    }
+    if (civ.civ === 'nubia' && UNIT_BY_ID[unit.type]?.class === 'ranged') amount *= 1.5;
+  }
+  if (civ?.policies.includes('eliteForces')) amount *= 2;
+  amount *= 1 + (unit.combatXpBonusPct ?? 0) / 100;
+  if (civ?.policies.includes('survey') && UNIT_BY_ID[unit.type]?.class === 'scout') amount *= 2;
+  // addUnitExperience rounds the fully modified award to Civ VI's nearest
+  // integer (half up) and prevents banking past a pending promotion.
+  return addUnitExperience(unit, amount, state.gameSpeed);
+}
+
+function healAfterUnitKill(state: GameState, unit: Unit): void {
   if (unit.hp <= 0) return;
-  unit.xp += amount;
+  const heal = state.cities.some((city) => city.owner === unit.owner &&
+    cityBuildings(state, city).some((id) => (BUILDING_BY_ID[id]?.healOnKill ?? 0) > 0))
+    ? Math.max(0, ...state.cities.filter((city) => city.owner === unit.owner)
+      .flatMap((city) => cityBuildings(state, city).map((id) => BUILDING_BY_ID[id]?.healOnKill ?? 0)))
+    : 0;
+  if (heal > 0) unit.hp = Math.min(100, unit.hp + heal);
+}
+
+function unitCombatExperience(unit: Unit, opponent: Unit, ranged: boolean, initiated: boolean, opponentKilled: boolean): number {
+  if (UNIT_BY_ID[unit.type]?.class === 'support' || UNIT_BY_ID[opponent.type]?.class === 'support') return 0;
+  if (opponent.owner === -1 && unit.level >= 2) return 1;
+  const ownStrength = Math.max(1, UNIT_BY_ID[unit.type]?.strength ?? 10);
+  const opponentStrength = Math.max(1, UNIT_BY_ID[opponent.type]?.strength ?? 10);
+  let xp = opponentStrength / ownStrength;
+  if (opponentKilled) xp *= 2;
+  xp += ranged ? 1 : 2;
+  if (initiated) xp += 1;
+  // Gathering Storm's ordinary unit combat XP has an 8-point pre-modifier cap.
+  return Math.min(8, xp);
 }
 
 export function isRangedUnit(unit: Unit): boolean {
-  return !!UNIT_BY_ID[unit.type]?.rangedStrength;
+  const def = UNIT_BY_ID[unit.type];
+  return !!(def?.rangedStrength || def?.bombardStrength);
 }
 
-export function attackRange(unit: Unit): number {
+export function canTheologicalCombat(state: GameState, attacker: Unit, defender: Unit): boolean {
+  if (!['apostle', 'inquisitor'].includes(attacker.type) || !UNIT_BY_ID[defender.type] ||
+      UNIT_BY_ID[defender.type].class !== 'missionary') return false;
+  if (attacker.owner === defender.owner || !attacker.religion || !defender.religion || attacker.religion === defender.religion) return false;
+  if (!canStartUnitAttack(attacker) || defender.hp <= 0) return false;
+  if (isShelteredByCityOrEncampment(state, defender)) return false;
+  const attackingCiv = getCiv(state, attacker.owner);
+  if (attackingCiv && !unitVisibleToCiv(state, defender, attackingCiv.id)) return false;
+  const from = getTile(state, attacker.q, attacker.r);
+  const to = getTile(state, defender.q, defender.r);
+  return !!from && !!to && tileDistance(from, to) === 1 && meleeHasMovementToAttack(state, attacker, from, to);
+}
+
+function theologicalCombatStrength(state: GameState, unit: Unit, defender: Unit, defending: boolean): number {
+  const base = UNIT_BY_ID[unit.type]?.religiousStrength ?? 0;
+  const debaterBonus = unit.promotions.includes('debater') ? 20 : 0;
+  const civ = getCiv(state, unit.owner);
+  const tile = getTile(state, unit.q, unit.r);
+  const religiousUnit = ['missionary', 'apostle', 'inquisitor', 'guru'].includes(unit.type);
+  const inquisitionBonus = defending && religiousUnit && civ?.policies.includes('inquisition') && tile?.owner === unit.owner ? 15 : 0;
+  const territoryCity = tile?.cityId === undefined ? undefined : state.cities.find((candidate) => candidate.id === tile.cityId);
+  const territorialBonus = defending && unit.type === 'inquisitor' && tile?.owner === unit.owner ? 35 : 0;
+  const grandInquisitorBonus = territoryCity?.owner === unit.owner &&
+    hasGovernorPromotion(state, territoryCity.id, 'moksha', 'grandInquisitor') ? 10 : 0;
+  const governmentBonus = hasGovernmentEffect(civ, 'theocracy') ? 5 : 0;
+  const religiousOrderBonus = civ?.policies.includes('religiousOrders') ? 5 : 0;
+  const hasMeenakshi = state.tiles.some((wonderTile) => wonderTile.owner === unit.owner && wonderTile.wonder &&
+    WONDER_BY_ID[wonderTile.wonder]?.guruReligiousUnitAura);
+  const guruAuraBonus = hasMeenakshi && tile && state.units.some((other) => other.id !== unit.id &&
+    other.owner === unit.owner && other.type === 'guru' && tileDistance(tile, getTile(state, other.q, other.r) ?? tile) <= 1) ? 5 : 0;
+  const religiousAllianceBonus = civ && unit.religion && state.civs.some((ally) => {
+    const agreement = civ.diplomacy[ally.id];
+    if (ally.id === civ.id || (allianceAgreement(agreement, 'religious')?.turns ?? 0) <= 0) return false;
+    const opponentFounder = religionById(state, defender.religion ?? -1)?.founder;
+    return opponentFounder !== undefined && opponentFounder !== civ.id && opponentFounder !== ally.id;
+  }) ? 10 : 0;
+  const opponentCiv = getCiv(state, defender.owner);
+  const spanishReligiousBonus = civ?.civ === 'spain' && opponentCiv &&
+    civilizationMajorityReligion(state, civ.id) !== null && civilizationMajorityReligion(state, opponentCiv.id) !== null &&
+    civilizationMajorityReligion(state, civ.id) !== civilizationMajorityReligion(state, opponentCiv.id) ? 5 : 0;
+  const holyGroundBonus = defending && territoryCity?.religion === unit.religion ? 5 : 0;
+  const holyCityBonus = defending && territoryCity && religionById(state, unit.religion)?.holyCity === territoryCity.id ? 15 : 0;
+  const holySiteBonus = defending && tile && state.tiles.some((site) => {
+    if (!site.district?.complete || (site.district.type !== 'holySite' && DISTRICT_BY_ID[site.district.type]?.replaces !== 'holySite')) return false;
+    if (tileDistance(site, tile) > 1) return false;
+    const siteCity = site.cityId === undefined ? undefined : state.cities.find((candidate) => candidate.id === site.cityId);
+    return siteCity?.religion === unit.religion;
+  }) ? 5 : 0;
+  const formationBonus = civ?.civics.includes('militaryTradition') && tile
+    ? tileNeighbors(state, defending ? tile : getTile(state, defender.q, defender.r) ?? tile)
+      .flatMap((neighbor) => unitsAt(state, neighbor.q, neighbor.r))
+      .filter((other) => other.id !== unit.id && other.owner === unit.owner && other.religion === unit.religion &&
+        UNIT_BY_ID[other.type]?.class === 'missionary').length * 2
+    : 0;
+  const woundedPenalty = Math.round((100 - unit.hp) / 10);
+  return Math.max(1, base + debaterBonus + territorialBonus + inquisitionBonus + grandInquisitorBonus + governmentBonus + religiousOrderBonus +
+    guruAuraBonus + religiousAllianceBonus + holyGroundBonus + holyCityBonus + holySiteBonus + formationBonus + spanishReligiousBonus - woundedPenalty);
+}
+
+function civilizationMajorityReligion(state: GameState, civId: number): number | null {
+  const cities = state.cities.filter((city) => city.owner === civId);
+  if (!cities.length) return null;
+  const counts = new Map<number, number>();
+  for (const city of cities) {
+    if (city.religion !== null) counts.set(city.religion, (counts.get(city.religion) ?? 0) + 1);
+  }
+  for (const [religionId, count] of counts) if (count > cities.length / 2) return religionId;
+  return null;
+}
+
+export function theologicalCombatPrediction(state: GameState, attacker: Unit, defender: Unit): {
+  attackStrength: number;
+  defenseStrength: number;
+  estimatedDamage: number;
+  estimatedRetaliation: number;
+} {
+  const attackStrength = theologicalCombatStrength(state, attacker, defender, false);
+  const defenseStrength = theologicalCombatStrength(state, defender, attacker, true);
+  return {
+    attackStrength,
+    defenseStrength,
+    estimatedDamage: Math.round(damageFactor(attackStrength, defenseStrength)),
+    estimatedRetaliation: Math.round(damageFactor(defenseStrength, attackStrength)),
+  };
+}
+
+export function resolveTheologicalCombat(state: GameState, attacker: Unit, defender: Unit): CombatResult {
+  if (!canTheologicalCombat(state, attacker, defender)) return { ok: false, reason: 'Cannot initiate theological combat against that unit.' };
+  const rng = new RNG(state.rngState);
+  const prediction = theologicalCombatPrediction(state, attacker, defender);
+  const defenderDamage = Math.max(1, Math.min(defender.hp, Math.round(damageFactor(prediction.attackStrength, prediction.defenseStrength) * rollVariance(rng))));
+  const attackerDamage = Math.max(0, Math.min(attacker.hp, Math.round(damageFactor(prediction.defenseStrength, prediction.attackStrength) * rollVariance(rng))));
+  attacker.hp -= attackerDamage;
+  defender.hp -= defenderDamage;
+  attacker.hasAttacked = true;
+  attacker.moves = 0;
+  const attackerDefeated = attacker.hp <= 0;
+  const defenderDefeated = defender.hp <= 0;
+  if (attackerDefeated && attacker.promotions.includes('martyr')) {
+    const owner = getCiv(state, attacker.owner);
+    if (owner) addRelic(state, owner);
+  }
+  if (defenderDefeated && defender.promotions.includes('martyr')) {
+    const owner = getCiv(state, defender.owner);
+    if (owner) addRelic(state, owner);
+  }
+  if (attackerDefeated) removeUnit(state, attacker);
+  if (defenderDefeated) removeUnit(state, defender);
+  if (attackerDefeated && !defenderDefeated) healAfterUnitKill(state, defender);
+  if (defenderDefeated && !attackerDefeated) healAfterUnitKill(state, attacker);
+  const battleQ = defender.q;
+  const battleR = defender.r;
+  if (attackerDefeated && defenderDefeated) {
+    applyTheologicalCombatPressure(state, undefined, attacker.religion, battleQ, battleR);
+    applyTheologicalCombatPressure(state, undefined, defender.religion, battleQ, battleR);
+  } else if (attackerDefeated) {
+    applyTheologicalCombatPressure(state, defender.religion, attacker.religion, battleQ, battleR);
+  } else if (defenderDefeated) {
+    applyTheologicalCombatPressure(state, attacker.religion, defender.religion, battleQ, battleR);
+  }
+  state.rngState = rng.state;
+  return { ok: true, attackerDamage, defenderDamage, killed: defenderDefeated };
+}
+
+function hasAdjacentUnitSupport(state: GameState, unit: Unit, supportType: string): boolean {
+  const tile = getTile(state, unit.q, unit.r);
+  return !!tile && state.units.some((other) => {
+    if (other.owner !== unit.owner || other.type !== supportType) return false;
+    const supportTile = getTile(state, other.q, other.r);
+    return !!supportTile && tileDistance(tile, supportTile) <= 1;
+  });
+}
+
+function hasAdjacentDroneSupport(state: GameState, unit: Unit): boolean {
+  return hasAdjacentUnitSupport(state, unit, 'drone');
+}
+
+export function attackRange(state: GameState, unit: Unit): number {
   const def = UNIT_BY_ID[unit.type];
   if (!def) return 0;
-  if (def.rangedStrength) return def.range ?? 2;
-  return 1;
+  if (!def.rangedStrength && !def.bombardStrength) return 1;
+  const isSiege = def.class === 'siege';
+  const droneSupport = isSiege && hasAdjacentDroneSupport(state, unit);
+  const balloonSupport = isSiege && hasAdjacentUnitSupport(state, unit, 'observationBalloon');
+  const promotionRange = unit.promotions.reduce((bonus, id) => bonus + (PROMOTION_BY_ID[id]?.range ?? 0), 0);
+  return (def.range ?? 2) + (droneSupport ? 1 : 0) + (balloonSupport ? 1 : 0) + promotionRange;
+}
+
+function blocksRangedSight(tile: NonNullable<ReturnType<typeof getTile>>): boolean {
+  return tile.terrain === 'mountain' || !!tile.naturalWonder || tile.hills || tile.feature === 'forest' || tile.feature === 'rainforest';
+}
+
+/** Ranged fire cannot pass through blocking hexes; hills let the shooter see over single blockers. */
+function hasRangedLineOfSight(state: GameState, from: NonNullable<ReturnType<typeof getTile>>, to: NonNullable<ReturnType<typeof getTile>>, sentry = false, shooterOwner?: number): boolean {
+  const distance = tileDistance(from, to);
+  if (distance <= 1) return true;
+  const shooterHasVantage = !!from.hills || shooterOwner !== undefined && (
+    state.cities.some((city) => city.owner === shooterOwner && city.q === from.q && city.r === from.r) ||
+    from.owner === shooterOwner && isDefensibleDistrict(from)
+  );
+  const lineIsClear = (line: Array<{ q: number; r: number }>) => {
+    for (const point of line.slice(1, -1)) {
+      const tile = getTile(state, point.q, point.r);
+      if (!tile) continue;
+      const woods = tile.feature === 'forest' || tile.feature === 'rainforest';
+      const blocks = blocksRangedSight(tile) && !(sentry && woods && !tile.hills);
+      if (blocks && (tile.terrain === 'mountain' || !shooterHasVantage || (tile.hills && woods))) return false;
+    }
+    return true;
+  };
+  return hexLines(from.q, from.r, to.q, to.r).some(lineIsClear);
+}
+
+/** GS ranged attacks with total Range 3+ can lob over terrain blockers. */
+function rangedAttackHasLine(state: GameState, attacker: Unit, from: NonNullable<ReturnType<typeof getTile>>, to: NonNullable<ReturnType<typeof getTile>>): boolean {
+  return attackRange(state, attacker) >= 3 ||
+    hasRangedLineOfSight(state, from, to, attacker.promotions.includes('sentry'), attacker.owner);
 }
 
 function isCombatUnit(unit: Unit): boolean {
   const def = UNIT_BY_ID[unit.type];
-  return !!def && !['settler', 'builder', 'trader', 'missionary'].includes(def.class) &&
-    ((def.strength ?? 0) > 0 || (def.rangedStrength ?? 0) > 0);
+  return !!def && !['settler', 'builder', 'trader', 'missionary', 'naturalist', 'greatPerson'].includes(def.class) &&
+    ((def.strength ?? 0) > 0 || (def.rangedStrength ?? 0) > 0 || (def.bombardStrength ?? 0) > 0);
 }
 
-export function canAttackUnit(state: GameState, attacker: Unit, defender: Unit): boolean {
+/** God of War also rewards military-unit kills from city and Encampment attacks. */
+function awardGodOfWarFaith(state: GameState, ownerId: number, defeated: Unit, q: number, r: number): void {
+  const civ = getCiv(state, ownerId);
+  const def = UNIT_BY_ID[defeated.type];
+  const tile = getTile(state, q, r);
+  if (civ?.pantheon !== 'godOfWar' || !def || !isCombatUnit(defeated) || !(def.strength ?? 0) || !tile) return;
+  const hasHolySiteInRange = state.tiles.some((site) => site.owner === ownerId && site.district?.complete && !site.district.pillaged &&
+    (site.district.type === 'holySite' || DISTRICT_BY_ID[site.district.type]?.replaces === 'holySite') &&
+    tileDistance(site, tile) <= 8);
+  if (hasHolySiteInRange) {
+    civ.faith += Math.round((def.strength ?? 0) * 0.5 * gameSpeedCostMultiplier(state.gameSpeed));
+  }
+}
+
+const WINGED_HUSSAR_PINNED_STRENGTH_BONUS = 10;
+
+/** Returns one of the three legal hexes behind a Winged Hussar's defender. */
+function wingedHussarRetreatTile(state: GameState, attacker: Unit, defender: Unit): Tile | undefined {
+  const direction = HEX_DIRS.findIndex((offset) => attacker.q + offset.q === defender.q && attacker.r + offset.r === defender.r);
+  if (direction < 0) return undefined;
+  for (const retreatDirection of [direction, (direction + 1) % 6, (direction + 5) % 6]) {
+    const offset = HEX_DIRS[retreatDirection];
+    const tile = getTile(state, defender.q + offset.q, defender.r + offset.r);
+    if (tile && !unitOccupiesTile(state, defender, tile) && canEnterTile(state, defender, tile, true)) return tile;
+  }
+  return undefined;
+}
+
+function siegeCanFireAfterMove(unit: Unit, def: NonNullable<typeof UNIT_BY_ID[string]>): boolean {
+  if ((def.class !== 'siege' && !def.cannotMoveAndAttack) || !unit.movedThisTurn || unit.promotions.includes('expertCrew')) return true;
+  return unit.maxMoves > def.movement;
+}
+
+function meleeHasMovementToAttack(state: GameState, attacker: Unit, from: NonNullable<ReturnType<typeof getTile>>, to: NonNullable<ReturnType<typeof getTile>>, allowCity = false, allowDefensibleDistrict = false): boolean {
+  if (isRangedUnit(attacker)) return true;
+  const cost = tileMovementCost(state, attacker, from, to, {
+    allowEnemyCity: allowCity,
+    allowEnemyDefensibleDistrict: allowDefensibleDistrict,
+    amphibiousAttack: attacker.promotions.includes('amphibious'),
+  });
+  return movementCostForTurnStep(attacker, cost) <= attacker.moves;
+}
+
+function isShelteredByCityOrEncampment(state: GameState, unit: Unit): boolean {
+  if (state.cities.some((city) => city.owner === unit.owner && city.q === unit.q && city.r === unit.r)) return true;
+  return state.tiles.some((tile) => tile.owner === unit.owner && tile.q === unit.q && tile.r === unit.r &&
+    tile.district?.complete && (tile.district.type === 'encampment' || tile.district.type === 'thanh'));
+}
+
+function canMakeExpertMarksmanFollowUp(unit: Unit): boolean {
+  return unit.promotions.some((id) => PROMOTION_BY_ID[id]?.extraAttack) &&
+    !unit.hasMovedThisTurn && (unit.attacksThisTurn ?? 0) === 1;
+}
+
+function canMakeMovementGatedFollowUp(unit: Unit): boolean {
+  return (!!UNIT_BY_ID[unit.type]?.extraAttackIfMovementAllows ||
+    unit.promotions.some((id) => PROMOTION_BY_ID[id]?.extraAttackIfMovementAllows)) &&
+    (unit.attacksThisTurn ?? 0) === 1 && unit.moves > 0;
+}
+
+function canStartUnitAttack(unit: Unit): boolean {
+  if (unit.hp <= 0) return false;
+  if (unit.hasAttacked || unit.moves <= 0) return canMakeExpertMarksmanFollowUp(unit) || canMakeMovementGatedFollowUp(unit);
+  return true;
+}
+
+function movementCostForAttack(state: GameState, unit: Unit, target: { q: number; r: number }, isCity: boolean): number {
+  const from = getTile(state, unit.q, unit.r);
+  const to = getTile(state, target.q, target.r);
+  if (!from || !to || isRangedUnit(unit)) return 0;
+  const cost = tileMovementCost(state, unit, from, to, {
+    allowEnemyCity: isCity,
+    amphibiousAttack: unit.promotions.includes('amphibious'),
+  });
+  return movementCostForTurnStep(unit, cost);
+}
+
+function recordUnitAttack(state: GameState, unit: Unit, canMoveAfterAttack: boolean, target: { q: number; r: number }, isCity: boolean): void {
+  unit.attacksThisTurn = (unit.attacksThisTurn ?? 0) + 1;
+  const hasExpertMarksmanFollowUp = unit.promotions.some((id) => PROMOTION_BY_ID[id]?.extraAttack) &&
+    !unit.hasMovedThisTurn && unit.attacksThisTurn === 1;
+  const eliteGuard = unit.promotions.some((id) => PROMOTION_BY_ID[id]?.moveAfterAttack);
+  const movementGateCost = eliteGuard ? movementCostForAttack(state, unit, target, isCity) : 1;
+  const hasMovementGatedFollowUp = (!!UNIT_BY_ID[unit.type]?.extraAttackIfMovementAllows ||
+    unit.promotions.some((id) => PROMOTION_BY_ID[id]?.extraAttackIfMovementAllows)) &&
+    unit.attacksThisTurn === 1 && unit.moves > movementGateCost;
+  const hasFollowUp = hasExpertMarksmanFollowUp || hasMovementGatedFollowUp;
+  unit.hasAttacked = !hasFollowUp;
+  // Attacking consumes the attack action, not the unit's movement flag. Keep
+  // hasMovedThisTurn reserved for actual movement so Expert Marksman can fire
+  // its follow-up shot when the unit stayed in place.
+  if (eliteGuard) unit.moves = Math.max(0, unit.moves - movementCostForAttack(state, unit, target, isCity));
+  else if (hasMovementGatedFollowUp) unit.moves = Math.max(0, unit.moves - 1);
+  else unit.moves = canMoveAfterAttack ? Math.max(0, unit.moves - 1) : 0;
+}
+
+export function canAttackUnit(state: GameState, attacker: Unit, defender: Unit, includeWarIntent = false): boolean {
   if (!isCombatUnit(attacker)) return false;
+  // Military units use Condemn Heretic on the same tile; a Missionary is not
+  // an ordinary civilian capture or military-combat target.
+  if (UNIT_BY_ID[defender.type]?.class === 'missionary') return false;
   if (attacker.owner === defender.owner) return false;
-  if (attacker.hp <= 0 || defender.hp <= 0) return false;
-  if (attacker.hasAttacked || attacker.moves <= 0) return false;
+  // Civilians and support units are normally resolved by entering their
+  // tile. Spec Ops can directly target Support units through an escort.
+  const directSupportAttack = UNIT_BY_ID[attacker.type]?.canAttackSupportDirectly &&
+    UNIT_BY_ID[defender.type]?.class === 'support';
+  if (!isCombatUnit(defender) && !directSupportAttack) {
+    if (isRangedUnit(attacker)) return false;
+    if (unitsAt(state, defender.q, defender.r).some((unit) => unit.id !== defender.id &&
+      unit.owner === defender.owner && isCombatUnit(unit))) return false;
+  }
+  if (isShelteredByCityOrEncampment(state, defender)) return false;
+  if (defender.hp <= 0 || !canStartUnitAttack(attacker)) return false;
+  const attackerDef = UNIT_BY_ID[attacker.type];
+  if (!attackerDef || !siegeCanFireAfterMove(attacker, attackerDef)) return false;
+  if (attackerDef.bombardStrength && attacker.moves < 2) return false;
   const a = getTile(state, attacker.q, attacker.r);
   const b = getTile(state, defender.q, defender.r);
   if (!a || !b) return false;
+  const traderOwner = getCiv(state, defender.owner);
+  if (defender.type === 'trader' && traderOwner && goldenAgeDedicationApplies(traderOwner, 'reformCoinage')) return false;
+  if (defender.type === 'trader' && isWater(b) && traderOwner && state.civs.some((cityState) =>
+    cityState.isCityState && cityState.civ === 'mogadishu' && hasSuzerainBonus(state, traderOwner.id, cityState.id))) return false;
+  if (attackerDef.domain === 'land' && isWater(a) && isRangedUnit(attacker)) return false;
+  if (attackerDef.domain === 'land' && isWater(a) && isWater(b)) return false;
+  const attackingCiv = attacker.owner >= 0 ? getCiv(state, attacker.owner) : undefined;
+  if (attackingCiv && !unitVisibleToCiv(state, defender, attackingCiv.id)) return false;
   const dist = tileDistance(a, b);
-  if (dist > attackRange(attacker)) return false;
+  if (dist > attackRange(state, attacker)) return false;
   if (dist === 0) return false;
-  if (attacker.owner === -1 || defender.owner === -1) return true;
+  if (dist === 1 && !meleeHasMovementToAttack(state, attacker, a, b)) return false;
+  if (isRangedUnit(attacker) && !rangedAttackHasLine(state, attacker, a, b)) return false;
+  if (attacker.owner < 0 || defender.owner < 0) return attacker.owner !== defender.owner;
   const civ = getCiv(state, attacker.owner);
   if (!civ) return false;
-  return !!civ.diplomacy[defender.owner]?.war;
+  if (civ.diplomacy[defender.owner]?.war) return true;
+  return includeWarIntent && canDeclareWar(state, attacker.owner, defender.owner).ok;
 }
 
-export function canAttackCity(state: GameState, attacker: Unit, city: City): boolean {
+export function canAttackCity(state: GameState, attacker: Unit, city: City, includeWarIntent = false): boolean {
   if (!isCombatUnit(attacker)) return false;
   if (city.owner === attacker.owner) return false;
-  if (attacker.hp <= 0 || attacker.hasAttacked || attacker.moves <= 0) return false;
+  if (!canStartUnitAttack(attacker)) return false;
+  const attackerDef = UNIT_BY_ID[attacker.type];
+  if (!attackerDef || !siegeCanFireAfterMove(attacker, attackerDef)) return false;
+  if (attackerDef.bombardStrength && attacker.moves < 2) return false;
   const a = getTile(state, attacker.q, attacker.r);
   const b = getTile(state, city.q, city.r);
   if (!a || !b) return false;
-  if (tileDistance(a, b) > attackRange(attacker)) return false;
-  if (attacker.owner === -1) return true;
+  if (attackerDef.domain === 'land' && isWater(a) && isRangedUnit(attacker)) return false;
+  const attackingCiv = attacker.owner >= 0 ? getCiv(state, attacker.owner) : undefined;
+  if (attackingCiv && !attackingCiv.visible[tileKey(b.q, b.r)]) return false;
+  if (tileDistance(a, b) > attackRange(state, attacker)) return false;
+  if (tileDistance(a, b) === 1 && !meleeHasMovementToAttack(state, attacker, a, b, true)) return false;
+  if (isRangedUnit(attacker) && !rangedAttackHasLine(state, attacker, a, b)) return false;
+  if (city.owner === -2 || attacker.owner < 0) return true;
   const civ = getCiv(state, attacker.owner);
-  return !!civ?.diplomacy[city.owner]?.war;
+  if (civ?.diplomacy[city.owner]?.war) return true;
+  return !!civ && includeWarIntent && canDeclareWar(state, attacker.owner, city.owner).ok;
 }
 
-export function attackTargets(state: GameState, unit: Unit): { units: Unit[]; cities: City[] } {
+function isDefensibleDistrict(tile: Tile): boolean {
+  return !!tile.district?.complete && !tile.district.pillaged &&
+    (tile.district.type === 'encampment' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'encampment');
+}
+
+export function canAttackDefensibleDistrict(state: GameState, attacker: Unit, tile: Tile, includeWarIntent = false): boolean {
+  if (!isCombatUnit(attacker) || !isDefensibleDistrict(tile) || tile.owner === undefined || tile.owner === attacker.owner ||
+      ((tile.district?.hp ?? 200) <= 0 && isRangedUnit(attacker)) || !canStartUnitAttack(attacker)) return false;
+  const attackerDef = UNIT_BY_ID[attacker.type];
+  if (!attackerDef || !siegeCanFireAfterMove(attacker, attackerDef) || attackerDef.bombardStrength && attacker.moves < 2) return false;
+  const from = getTile(state, attacker.q, attacker.r);
+  if (!from) return false;
+  const dist = tileDistance(from, tile);
+  if (dist > attackRange(state, attacker) || dist === 0) return false;
+  if (dist === 1 && !meleeHasMovementToAttack(state, attacker, from, tile, false, true)) return false;
+  if (isRangedUnit(attacker) && !rangedAttackHasLine(state, attacker, from, tile)) return false;
+  const civ = getCiv(state, attacker.owner);
+  if (civ && !civ.visible[tileKey(tile.q, tile.r)]) return false;
+  if (attacker.owner < 0 || tile.owner < 0) return attacker.owner !== tile.owner;
+  if (civ?.diplomacy[tile.owner]?.war) return true;
+  return includeWarIntent && !!civ && canDeclareWar(state, attacker.owner, tile.owner).ok;
+}
+
+function defensibleDistrictStrength(state: GameState, tile: Tile): number {
+  const city = tile.cityId === undefined ? undefined : state.cities.find((entry) => entry.id === tile.cityId);
+  if (!city) return 10;
+  // Encampments use the parent city's defensive strength without either the
+  // City Center garrison bonus or a bonus for a unit stationed in the district.
+  const maxHp = 100;
+  const hp = Math.max(0, Math.min(maxHp, tile.district?.hp ?? maxHp));
+  const damagePenalty = Math.floor((maxHp - hp) / 10);
+  return Math.max(0, cityDefenseStrength(state, city, false) - damagePenalty);
+}
+
+export function defensibleDistrictCombatPreview(state: GameState, attacker: Unit, tile: Tile): {
+  attackStrength: number; defenseStrength: number; districtDamage: number; wallDamage: number; retaliation: number;
+} {
+  const attackerDef = UNIT_BY_ID[attacker.type];
+  if (!attackerDef) return { attackStrength: 1, defenseStrength: 1, districtDamage: 1, wallDamage: 0, retaliation: 0 };
+  const ranged = isRangedUnit(attacker);
+  const civ = getCiv(state, attacker.owner);
+  const mods = civ ? civMods(state, civ) : {};
+  let attack = effectiveStrength(state, attacker, true, false, 'city', undefined, tile);
+  attack += attacker.promotions.reduce((sum, id) => sum + (PROMOTION_BY_ID[id]?.vsCity ?? 0), 0);
+  attack += mods.vsCity ?? 0;
+  attack += riverAttackPenalty(state, attacker, tile);
+  attack += amphibiousAttackPenalty(state, attacker, tile);
+  const defense = defensibleDistrictStrength(state, tile);
+  const baseDamage = Math.round(damageFactor(attack, defense));
+  const city = tile.cityId === undefined ? undefined : state.cities.find((entry) => entry.id === tile.cityId);
+  const maxWallHp = city ? outerDefenseMaxHp(city) : 0;
+  const wallHp = tile.district?.outerDefenseHp ?? (city ? outerDefenseHp(city) : 0);
+  let wallDamage = 0;
+  let districtDamage = baseDamage;
+  if (wallHp > 0 && maxWallHp > 0 && city) {
+    wallDamage = Math.min(wallHp, Math.round(baseDamage * cityWallDamagePercent(state, attacker, city, ranged)));
+    districtDamage = cityHpDamageThroughWalls(baseDamage, wallHp, maxWallHp,
+      groupedCitySiegeSupport(state, attacker, city).tower);
+  }
+  const retaliation = ranged ? 0 : Math.round(damageFactor(defense, attack));
+  return { attackStrength: attack, defenseStrength: defense, districtDamage, wallDamage, retaliation };
+}
+
+export function resolveDefensibleDistrictCombat(state: GameState, attacker: Unit, tile: Tile): CombatResult {
+  if (!canAttackDefensibleDistrict(state, attacker, tile)) return { ok: false, reason: 'Cannot attack that defensible district.' };
+  const district = tile.district!;
+  const city = tile.cityId === undefined ? undefined : state.cities.find((entry) => entry.id === tile.cityId);
+  if (!city) return { ok: false, reason: 'The district has no owning city.' };
+  clearUnitFortification(attacker);
+  const rng = new RNG(state.rngState);
+  const estimate = defensibleDistrictCombatPreview(state, attacker, tile);
+  const variance = rollVariance(rng);
+  const baseDamage = Math.round(damageFactor(estimate.attackStrength, estimate.defenseStrength) * variance);
+  const ranged = isRangedUnit(attacker);
+  const maxWallHp = outerDefenseMaxHp(city);
+  const wallHp = district.outerDefenseHp ?? outerDefenseHp(city);
+  let wallDamage = 0;
+  let districtDamage = baseDamage;
+  if (wallHp > 0 && maxWallHp > 0) {
+    wallDamage = Math.min(wallHp, Math.round(baseDamage * cityWallDamagePercent(state, attacker, city, ranged)));
+    district.outerDefenseHp = Math.max(0, wallHp - wallDamage);
+    if (wallDamage > 0) district.wallLastDamagedTurn = state.turn;
+    districtDamage = cityHpDamageThroughWalls(baseDamage, wallHp, maxWallHp,
+      groupedCitySiegeSupport(state, attacker, city).tower);
+  }
+  district.hp ??= 200;
+  districtDamage = Math.min(district.hp, districtDamage);
+  const attackerDamage = ranged ? 0 : Math.round(damageFactor(estimate.defenseStrength, estimate.attackStrength) * rollVariance(rng));
+  district.hp = Math.max(0, district.hp - districtDamage);
+  attacker.hp = Math.max(0, attacker.hp - attackerDamage);
+  const conqueredByMelee = district.hp <= 0 && !ranged && attacker.hp > 0;
+  recordWarWearinessCombat(state, attacker.owner, tile.owner!, tile, {
+    attackerDied: attacker.hp <= 0,
+    defenderDied: conqueredByMelee,
+    cityCombat: true,
+  });
+  recordUnitAttack(state, attacker, !!UNIT_BY_ID[attacker.type]?.canMoveAfterAttack, tile, true);
+  let conquered = false;
+  if (district.hp <= 0) {
+    if (ranged) district.hp = 1;
+    else if (attacker.hp <= 0) district.hp = 0;
+    else {
+      district.pillaged = true;
+      district.outerDefenseHp = 0;
+      state.units = state.units.filter((unit) => unit.owner !== tile.owner || unit.q !== tile.q || unit.r !== tile.r);
+      attacker.q = tile.q;
+      attacker.r = tile.r;
+      attacker.hasMovedThisTurn = true;
+      conquered = true;
+    }
+  }
+  grantXp(state, attacker, conquered ? 10 : 3, true);
+  if (attacker.hp <= 0) removeUnit(state, attacker);
+  state.rngState = rng.state;
+  return { ok: true, attackerDamage, defenderDamage: districtDamage + wallDamage, districtConquered: conquered };
+}
+
+export function attackTargets(state: GameState, unit: Unit): { units: Unit[]; cities: City[]; districts: Tile[] } {
   const units: Unit[] = [];
   const cities: City[] = [];
+  const districts: Tile[] = [];
   const a = getTile(state, unit.q, unit.r);
-  if (!a) return { units, cities };
-  const range = attackRange(unit);
+  if (!a) return { units, cities, districts };
+  const range = attackRange(state, unit);
   for (const other of state.units) {
     if (other.owner === unit.owner || other.hp <= 0) continue;
     const b = getTile(state, other.q, other.r);
     if (!b) continue;
     if (tileDistance(a, b) > range) continue;
-    if (canAttackUnit(state, unit, other)) units.push(other);
+    if (canAttackUnit(state, unit, other, unit.owner === state.humanCiv)) units.push(other);
   }
   for (const city of state.cities) {
     if (city.owner === unit.owner) continue;
     const b = getTile(state, city.q, city.r);
     if (!b) continue;
     if (tileDistance(a, b) > range) continue;
-    if (canAttackCity(state, unit, city)) cities.push(city);
+    if (canAttackCity(state, unit, city, unit.owner === state.humanCiv)) cities.push(city);
   }
-  return { units, cities };
+  for (const tile of state.tiles) {
+    if (tile.owner === unit.owner || tileDistance(a, tile) > range || !isDefensibleDistrict(tile)) continue;
+    if (canAttackDefensibleDistrict(state, unit, tile, unit.owner === state.humanCiv)) districts.push(tile);
+  }
+  return { units, cities, districts };
 }
 
-function effectiveStrength(state: GameState, unit: Unit, attacking: boolean, isDefending: boolean): number {
+export function cityCanBombard(state: GameState, city: City): boolean {
+  const maxStrikes = 1 + (hasGovernorPromotion(state, city.id, 'victor', 'embrasure') ? 1 : 0);
+  const strikesUsed = city.cityAttackCount ?? (city.cityAttackUsed ? 1 : 0);
+  return outerDefenseMaxHp(city) > 0 && outerDefenseHp(city) > 0 && strikesUsed < maxStrikes && city.hp > 0;
+}
+
+export function cityBombardTargets(state: GameState, city: City): Unit[] {
+  if (!cityCanBombard(state, city)) return [];
+  const from = getTile(state, city.q, city.r);
+  if (!from) return [];
+  return state.units.filter((unit) => {
+    if (unit.owner === city.owner || unit.hp <= 0) return false;
+    if (!unitVisibleToCiv(state, unit, city.owner)) return false;
+    if (isShelteredByCityOrEncampment(state, unit)) return false;
+    const target = getTile(state, unit.q, unit.r);
+    if (!target || tileDistance(from, target) > 2 || !hasRangedLineOfSight(state, from, target)) return false;
+    if (city.owner < 0 || unit.owner < 0) return city.owner !== unit.owner;
+    return !!getCiv(state, city.owner)?.diplomacy[unit.owner]?.war;
+  });
+}
+
+function cityEncampment(state: GameState, city: City): NonNullable<ReturnType<typeof getTile>> | undefined {
+  return state.tiles.find((tile) => tile.cityId === city.id && tile.owner === city.owner && tile.district?.complete &&
+    !tile.district.pillaged && (tile.district.type === 'encampment' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'encampment'));
+}
+
+export function encampmentCanBombard(state: GameState, city: City): boolean {
+  const tile = cityEncampment(state, city);
+  const maxStrikes = 1 + (hasGovernorPromotion(state, city.id, 'victor', 'embrasure') ? 1 : 0);
+  const strikesUsed = tile?.district ? tile.district.bombardCount ?? (tile.district.bombardUsed ? 1 : 0) : 0;
+  if (!tile?.district || outerDefenseMaxHp(city) <= 0 || city.hp <= 0 || strikesUsed >= maxStrikes) return false;
+  return (tile.district.outerDefenseHp ?? outerDefenseMaxHp(city)) > 0;
+}
+
+export function encampmentBombardTargets(state: GameState, city: City): Unit[] {
+  if (!encampmentCanBombard(state, city)) return [];
+  const from = cityEncampment(state, city)!;
+  return state.units.filter((unit) => {
+    if (unit.owner === city.owner || unit.hp <= 0 || !unitVisibleToCiv(state, unit, city.owner)) return false;
+    if (isShelteredByCityOrEncampment(state, unit)) return false;
+    const target = getTile(state, unit.q, unit.r);
+    if (!target || tileDistance(from, target) > 2 || !hasRangedLineOfSight(state, from, target)) return false;
+    if (city.owner < 0 || unit.owner < 0) return city.owner !== unit.owner;
+    return !!getCiv(state, city.owner)?.diplomacy[unit.owner]?.war;
+  });
+}
+
+export function resolveEncampmentBombard(state: GameState, city: City, target: Unit): CombatResult {
+  if (!encampmentBombardTargets(state, city).some((unit) => unit.id === target.id)) {
+    return { ok: false, reason: 'This Encampment cannot bombard that unit.' };
+  }
+  const encampment = cityEncampment(state, city)!;
+  const rng = new RNG(state.rngState);
+  const attack = cityRangedStrength(state, city);
+  const defense = effectiveStrength(state, target, false, true) + target.promotions.reduce((bonus, id) => {
+    const promotion = PROMOTION_BY_ID[id];
+    return bonus + (promotion?.defenseVsRanged ?? 0) + (promotion?.defenseVsCityAttacks ?? 0);
+  }, 0);
+  const damage = Math.min(target.hp, Math.max(1, Math.round(damageFactor(attack, defense) * rollVariance(rng))));
+  target.hp -= damage;
+  const maxStrikes = 1 + (hasGovernorPromotion(state, city.id, 'victor', 'embrasure') ? 1 : 0);
+  const strikesUsed = (encampment.district!.bombardCount ?? (encampment.district!.bombardUsed ? 1 : 0)) + 1;
+  encampment.district!.bombardCount = strikesUsed;
+  encampment.district!.bombardUsed = strikesUsed >= maxStrikes;
+  const killed = target.hp <= 0;
+  recordWarWearinessCombat(state, city.owner, target.owner, target, {
+    defenderDied: killed && isCombatUnit(target),
+    cityCombat: true,
+  });
+  if (killed) {
+    awardGodOfWarFaith(state, city.owner, target, target.q, target.r);
+    removeUnit(state, target);
+  }
+  else if (UNIT_BY_ID[target.type]?.class !== 'support') grantXp(state, target, 2);
+  state.rngState = rng.state;
+  return { ok: true, attackerDamage: 0, defenderDamage: damage, killed };
+}
+
+export function resolveCityBombard(state: GameState, city: City, target: Unit): CombatResult {
+  if (!cityBombardTargets(state, city).some((unit) => unit.id === target.id)) {
+    return { ok: false, reason: 'This city cannot bombard that unit.' };
+  }
+  const rng = new RNG(state.rngState);
+  const attack = cityRangedStrength(state, city);
+  const defense = effectiveStrength(state, target, false, true) + target.promotions.reduce((bonus, id) => {
+    const promotion = PROMOTION_BY_ID[id];
+    return bonus + (promotion?.defenseVsRanged ?? 0) + (promotion?.defenseVsCityAttacks ?? 0);
+  }, 0);
+  const damage = Math.min(target.hp, Math.max(1, Math.round(damageFactor(attack, defense) * rollVariance(rng))));
+  target.hp -= damage;
+  const maxStrikes = 1 + (hasGovernorPromotion(state, city.id, 'victor', 'embrasure') ? 1 : 0);
+  const strikesUsed = (city.cityAttackCount ?? (city.cityAttackUsed ? 1 : 0)) + 1;
+  city.cityAttackCount = strikesUsed;
+  city.cityAttackUsed = strikesUsed >= maxStrikes;
+  const killed = target.hp <= 0;
+  recordWarWearinessCombat(state, city.owner, target.owner, target, {
+    defenderDied: killed && isCombatUnit(target),
+    cityCombat: true,
+  });
+  if (killed) {
+    awardGodOfWarFaith(state, city.owner, target, target.q, target.r);
+    removeUnit(state, target);
+  }
+  else if (UNIT_BY_ID[target.type]?.class !== 'support') grantXp(state, target, 2);
+  state.rngState = rng.state;
+  return { ok: true, attackerDamage: 0, defenderDamage: damage, killed };
+}
+
+function effectiveStrength(state: GameState, unit: Unit, attacking: boolean, isDefending: boolean, targetKind?: 'unit' | 'city', targetDomain?: Domain, combatTarget?: { q: number; r: number; owner?: number }): number {
   const def = UNIT_BY_ID[unit.type];
   if (!def) return 1;
   const civ = getCiv(state, unit.owner);
+  const opposingUnit = targetKind === 'unit' && combatTarget
+    ? state.units.find((candidate) => candidate.q === combatTarget.q && candidate.r === combatTarget.r && candidate.owner === combatTarget.owner)
+    : undefined;
+  const opposingEra = opposingUnit ? UNIT_BY_ID[opposingUnit.type]?.era : undefined;
   const mods = civ ? civMods(state, civ) : {};
-  let strength = (def.strength ?? 10) + (mods.combat ?? 0);
+  const bombardAttack = attacking && (def.bombardStrength ?? 0) > 0;
+  const rangedAttack = attacking && (def.rangedStrength ?? 0) > 0;
+  // Ranged attacks use Ranged Strength. Combat Strength still applies as a
+  // separate bonus, while terrain defense and fortification do not improve
+  // the attacker's ranged firepower.
+  let strength = (bombardAttack ? def.bombardStrength! : rangedAttack ? def.rangedStrength! : def.strength ?? 10)
+    + (unit.type === 'nihang' && civ ?
+      15 * ['barracks', 'armory', 'militaryAcademy'].filter((buildingId) => civ.flags[`nihangBuilding:${buildingId}`]).length : 0)
+    + (mods.combat ?? 0) + governmentUnitCombatBonus(state, civ, def.class)
+    + (unit.greatPersonCombatStrengthBonus ?? 0)
+    + (attacking && targetKind === 'city' ? unit.greatPersonDistrictDefenseBonus ?? 0 : 0);
+  if (attacking && targetKind === 'city' && def.districtAttackBonus) strength += def.districtAttackBonus;
+  if (unit.type === 'hetairoi' && state.units.some((general) => general.owner === unit.owner && general.type === 'greatGeneral' &&
+      general.hp > 0 && hexDistance(general.q, general.r, unit.q, unit.r) === 1)) strength += 5;
+  if (unit.type === 'khevsur') {
+    const combatTile = attacking && combatTarget ? getTile(state, combatTarget.q, combatTarget.r) : getTile(state, unit.q, unit.r);
+    if (combatTile?.hills) strength += 7;
+  }
+  const targetCiv = combatTarget?.owner === undefined ? undefined : getCiv(state, combatTarget.owner);
+  if (civ && targetCiv && !civ.isCityState && !targetCiv.isCityState) {
+    const ourVisibility = diplomaticVisibilityLevel(state, civ, targetCiv.id);
+    const theirVisibility = diplomaticVisibilityLevel(state, targetCiv, civ.id);
+    // Each level of Diplomatic Visibility above the opponent grants +3
+    // Combat Strength. Represented sources include Printing, Catherine, Trade Routes and Listening Post.
+    strength += (ourVisibility - theirVisibility) * 3;
+  }
+  if (unit.type === 'hoplite') {
+    const unitTile = getTile(state, unit.q, unit.r);
+    if (unitTile && tileNeighbors(state, unitTile).some((neighbor) =>
+      unitsAt(state, neighbor.q, neighbor.r).some((adjacent) =>
+        adjacent.id !== unit.id && adjacent.owner === unit.owner && adjacent.type === 'hoplite'))) {
+      strength += 10;
+    }
+  }
+  if (unit.type === 'llanero') {
+    const unitTile = getTile(state, unit.q, unit.r);
+    if (unitTile) strength += tileNeighbors(state, unitTile).flatMap((neighbor) => unitsAt(state, neighbor.q, neighbor.r))
+      .filter((adjacent) => adjacent.id !== unit.id && adjacent.owner === unit.owner && adjacent.type === 'llanero').length * 2;
+  }
+  const adjacentEnemyVarus = state.units.filter((candidate) => candidate.type === 'varu' &&
+    candidate.owner !== unit.owner && hexDistance(unit.q, unit.r, candidate.q, candidate.r) === 1 &&
+    isAtWar(state, unit.owner, candidate.owner)).length;
+  if (adjacentEnemyVarus) {
+    // Gathering Storm removed Varu debuff stacking; Base and Rise & Fall retain it.
+    strength -= 5 * (gameHasExpansion(state, 'gatheringStorm') ? 1 : adjacentEnemyVarus);
+  }
+  if (isDefending) strength += governmentUnitDefenseBonus(state, civ, def.domain);
+  if (!attacking && unit.type === 'ngaoMbeba' && (opposingUnit && (UNIT_BY_ID[opposingUnit.type]?.rangedStrength ?? 0) > 0)) {
+    strength += 10;
+  }
+  if (opposingEra && eraIndex(opposingEra) >= eraIndex('information') &&
+      civ?.policies.includes('cyberWarfare') && unit.type !== 'warriorMonk') strength += 10;
+  if (attacking && !rangedAttack && !bombardAttack && civ?.policies.includes('twilightValor') &&
+      ['melee', 'antiCavalry', 'cavalry', 'navalMelee', 'scout'].includes(def.class) &&
+      !['warCart', 'warriorMonk', 'giantDeathRobot'].includes(unit.type)) strength += 5;
+  if (civ && combatTarget?.owner !== undefined && combatTarget.owner !== civ.id && !getCiv(state, combatTarget.owner)?.isCityState) {
+    const commonEnemy = state.civs.some((ally) => ally.id !== civ.id &&
+      (allianceAgreement(ally.diplomacy[civ.id], 'military')?.turns ?? 0) > 0 && civ.diplomacy[combatTarget.owner!]?.war &&
+      ally.diplomacy[combatTarget.owner!]?.war);
+    if (commonEnemy) strength += 5;
+    const commonEnkiduEnemy = state.civs.some((ally) => {
+      if (ally.id === civ.id || ally.isCityState || !ally.alive) return false;
+      const alliance = civ.civ === 'sumeria'
+        ? activeAllianceAgreements(civ.diplomacy[ally.id]).length > 0
+        : ally.civ === 'sumeria' && activeAllianceAgreements(ally.diplomacy[civ.id]).length > 0;
+      return alliance && civ.diplomacy[combatTarget.owner!]?.war && ally.diplomacy[combatTarget.owner!]?.war;
+    });
+    if (commonEnkiduEnemy) strength += 5;
+  }
+  if (unit.type === 'nihang' && targetKind === 'unit' && combatTarget) {
+    const opposingUnit = state.units.find((other) => other.owner === combatTarget.owner &&
+      other.q === combatTarget.q && other.r === combatTarget.r);
+    if (opposingUnit && UNIT_BY_ID[opposingUnit.type]?.class === 'antiCavalry') strength += 5;
+  }
+  if (civ?.civ === 'hungary' && unit.leviedFrom !== undefined) strength += 5;
+  if (civ?.civ === 'hungary' && unit.type === 'huszar') {
+    strength += 3 * Object.values(civ.diplomacy).reduce((count, relation) => count + activeAllianceAgreements(relation).length, 0);
+  }
+  const protectedCityStateId = unit.leviedFrom ?? (civ?.isCityState ? civ.id : undefined);
+  const foreignMinistryOwner = unit.leviedFrom !== undefined ? civ?.id :
+    protectedCityStateId === undefined ? undefined : getSuzerain(state, protectedCityStateId);
+  if (protectedCityStateId !== undefined && foreignMinistryOwner !== undefined && state.cities
+    .filter((city) => city.owner === foreignMinistryOwner)
+    .some((city) => cityBuildings(state, city).includes('foreignMinistry'))) {
+    strength += BUILDING_BY_ID.foreignMinistry?.levyCombatStrength ?? 0;
+  }
+  if (unit.type === 'blackArmy') {
+    const unitTile = getTile(state, unit.q, unit.r);
+    if (unitTile) {
+      strength += tileNeighbors(state, unitTile)
+        .reduce((count, tile) => count + state.units.filter((other) => other.owner === unit.owner &&
+          other.leviedFrom !== undefined && other.q === tile.q && other.r === tile.r).length * 3, 0);
+    }
+  }
+  if (unit.type === 'nihang' && unit.promotions.includes('jangiKara') &&
+      hasSuzerainBonus(state, unit.owner, state.civs.find((cityState) => cityState.isCityState && cityState.civ === 'lahore')?.id ?? -1)) {
+    strength += 10;
+  }
+  const battleTile = isDefending
+    ? getTile(state, unit.q, unit.r)
+    : getTile(state, combatTarget?.q ?? unit.q, combatTarget?.r ?? unit.r);
+  if (gameHasExpansion(state, 'riseAndFall') && unit.matterhornTraining && def.domain === 'land' &&
+      unit.type !== 'warriorMonk' && battleTile?.hills) {
+    strength += 3;
+  }
+  if (unit.type === 'digger' && battleTile) {
+    if (tileNeighbors(state, battleTile).some((neighbor) => neighbor.terrain === 'coast')) strength += 10;
+    if (battleTile.owner !== unit.owner) strength += 5;
+  }
+  const battleCity = battleTile?.cityId === undefined ? undefined : state.cities.find((city) => city.id === battleTile.cityId);
+  if (isDefending && battleCity?.owner === unit.owner && hasGovernorPromotion(state, battleCity.id, 'victor', 'garrisonCommander')) strength += 5;
+  if (battleCity && battleCity.owner !== civ?.id && battleCity.religion !== null && civ &&
+      receivesFounderBelief(state, civ, 'crusade', battleCity.religion)) strength += 10;
+  if (battleCity && battleCity.owner === civ?.id && battleCity.religion !== null && civ &&
+      receivesFounderBelief(state, civ, 'defenderOfTheFaith', battleCity.religion)) strength += 5;
+  if (civ?.policies.includes('theirFinestHour') && combatTarget &&
+    !['settler', 'builder', 'trader', 'missionary', 'naturalist', 'support'].includes(def.class) &&
+    !['giantDeathRobot', 'aircraftCarrier', 'warriorMonk'].includes(unit.type)) {
+    const battleTile = getTile(state, combatTarget.q, combatTarget.r);
+    if (battleTile && (battleTile.owner === civ.id || tileNeighbors(state, battleTile).some((neighbor) => neighbor.owner === civ.id))) {
+      strength += 5;
+    }
+  }
+  if (unit.type === 'conquistador' && state.units.some((other) => other.id !== unit.id &&
+      UNIT_BY_ID[other.type]?.religiousStrength !== undefined &&
+      hexDistance(unit.q, unit.r, other.q, other.r) <= 1)) strength += 10;
+  if (civ && mods.vsDifferentReligion && combatTarget) {
+    const opponentCiv = combatTarget.owner === undefined ? undefined : getCiv(state, combatTarget.owner);
+    if (opponentCiv) {
+      const ownReligion = civilizationMajorityReligion(state, civ.id);
+      const opponentReligion = civilizationMajorityReligion(state, opponentCiv.id);
+      if (ownReligion !== null && opponentReligion !== null && ownReligion !== opponentReligion) {
+        strength += mods.vsDifferentReligion;
+      }
+    }
+  }
+  if (civ?.civ === 'vietnam') {
+    const battleTile = getTile(state, combatTarget?.q ?? unit.q, combatTarget?.r ?? unit.r);
+    if (battleTile && ['forest', 'rainforest', 'marsh'].includes(battleTile.feature ?? '')) {
+      strength += battleTile.owner === civ.id ? 10 : 5;
+    }
+  }
+  if (civ?.civ === 'japan' && civ.leader === 'Hojo Tokimune') {
+    const battleTile = getTile(state, combatTarget?.q ?? unit.q, combatTarget?.r ?? unit.r);
+    const coastalBattle = battleTile && (def.domain === 'sea'
+      ? battleTile.terrain === 'coast'
+      : def.domain === 'land' && tileNeighbors(state, battleTile).some((neighbor) => neighbor.terrain === 'coast'));
+    if (coastalBattle) strength += 5;
+  }
+  if (civ?.civ === 'germany' && civ.leader === 'Frederick Barbarossa' && combatTarget) {
+    if (combatTarget.owner !== undefined && getCiv(state, combatTarget.owner)?.isCityState) strength += 7;
+  }
+  if (civ?.civ === 'america' && civ.leader === 'Teddy Roosevelt') {
+    const capital = state.cities.find((city) => city.owner === civ.id && city.isCapital);
+    const homeContinent = capital ? getTile(state, capital.q, capital.r)?.continent : undefined;
+    const battleTile = getTile(state, combatTarget?.q ?? unit.q, combatTarget?.r ?? unit.r);
+    if (homeContinent !== undefined && battleTile?.continent === homeContinent) strength += 5;
+  }
+  if (civ?.civ === 'mongolia' && civ.leader === 'Genghis Khan'
+    && (def.cavalryRole === 'light' || def.cavalryRole === 'heavy' || unit.type === 'keshig')) strength += 3;
+  if (def.id === 'roughRider' && battleTile?.hills) strength += 10;
+  if (def.id === 'mountie' && combatTarget) {
+    const battleHex = getTile(state, combatTarget.q, combatTarget.r);
+    const parks = new Map<number, Tile[]>();
+    for (const parkTile of state.tiles) {
+      if (parkTile.nationalParkId === undefined) continue;
+      const tiles = parks.get(parkTile.nationalParkId) ?? [];
+      tiles.push(parkTile);
+      parks.set(parkTile.nationalParkId, tiles);
+    }
+    const nearbyParks = [...parks.values()].filter((park) => battleHex && park.some((parkTile) =>
+      tileDistance(battleHex, parkTile) <= 2));
+    if (nearbyParks.length) strength += 5;
+    if (nearbyParks.some((park) => park.some((parkTile) => parkTile.owner === unit.owner))) strength += 5;
+  }
+  if (attacking && civ) strength += aztecLuxuryAttackBonus(state, civ);
+  if (attacking && civ?.civ === 'scythia' && targetKind === 'unit' && combatTarget) {
+    const defender = state.units.find((candidate) => candidate.q === combatTarget.q && candidate.r === combatTarget.r);
+    if (defender && defender.hp < 100 && !['support', 'settler', 'builder', 'trader', 'missionary', 'naturalist'].includes(UNIT_BY_ID[defender.type]?.class ?? '')) {
+      strength += 5;
+    }
+  }
+  if (rangedAttack) strength += mods.rangedCombat ?? 0;
+  if (rangedAttack && targetKind === 'city' && def.domain === 'land') strength -= 17;
+  if (rangedAttack && targetKind === 'unit' && targetDomain === 'sea') strength -= 17;
+  if (bombardAttack && targetKind === 'unit' && targetDomain === 'land') strength -= 17;
+  if (bombardAttack && def.class === 'siege' && hasAdjacentDroneSupport(state, unit)) strength += 5;
   const tile = getTile(state, unit.q, unit.r);
-  if (tile) {
+  if (tile?.hills && (def.cavalryRole === 'light' || def.cavalryRole === 'heavy') && civ &&
+    state.civs.some((cityState) => cityState.isCityState && cityState.civ === 'preslav'
+      && hasSuzerainBonus(state, civ.id, cityState.id))) strength += 5;
+  if (def.id === 'redcoat' || def.id === 'gardeImperiale') {
+    const capital = state.cities.find((city) => city.owner === unit.owner && city.isCapital);
+    const capitalTile = capital ? getTile(state, capital.q, capital.r) : undefined;
+    const battleTile = combatTarget ? getTile(state, combatTarget.q, combatTarget.r) : tile;
+    if (capitalTile && battleTile && ((def.id === 'redcoat' && battleTile.continent !== capitalTile.continent) ||
+      (def.id === 'gardeImperiale' && battleTile.continent === capitalTile.continent))) strength += 10;
+  }
+  if (def.id === 'uBoat' && tile?.terrain === 'ocean') strength += 10;
+  if (def.id === 'cossack' && civ && tile && (tile.owner === civ.id || tileNeighbors(state, tile).some((neighbor) => neighbor.owner === civ.id))) strength += 5;
+  // Terrain defenses apply only while defending. Attacking units do not gain
+  // the hill/feature defense bonus from the hex they fire or charge from.
+  if (tile && isDefending && !rangedAttack) {
+    if (def.domain === 'land' && isWater(tile)) strength = embarkedDefenseStrength(state, unit);
+  }
+  if (tile && isDefending && !rangedAttack && !(def.domain === 'land' && isWater(tile))) {
     if (tile.hills) strength += 3;
     if (tile.feature === 'forest' || tile.feature === 'rainforest') strength += 3;
     if (tile.feature === 'marsh') strength -= 2;
-    if (def.domain === 'land' && isWater(tile)) strength = Math.floor(strength * 0.4);
+    if (gameHasExpansion(state, 'gatheringStorm') && tile.feature === 'geothermalFissure') strength -= 2;
+  }
+  if (tile?.wonder === 'alhambra' && isDefending) strength += 4;
+  if (tile?.improvement === 'alcazar' && isDefending) strength += 4;
+  if (tile?.improvement === 'fort' && isDefending) strength += 4;
+  if (isDefending && tile && (tile.hills || ['forest', 'rainforest', 'marsh'].includes(tile.feature ?? ''))) {
+    strength += unit.promotions.reduce((bonus, id) => bonus + (PROMOTION_BY_ID[id]?.defenseInRoughTerrain ?? 0), 0);
   }
   if (isDefending) {
     if (unit.fortified > 0) strength += Math.min(6, unit.fortifyTurns * 3);
     // Anti-cavalry bonus against cavalry.
     if (def.class === 'antiCavalry') strength += 0; // applied in resolve
   }
+  const cityCenter = !!tile && state.cities.some((city) => city.q === tile.q && city.r === tile.r);
+  const defensiveImprovement = tile?.improvement === 'fort' || tile?.improvement === 'greatWall' || tile?.improvement === 'alcazar';
+  const targetTile = combatTarget ? getTile(state, combatTarget.q, combatTarget.r) : undefined;
+  const targetIsDistrict = !!targetTile?.district || !!targetTile &&
+    state.cities.some((city) => city.q === targetTile.q && city.r === targetTile.r);
   for (const p of unit.promotions) {
     const promo = PROMOTION_BY_ID[p];
     if (!promo) continue;
     if (attacking && promo.strength) strength += promo.strength;
+    if (isDefending && promo.strengthOnDefense) strength += promo.strengthOnDefense;
+    if (promo.strengthWhenFightingInDistrict &&
+      (attacking && targetIsDistrict || isDefending && (cityCenter || !!tile?.district))) {
+      strength += promo.strengthWhenFightingInDistrict;
+    }
+    if (promo.strengthInDefensivePosition && (cityCenter || tile?.district || defensiveImprovement)) {
+      strength += promo.strengthInDefensivePosition;
+    }
+    if (rangedAttack && targetKind === 'unit' && targetDomain) {
+      strength += promo.rangedStrengthVsDomain?.[targetDomain] ?? 0;
+    }
+    if (bombardAttack && targetKind === 'unit' && targetDomain) {
+      strength += promo.bombardStrengthVsDomain?.[targetDomain] ?? 0;
+    }
+    if (rangedAttack && promo.rangedStrength) strength += promo.rangedStrength;
+    if (bombardAttack && promo.bombardStrength) strength += promo.bombardStrength;
     if (isDefending && (promo.defense ?? promo.strength)) strength += promo.defense ?? promo.strength ?? 0;
     if (attacking && promo.vsCity) strength += 0;
   }
-  if (unit.hp < 100 && def.id !== 'samurai') strength -= Math.floor((100 - unit.hp) / 10);
+  if (unit.hp < 100 && def.id !== 'samurai' && !(unit.type === 'nihang' && unit.promotions.includes('sanjo'))) {
+    const woundedPenalty = Math.round((100 - unit.hp) / 10);
+    strength -= civ?.policies.includes('nationalIdentity') ? woundedPenalty * 0.5 : woundedPenalty;
+  }
+  if (civ && !civ.isCityState) {
+    const difficulty = DIFFICULTY_BY_ID[state.difficulty];
+    strength += civ.isHuman ? difficulty?.playerCombat ?? 0 : difficulty?.aiCombat ?? 0;
+  }
+  strength += greatPersonAuraCombatStrength(state, unit);
+  if (civ) strength -= resourceShortagePenalty(civ, def);
+  if ((unit.formationSize ?? 1) > 1 && unit.promotions.includes('convoy')) strength += 10;
+  strength += formationCombatBonus(state, unit);
   return Math.max(1, strength);
 }
 
-function applyAntiCavalryBonus(attacker: Unit, defender: Unit, strength: number): number {
-  const a = UNIT_BY_ID[attacker.type];
-  const d = UNIT_BY_ID[defender.type];
-  if (a?.class === 'antiCavalry' && d?.class === 'cavalry') return strength + 10;
+/** Capture effect uses base combat strengths: ±20 strength difference maps to 100%/0%. */
+export function unitCaptureChance(attacker: Unit, defender: Unit): number {
+  if (attacker.type !== 'eagleWarrior' || defender.owner === -1) return 0;
+  const attackerStrength = UNIT_BY_ID[attacker.type]?.strength ?? 0;
+  const defenderStrength = UNIT_BY_ID[defender.type]?.strength ?? 0;
+  return Math.max(0, Math.min(100, 50 + (attackerStrength - defenderStrength) * 2.5));
+}
+
+function applyUnitClassCombatBonuses(state: GameState, unit: Unit, opponent: Unit, strength: number, defending = false): number {
+  const def = UNIT_BY_ID[unit.type];
+  const opponentClass = UNIT_BY_ID[opponent.type]?.class;
+  const opponentRole = UNIT_BY_ID[opponent.type]?.cavalryRole;
+  if (!def || !opponentClass) return strength;
+  const civ = getCiv(state, unit.owner);
+  if (opponent.owner === -1 && civ) strength += civMods(state, civ).vsBarbarians ?? 0;
+  if (def.class === 'melee' && opponentClass === 'antiCavalry') strength += 5;
+  if (def.class === 'antiCavalry' && opponentClass === 'cavalry' &&
+      !UNIT_BY_ID[opponent.type]?.ignoresAntiCavalryBonus) strength += 10;
+  for (const id of unit.promotions) {
+    const promo = PROMOTION_BY_ID[id];
+    strength += promo?.strengthVsClass?.[opponentClass] ?? 0;
+    if (UNIT_BY_ID[opponent.type]?.domain) strength += promo?.strengthVsDomain?.[UNIT_BY_ID[opponent.type].domain] ?? 0;
+    if (opponentRole) strength += promo?.strengthVsCavalryRole?.[opponentRole] ?? 0;
+    if (defending) strength += promo?.defenseVsClass?.[opponentClass] ?? 0;
+    if (defending && opponentRole) strength += promo?.defenseVsCavalryRole?.[opponentRole] ?? 0;
+    if (!defending) strength += promo?.attackStrengthVsClass?.[opponentClass] ?? 0;
+    if (!defending && opponent.fortified > 0) strength += promo?.attackStrengthVsFortified ?? 0;
+    if (opponent.hp < 100) strength += promo?.strengthVsDamagedUnit ?? 0;
+    if (defending && promo?.defenseVsRanged && (UNIT_BY_ID[opponent.type]?.rangedStrength ?? 0) > 0) {
+      strength += promo.defenseVsRanged;
+    }
+  }
+  if (opponentClass === 'cavalry' && def.class !== 'antiCavalry') {
+    const tile = getTile(state, unit.q, unit.r);
+    if (tile) {
+      const protectedByHoldTheLine = tileNeighbors(state, tile).flatMap((neighbor) => unitsAt(state, neighbor.q, neighbor.r))
+        .some((support) => support.owner === unit.owner && UNIT_BY_ID[support.type]?.class === 'antiCavalry' &&
+          support.promotions.includes('holdTheLine'));
+      if (protectedByHoldTheLine) strength += 10;
+    }
+  }
   return strength;
+}
+
+function usesMeleeCombat(unit: Unit): boolean {
+  const def = UNIT_BY_ID[unit.type];
+  return !!def && !def.rangedStrength && !def.bombardStrength && isCombatUnit(unit);
+}
+
+function riverAttackPenalty(state: GameState, attacker: Unit, target: { q: number; r: number }): number {
+  if (!usesMeleeCombat(attacker) || attacker.promotions.includes('amphibious')) return 0;
+  const from = getTile(state, attacker.q, attacker.r);
+  const to = getTile(state, target.q, target.r);
+  return from && to && riverBetween(from, to) ? -5 : 0;
+}
+
+function amphibiousAttackPenalty(state: GameState, attacker: Unit, target: { q: number; r: number }): number {
+  if (!usesMeleeCombat(attacker) || attacker.promotions.includes('amphibious')) return 0;
+  const from = getTile(state, attacker.q, attacker.r);
+  const to = getTile(state, target.q, target.r);
+  return from && to && isWater(from) && !isWater(to) ? -10 : 0;
+}
+
+function formationCombatBonuses(state: GameState, attacker: Unit, defender: Unit): { attack: number; defense: number } {
+  const attackerCiv = getCiv(state, attacker.owner);
+  const defenderCiv = getCiv(state, defender.owner);
+  const defenderTile = getTile(state, defender.q, defender.r);
+  if (!defenderTile) return { attack: 0, defense: 0 };
+  const adjacent = tileNeighbors(state, defenderTile).flatMap((tile) => unitsAt(state, tile.q, tile.r));
+  const flankingUnits = usesMeleeCombat(defender)
+    ? adjacent.filter((unit) => unit.owner === attacker.owner && usesMeleeCombat(unit)).length
+    : 0;
+  const attackerDomain = UNIT_BY_ID[attacker.type]?.domain;
+  const flankingBonusPct = attackerCiv
+    ? attackerDomain === 'sea' ? (civMods(state, attackerCiv).navalFlankingBonusPct ?? 0)
+      : attackerDomain === 'land' ? (civMods(state, attackerCiv).landFlankingBonusPct ?? 0) : 0
+    : 0;
+  const flankingBonusMultiplier = 1 + (flankingBonusPct + (UNIT_BY_ID[attacker.type]?.flankingBonusPct ?? 0)) / 100;
+  const flankingMultiplier = attacker.promotions.reduce((multiplier, id) =>
+    multiplier * (PROMOTION_BY_ID[id]?.flankingBonusMultiplier ?? (id === 'doubleEnvelopment' ? 2 : 1)), 1);
+  const attackerBonus = attackerCiv?.civics.includes('militaryTradition') && usesMeleeCombat(attacker) && flankingUnits >= 2
+    ? (flankingUnits - 1) * 2 * flankingMultiplier * flankingBonusMultiplier
+    : 0;
+  const supportMultiplier = defender.promotions.reduce((multiplier, id) =>
+    multiplier * (PROMOTION_BY_ID[id]?.supportBonusMultiplier ?? 1), 1);
+  const unitSupportMultiplier = UNIT_BY_ID[defender.type]?.supportBonusMultiplier ?? 1;
+  const defendingSupport = defenderCiv?.civics.includes('militaryTradition') && usesMeleeCombat(attacker)
+    ? adjacent.filter((unit) => unit.owner === defender.owner && isCombatUnit(unit)).length * 2 * supportMultiplier * unitSupportMultiplier
+    : 0;
+  const nihangFlankingBonus = attacker.type === 'nihang' && attacker.promotions.includes('tegh') && flankingUnits > 0 ? 7 : 0;
+  return { attack: attackerBonus + nihangFlankingBonus, defense: defendingSupport };
+}
+
+/** Adventures with Enkidu: combat experience is also awarded to the nearest allied unit within five tiles. */
+function shareEnkiduCombatExperience(state: GameState, source: Unit, enemyOwner: number, amount: number): void {
+  if (amount <= 0 || enemyOwner < 0) return;
+  const owner = getCiv(state, source.owner);
+  const enemy = getCiv(state, enemyOwner);
+  if (!owner || owner.isCityState || !enemy || enemy.isCityState || !owner.diplomacy[enemyOwner]?.war) return;
+  const candidates = state.units.flatMap((unit) => {
+    if (unit.id === source.id || unit.hp <= 0 || hexDistance(source.q, source.r, unit.q, unit.r) > 5) return [];
+    const ally = getCiv(state, unit.owner);
+    if (!ally || ally.isCityState || !ally.alive || unit.leviedFrom !== undefined) return [];
+    const enkiduAlliance = owner.civ === 'sumeria'
+      ? activeAllianceAgreements(owner.diplomacy[ally.id]).length > 0
+      : ally.civ === 'sumeria' && activeAllianceAgreements(ally.diplomacy[owner.id]).length > 0;
+    if (!enkiduAlliance || !ally.diplomacy[enemyOwner]?.war) return [];
+    const def = UNIT_BY_ID[unit.type];
+    if (!def || !['melee', 'ranged', 'antiCavalry', 'cavalry', 'siege', 'scout', 'navalMelee',
+      'navalRanged', 'navalRaider', 'carrier', 'airFighter', 'airBomber'].includes(def.class)) return [];
+    return [{ unit, distance: hexDistance(source.q, source.r, unit.q, unit.r) }];
+  }).sort((a, b) => a.distance - b.distance || a.unit.id - b.unit.id);
+  if (candidates.length) addUnitExperience(candidates[0].unit, amount, state.gameSpeed);
 }
 
 export function resolveUnitCombat(state: GameState, attacker: Unit, defender: Unit): CombatResult {
   if (!canAttackUnit(state, attacker, defender)) return { ok: false, reason: 'Cannot attack that unit.' };
   const rng = new RNG(state.rngState);
   const defDef = UNIT_BY_ID[defender.type];
-  if (!defDef) return { ok: false, reason: 'Unknown defender.' };
+  const attackerDef = UNIT_BY_ID[attacker.type];
+  if (!defDef || !attackerDef) return { ok: false, reason: 'Unknown combat unit.' };
+  clearUnitFortification(attacker);
 
-  // Civilian capture: a melee unit that attacks an undefended civilian captures it.
-  if (['settler', 'builder', 'trader', 'missionary'].includes(defDef.class) && !isRangedUnit(attacker)) {
-    defender.owner = attacker.owner;
-    defender.moves = 0;
-    defender.hp = 100;
-    defender.promotions = [];
-    defender.xp = 0;
-    defender.level = 1;
+  // Civ VI resolves an exposed noncombat unit when a military unit enters its
+  // tile. Spec Ops are the specific exception: their ranged attack can target
+  // and destroy an enemy Support unit without entering its escorted tile.
+  const directSupportAttack = attackerDef.canAttackSupportDirectly && defDef.class === 'support';
+  if (!isCombatUnit(defender) && !directSupportAttack) {
+    const wasCapturable = defDef.class === 'settler' || defDef.class === 'builder';
+    let retreated = false;
+    let plunderGold = 0;
+    attacker.q = defender.q;
+    attacker.r = defender.r;
+    if (wasCapturable) {
+      defender.owner = attacker.owner;
+      defender.moves = 0;
+      defender.hp = 100;
+      defender.promotions = [];
+      defender.xp = 0;
+      defender.level = 1;
+    } else if (defDef.class === 'trader') {
+      // A plundered Trader is destroyed and its Trade Route ends immediately.
+      const routeOwner = getCiv(state, defender.owner);
+      const route = routeOwner?.tradeRoutes.find((candidate) => candidate.id === defender.tradeRouteId);
+      const plunderer = getCiv(state, attacker.owner);
+      if (route && plunderer) {
+        // GS grants Gold for plundering a route; sea routes pay 50% more,
+        // with Great Admirals able to increase that sea-route reward further.
+        // Standard reward scales with speed and pillage-yield modifiers.
+        // Era scaling remains unverified against the executable rules data.
+        const isSeaRoute = route.path?.some((point) => {
+          const tile = getTile(state, point.q, point.r);
+          return !!tile && isWater(tile);
+        }) ?? false;
+        const plunderMods = civMods(state, plunderer);
+        const plunderBonusPct = (plunderMods.pillageYieldPct ?? 0) +
+          (plunderMods.tradeRoutePlunderPct ?? 0) +
+          (isSeaRoute ? plunderMods.seaTradeRoutePlunderPct ?? 0 : 0);
+        const seaBonusPct = isSeaRoute ? 50 : 0;
+        plunderGold = Math.round(50 * gameSpeedCostMultiplier(state.gameSpeed) *
+          (1 + (plunderBonusPct + seaBonusPct) / 100));
+        plunderer.gold += plunderGold;
+        if (plunderer.isHuman) state.notifications.push({
+          id: state.nextNotificationId++, turn: state.turn, civ: plunderer.id,
+          text: `Plundered an enemy Trade Route. +${plunderGold} Gold.`, type: 'gold', q: defender.q, r: defender.r,
+        });
+      }
+      removeUnit(state, defender);
+    } else if (['greatPerson', 'missionary', 'naturalist'].includes(defDef.class)) {
+      const refuge = nearestCityRefuge(state, defender);
+      if (refuge) {
+        defender.q = refuge.q;
+        defender.r = refuge.r;
+        retreated = true;
+      } else {
+        removeUnit(state, defender);
+      }
+    } else {
+      removeUnit(state, defender);
+    }
     attacker.hasAttacked = true;
     attacker.moves = 0;
     attacker.movedThisTurn = true;
     state.rngState = rng.state;
-    return { ok: true, captured: true, xpGained: 2 };
+    return { ok: true, ...(wasCapturable ? { captured: true } : {}), ...(retreated ? { retreated: true } : {}),
+      ...(plunderGold ? { plunderGold } : {}), xpGained: 0 };
   }
 
-  let atk = effectiveStrength(state, attacker, true, false);
-  let def = effectiveStrength(state, defender, false, true);
-  atk = applyAntiCavalryBonus(attacker, defender, atk);
+  let atk = effectiveStrength(state, attacker, true, false, 'unit', defDef.domain, defender);
+  let def = effectiveStrength(state, defender, false, true, 'unit', UNIT_BY_ID[attacker.type]?.domain, attacker);
+  atk = applyUnitClassCombatBonuses(state, attacker, defender, atk);
+  def = applyUnitClassCombatBonuses(state, defender, attacker, def, true);
+  atk += riverAttackPenalty(state, attacker, defender);
+  atk += amphibiousAttackPenalty(state, attacker, defender);
+  const formation = formationCombatBonuses(state, attacker, defender);
+  atk += formation.attack;
+  def += formation.defense;
 
   const ranged = isRangedUnit(attacker);
   const variance = rollVariance(rng);
   let defenderDamage = Math.round(damageFactor(atk, def) * variance);
   let attackerDamage = 0;
   if (!ranged) {
-    attackerDamage = Math.round(damageFactor(def, atk) * (0.85 + rng.next() * 0.3));
+    attackerDamage = Math.round(damageFactor(def, atk) * rollVariance(rng));
   }
-  // Cities provide protection to units inside them.
-  const defCity = state.cities.find((c) => c.q === defender.q && c.r === defender.r);
-  if (defCity && defCity.owner === defender.owner) defenderDamage = Math.max(1, Math.round(defenderDamage * 0.7));
-
   defenderDamage = Math.max(1, Math.min(defender.hp, defenderDamage));
   attackerDamage = Math.max(0, Math.min(attacker.hp, attackerDamage));
+  let retreated = false;
+  if (attackerDef.pushesDefender && defenderDamage > attackerDamage && defenderDamage < defender.hp) {
+    const retreatTile = wingedHussarRetreatTile(state, attacker, defender);
+    if (retreatTile) {
+      defender.q = retreatTile.q;
+      defender.r = retreatTile.r;
+      clearUnitFortification(defender);
+      retreated = true;
+    } else {
+      // Controlled-game/community combat observations indicate the blocked
+      // defender takes damage as if the Hussar had +10 Combat Strength.
+      defenderDamage = Math.max(1, Math.min(defender.hp,
+        Math.round(damageFactor(atk + WINGED_HUSSAR_PINNED_STRENGTH_BONUS, def) * variance)));
+    }
+  }
   defender.hp -= defenderDamage;
   attacker.hp -= attackerDamage;
-  attacker.hasAttacked = true;
-  attacker.movedThisTurn = true;
-  attacker.moves = 0;
+  recordWarWearinessCombat(state, attacker.owner, defender.owner, defender, {
+    attackerDied: attacker.hp <= 0,
+    defenderDied: defender.hp <= 0,
+  });
+  recordUnitAttack(state, attacker, !!attackerDef.canMoveAfterAttack, defender, false);
 
   let killed = false;
+  let capturedAsBuilder = false;
+  let captureChance = 0;
   if (defender.hp <= 0) {
     killed = true;
-    removeUnit(state, defender);
-    grantXp(attacker, 8);
+    if (getCiv(state, attacker.owner)?.policies.includes('nativeConquest') &&
+        eraIndex(defDef.era) < eraIndex(attackerDef.era)) {
+      const reward = Math.round((defDef.strength ?? 0) * 0.5 * gameSpeedCostMultiplier(state.gameSpeed));
+      getCiv(state, attacker.owner)!.gold += reward;
+    }
+    if (attacker.type === 'warriorMonk' && attacker.promotions.includes('disciples') && attacker.religion !== undefined) {
+      applyTheologicalCombatPressure(state, attacker.religion, undefined, defender.q, defender.r);
+    }
+    const defenderCiv = getCiv(state, defender.owner);
+    const defenderTile = getTile(state, defender.q, defender.r);
+    if (attacker.type === 'eagleWarrior' && defender.owner !== -1 && defenderCiv && defenderCiv.alive && defenderTile && !isWater(defenderTile)) {
+      captureChance = unitCaptureChance(attacker, defender);
+      if (captureChance >= 100 || (captureChance > 0 && rng.next() * 100 < captureChance)) {
+        removeUnit(state, defender);
+        capturedAsBuilder = !!spawnUnit(state, attacker.owner, 'builder', defender.q, defender.r, {
+          fullMoves: false, countForProgression: false,
+        });
+      }
+    }
+    if (!capturedAsBuilder) removeUnit(state, defender);
+    healAfterUnitKill(state, attacker);
+    if (attackerDef.id === 'roughRider') {
+      const roughRiderCiv = getCiv(state, attacker.owner);
+      const capital = state.cities.find((city) => city.owner === attacker.owner && city.isCapital);
+      const capitalContinent = capital ? getTile(state, capital.q, capital.r)?.continent : undefined;
+      if (roughRiderCiv?.civ === 'america' && capitalContinent !== undefined && defenderTile?.continent === capitalContinent) {
+        const culture = Math.round((defDef.strength ?? 0) * 0.5 * gameSpeedCostMultiplier(state.gameSpeed));
+        roughRiderCiv.cultureOverflow += culture;
+        roughRiderCiv.cultureLifetime += culture;
+      }
+    }
     state.stats.battlesWon++;
     const civ = getCiv(state, attacker.owner);
     if (civ) {
@@ -195,7 +1291,38 @@ export function resolveUnitCombat(state: GameState, attacker: Unit, defender: Un
         civ.flags['barbKills'] = (civ.flags['barbKills'] ?? 0) + 1;
         triggerBoost(state, civ.id, `killBarbarians:${Math.min(3, civ.flags['barbKills'])}`);
       }
+      const defeatedFormationSize = defender.formationSize ?? 1;
+      if (attacker.type === 'giantDeathRobot' && defender.owner !== -1 && normalAgeDedicationApplies(civ, 'automatonWarfare')) {
+        addEraScore(state, civ, 1, 'Destroyed a non-Barbarian unit with Automaton Warfare');
+      }
+      if (defDef.domain === 'land' && defender.owner !== -1 && normalAgeDedicationApplies(civ, 'toArms') &&
+          (defeatedFormationSize === 2 || defeatedFormationSize === 3)) {
+        addEraScore(state, civ, defeatedFormationSize === 2 ? 1 : 2, `Destroyed a non-Barbarian ${defeatedFormationSize === 2 ? 'Corps' : 'Army'} for To Arms!`);
+      }
+      if (defDef.domain === 'sea' && defender.owner !== -1 && normalAgeDedicationApplies(civ, 'hicSuntDracones')) {
+        addEraScore(state, civ, 1, 'Destroyed a non-Barbarian Naval unit for Hic Sunt Dracones');
+      }
+      if (defDef.domain === 'sea' && attacker.promotions.some((id) => PROMOTION_BY_ID[id]?.goldFromNavalVictory)) {
+        civ.gold += Math.round((defDef.strength ?? 0) * gameSpeedCostMultiplier(state.gameSpeed));
+      }
+      if (attacker.type === 'nihang' && attacker.promotions.includes('trehsoolMukh')) {
+        civ.faith += Math.round((defDef.strength ?? 0) * 0.5 * gameSpeedCostMultiplier(state.gameSpeed));
+      }
+      awardGodOfWarFaith(state, civ.id, defender, defender.q, defender.r);
+      if (civ.civ === 'georgia') civ.faith += Math.round((defDef.strength ?? 0) * 0.5 * gameSpeedCostMultiplier(state.gameSpeed));
+      if (attacker.type === 'hetairoi') {
+        addGreatPersonPoints(state, civ, 'general', 5 * gameSpeedCostMultiplier(state.gameSpeed));
+      }
+      if (defender.owner !== -1 && state.civs.some((cityState) =>
+        cityState.isCityState && cityState.civ === 'wolin' && hasSuzerainBonus(state, civ.id, cityState.id))) {
+        const greatPersonPoints = (defDef.strength ?? 0) * 0.25 * gameSpeedCostMultiplier(state.gameSpeed);
+        if (attackerDef.domain === 'sea') addGreatPersonPoints(state, civ, 'admiral', greatPersonPoints);
+        else if (attackerDef.domain === 'land') addGreatPersonPoints(state, civ, 'general', greatPersonPoints);
+      }
+      if (attacker.type === 'gardeImperiale') addGreatPersonPoints(state, civ, 'general', 10);
+      if (civ.civ === 'scythia' && attacker.hp > 0) attacker.hp = Math.min(100, attacker.hp + 30);
       triggerBoost(state, civ.id, `kill:${defender.type}`);
+      triggerBoost(state, civ.id, `killWith:${attacker.type}`);
     }
     // Melee units can advance into the tile.
     if (!ranged) {
@@ -206,24 +1333,32 @@ export function resolveUnitCombat(state: GameState, attacker: Unit, defender: Un
         if (def?.domain === 'sea' ? isWater(tile) : !isWater(tile)) {
           attacker.q = tile.q;
           attacker.r = tile.r;
+          attacker.hasMovedThisTurn = true;
         }
       }
     }
-  } else {
-    grantXp(attacker, 4);
-    grantXp(defender, 3);
   }
   if (attacker.hp <= 0) {
     removeUnit(state, attacker);
-    grantXp(defender, 8);
   }
+  const attackerXp = attacker.hp > 0
+    ? grantXp(state, attacker, unitCombatExperience(attacker, defender, ranged, true, defender.hp <= 0), true)
+    : 0;
+  let defenderXp = 0;
+  if (defender.hp > 0) {
+    defenderXp = grantXp(state, defender, unitCombatExperience(defender, attacker, ranged, false, attacker.hp <= 0));
+  }
+  shareEnkiduCombatExperience(state, attacker, defender.owner, attackerXp);
+  shareEnkiduCombatExperience(state, defender, attacker.owner, defenderXp);
   state.rngState = rng.state;
   return {
     ok: true,
     attackerDamage,
     defenderDamage,
     killed,
-    xpGained: killed ? 8 : 4,
+    ...(retreated ? { retreated: true } : {}),
+    ...(capturedAsBuilder ? { captured: true, captureChance } : {}),
+    xpGained: attackerXp,
   };
 }
 
@@ -231,63 +1366,90 @@ export function resolveCityCombat(state: GameState, attacker: Unit, city: City):
   if (!canAttackCity(state, attacker, city)) return { ok: false, reason: 'Cannot attack that city.' };
   const rng = new RNG(state.rngState);
   const defDef = UNIT_BY_ID[attacker.type];
+  if (!defDef) return { ok: false, reason: 'Unknown attacking unit.' };
+  clearUnitFortification(attacker);
   const ranged = isRangedUnit(attacker);
   const civ = getCiv(state, attacker.owner);
   const mods = civ ? civMods(state, civ) : {};
-  let atk = effectiveStrength(state, attacker, true, false);
+  let atk = effectiveStrength(state, attacker, true, false, 'city', undefined, city);
   for (const p of attacker.promotions) {
     const promo = PROMOTION_BY_ID[p];
     if (promo?.vsCity) atk += promo.vsCity;
   }
   atk += mods.vsCity ?? 0;
-  if (defDef?.class === 'siege') atk += 5;
+  atk += riverAttackPenalty(state, attacker, city);
+  atk += amphibiousAttackPenalty(state, attacker, city);
   const defense = cityDefenseStrength(state, city);
   let damage = Math.round(damageFactor(atk, defense) * rollVariance(rng));
 
   let wallDamage = 0;
-  if (city.wallHp > 0) {
-    wallDamage = Math.min(city.wallHp, Math.round(damage * (defDef?.class === 'siege' ? 1.5 : 1)));
-    city.wallHp -= wallDamage;
-    damage = Math.max(1, Math.round(damage * 0.25));
+  const defenseHpBeforeAttack = outerDefenseHp(city);
+  if (defenseHpBeforeAttack > 0) {
+    // Civ VI walls absorb 15% of melee damage, 50% of ranged damage, and
+    // 100% of Bombard damage. Siege units use Bombard-class damage here.
+    const wallDamagePct = cityWallDamagePercent(state, attacker, city, ranged);
+    wallDamage = Math.min(defenseHpBeforeAttack, Math.round(damage * wallDamagePct));
+    if (city.urbanDefenseHp !== undefined) city.urbanDefenseHp = Math.max(0, city.urbanDefenseHp - wallDamage);
+    else city.wallHp = Math.max(0, city.wallHp - wallDamage);
+    if (wallDamage > 0) city.wallLastDamagedTurn = state.turn;
+    damage = cityHpDamageThroughWalls(damage, defenseHpBeforeAttack, outerDefenseMaxHp(city),
+      groupedCitySiegeSupport(state, attacker, city).tower);
   }
   city.hp = Math.max(0, city.hp - damage);
+  const cityReachedZero = city.hp <= 0;
 
   // City retaliation, stronger against melee attackers.
   let attackerDamage = 0;
   if (!ranged) {
-    attackerDamage = Math.round(damageFactor(defense, atk) * (0.85 + rng.next() * 0.3));
-    // Garrison unit takes some damage too.
-    const garrison = state.units.find((u) => u.owner === city.owner && u.q === city.q && u.r === city.r);
-    if (garrison) garrison.hp = Math.max(1, garrison.hp - Math.round(attackerDamage * 0.25));
+    attackerDamage = Math.round(damageFactor(defense, atk) * rollVariance(rng));
   }
   attacker.hp = Math.max(0, attacker.hp - attackerDamage);
-  attacker.hasAttacked = true;
-  attacker.moves = 0;
-  attacker.movedThisTurn = true;
+  recordWarWearinessCombat(state, attacker.owner, city.owner, city, {
+    attackerDied: attacker.hp <= 0,
+    cityCombat: true,
+  });
+  recordUnitAttack(state, attacker, !!defDef.canMoveAfterAttack, city, true);
 
   let cityCaptured = false;
   if (city.hp <= 0) {
     if (!ranged) {
       const attackerCiv = getCiv(state, attacker.owner);
-      if (attackerCiv) {
+      if (attackerCiv && attacker.hp > 0) {
         captureCity(state, city, attacker.owner);
         cityCaptured = true;
-        grantXp(attacker, 10);
         state.stats.battlesWon++;
-        attacker.moves = 0;
-        // Move the attacker into the city.
+        // Move the attacker into the city while retaining any Cossack movement.
         attacker.q = city.q;
         attacker.r = city.r;
-      } else {
-        // Non-civilization attackers (e.g. barbarians) cannot capture cities.
+        attacker.hasMovedThisTurn = true;
+        // Isibongo promotes the capturing unit into the strongest formation
+        // unlocked by Shaka's early Corps/Army civics.
+        if (attackerCiv.civ === 'zulu') {
+          if (attackerCiv.civics.includes('nationalism') && (attacker.formationSize ?? 1) < 3) attacker.formationSize = 3;
+          else if ((attacker.formationSize ?? 1) === 1 && attackerCiv.civics.includes('mercenaries')) attacker.formationSize = 2;
+          const formedDef = UNIT_BY_ID[attacker.type];
+          if (formedDef?.strength) attackerCiv.flags['strongestUnitStrengthBuilt'] = Math.max(
+            attackerCiv.flags['strongestUnitStrengthBuilt'] ?? 0,
+            formedDef.strength + formationCombatBonus(state, attacker),
+          );
+          if (formedDef?.rangedStrength) attackerCiv.flags['strongestRangedStrengthBuilt'] = Math.max(
+            attackerCiv.flags['strongestRangedStrengthBuilt'] ?? 0,
+            formedDef.rangedStrength + formationCombatBonus(state, attacker),
+          );
+        }
+      } else if (!attackerCiv) {
+        // Barbarians cannot take a city. A surviving player's melee unit can
+        // still enter the 0-HP City Center on a later attack.
         city.hp = 1;
+      } else {
+        // Capture requires the attacker to survive and enter the City Center.
+        // Leave the city at 0 HP so another living melee unit can occupy it.
       }
     } else {
       city.hp = 1;
     }
-  } else {
-    grantXp(attacker, 4);
   }
+  grantXp(state, attacker, cityReachedZero ? 10 : 3, true);
   if (attacker.hp <= 0) removeUnit(state, attacker);
   state.rngState = rng.state;
   return { ok: true, attackerDamage, defenderDamage: damage + wallDamage, cityCaptured };
@@ -304,10 +1466,18 @@ export function combatPrediction(state: GameState, attacker: Unit, defender: Uni
 } {
   const isCity = 'pop' in defender;
   const ranged = isRangedUnit(attacker);
-  let atk = effectiveStrength(state, attacker, true, false);
-  let def = isCity ? cityDefenseStrength(state, defender as City) : effectiveStrength(state, defender as Unit, false, true);
+  const defenderDefForStrength = !isCity ? UNIT_BY_ID[(defender as Unit).type] : undefined;
+  let atk = effectiveStrength(state, attacker, true, false, isCity ? 'city' : 'unit', defenderDefForStrength?.domain, defender);
+  let def = isCity ? cityDefenseStrength(state, defender as City)
+    : effectiveStrength(state, defender as Unit, false, true, 'unit', UNIT_BY_ID[attacker.type]?.domain, attacker);
   if (!isCity) {
-    atk = applyAntiCavalryBonus(attacker, defender as Unit, atk);
+    atk = applyUnitClassCombatBonuses(state, attacker, defender as Unit, atk);
+    def = applyUnitClassCombatBonuses(state, defender as Unit, attacker, def, true);
+    atk += riverAttackPenalty(state, attacker, defender as Unit);
+    atk += amphibiousAttackPenalty(state, attacker, defender as Unit);
+    const formation = formationCombatBonuses(state, attacker, defender as Unit);
+    atk += formation.attack;
+    def += formation.defense;
   } else {
     const attackerDef = UNIT_BY_ID[attacker.type];
     const civ = getCiv(state, attacker.owner);
@@ -317,19 +1487,30 @@ export function combatPrediction(state: GameState, attacker: Unit, defender: Uni
       if (promo?.vsCity) atk += promo.vsCity;
     }
     atk += mods.vsCity ?? 0;
-    if (attackerDef?.class === 'siege') atk += 5;
+    atk += riverAttackPenalty(state, attacker, defender as City);
+    atk += amphibiousAttackPenalty(state, attacker, defender as City);
   }
   let damage = Math.round(damageFactor(atk, def));
+  if (!isCity && UNIT_BY_ID[attacker.type]?.pushesDefender) {
+    const defenderUnit = defender as Unit;
+    const retaliationEstimate = ranged ? 0 : Math.round(damageFactor(def, atk));
+    if (damage > retaliationEstimate && damage < defenderUnit.hp && !wingedHussarRetreatTile(state, attacker, defenderUnit)) {
+      damage = Math.round(damageFactor(atk + WINGED_HUSSAR_PINNED_STRENGTH_BONUS, def));
+    }
+  }
   let cityDamage = isCity ? damage : 0;
   let wallDamage = 0;
-  if (isCity && (defender as City).wallHp > 0) {
-    const attackerDef = UNIT_BY_ID[attacker.type];
-    wallDamage = Math.min((defender as City).wallHp, Math.round(damage * (attackerDef?.class === 'siege' ? 1.5 : 1)));
-    cityDamage = Math.max(1, Math.round(damage * 0.25));
+  if (isCity && outerDefenseHp(defender as City) > 0) {
+    const city = defender as City;
+    const defenseHpBeforeAttack = outerDefenseHp(city);
+    const wallDamagePct = cityWallDamagePercent(state, attacker, city, ranged);
+    wallDamage = Math.min(defenseHpBeforeAttack, Math.round(damage * wallDamagePct));
+    cityDamage = cityHpDamageThroughWalls(damage, defenseHpBeforeAttack, outerDefenseMaxHp(city),
+      groupedCitySiegeSupport(state, attacker, city).tower);
     damage = cityDamage + wallDamage;
   }
   const defenderDef = !isCity ? UNIT_BY_ID[(defender as Unit).type] : undefined;
-  const civilianDefender = !!defenderDef && ['settler', 'builder', 'trader', 'missionary'].includes(defenderDef.class);
+  const civilianDefender = !!defenderDef && (!isCity && (defender as Unit).type === 'militaryEngineer' || ['settler', 'builder', 'trader', 'missionary', 'naturalist', 'greatPerson', 'support'].includes(defenderDef.class));
   const retaliation = ranged || civilianDefender ? 0 : Math.round(damageFactor(def, atk));
   return {
     attackStrength: Math.round(atk),
@@ -342,9 +1523,9 @@ export function combatPrediction(state: GameState, attacker: Unit, defender: Uni
   };
 }
 
-export function bestAttackTarget(state: GameState, unit: Unit): Unit | City | null {
+export function bestAttackTarget(state: GameState, unit: Unit): Unit | City | Tile | null {
   const targets = attackTargets(state, unit);
-  let best: Unit | City | null = null;
+  let best: Unit | City | Tile | null = null;
   let bestScore = -Infinity;
   for (const u of targets.units) {
     const pred = combatPrediction(state, unit, u);
@@ -360,6 +1541,15 @@ export function bestAttackTarget(state: GameState, unit: Unit): Unit | City | nu
     if (score > bestScore) {
       bestScore = score;
       best = c;
+    }
+  }
+  for (const tile of targets.districts) {
+    const preview = defensibleDistrictCombatPreview(state, unit, tile);
+    const hp = tile.district?.hp ?? 200;
+    const score = preview.districtDamage - preview.retaliation * 0.5 + (hp <= preview.districtDamage ? 15 : 0);
+    if (score > bestScore) {
+      bestScore = score;
+      best = tile;
     }
   }
   return best;
@@ -385,6 +1575,6 @@ export function adjacentEnemyUnits(state: GameState, unit: Unit): Unit[] {
 }
 
 export function isAtWarWithOwner(state: GameState, civ: Civ, owner: number): boolean {
-  if (owner === -1) return true;
+  if (owner < 0) return true;
   return !!civ.diplomacy[owner]?.war;
 }

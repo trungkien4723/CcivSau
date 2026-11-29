@@ -1,14 +1,18 @@
 import type { City, Civ, GameState, GreatPersonClass, NewGameOptions, Tile } from './types';
-import { emptyYields, GREAT_PERSON_CLASSES } from './types';
+import { emptyYields, GREAT_PERSON_CLASSES, inferMapSize, tileKey, VICTORY_TYPES } from './types';
 import { CIVS, CIV_BY_ID } from './data/civs';
-import { CITY_STATES, CITY_STATE_BY_ID, DIFFICULTY_BY_ID } from './data/cityStates';
+import { CITY_STATE_BY_ID, cityStatesForGame, cityStatesForMatch, DIFFICULTY_BY_ID } from './data/cityStates';
 import { generateMap } from './mapgen';
 import { RNG } from './rng';
-import { getCiv, getTile, tileNeighbors } from './map';
+import { getCiv, getTile, hasTech, isImpassable, isLand, tileNeighbors } from './map';
+import { hexDistance } from './hex';
 import { spawnUnit } from './spawn';
 import { computeVisibility } from './map';
 import { meetVisibleCivs } from './diplomacy';
-import { addBuildingToCity } from './cities';
+import { addBuildingToCity, claimInitialCityTiles } from './cities';
+import { gameSpeedCostMultiplier, gameSpeedTurnLimit, normalizeGameSpeed } from './speed';
+import { initializeBarbarianOutposts } from './ai';
+import { countClimateFeatures } from './climate';
 
 function emptyGreatPeoplePoints(): Record<GreatPersonClass, number> {
   const out = {} as Record<GreatPersonClass, number>;
@@ -34,11 +38,19 @@ function makeCiv(
     isHuman,
     isCityState,
     cityStateType: csType,
+    cityStateHasHadSuzerain: false,
     alive: true,
     gold: isCityState ? 50 : 10,
     faith: 0,
     techs: [],
+    futureTechCompletions: 0,
     civics: [],
+    futureCivicCompletions: 0,
+    governorTitles: 0,
+    governors: [],
+    diplomaticFavor: 0,
+    diplomaticVictoryPoints: 0,
+    strategicStockpile: {},
     researching: null,
     researchProgress: 0,
     scienceOverflow: 0,
@@ -53,19 +65,39 @@ function makeCiv(
     eraScore: 0,
     age: 'normal',
     ageTurns: 0,
+    ageStartCityCount: 1,
+    goldenAgesEntered: 0,
+    darkAgesEntered: 0,
     government: null,
+    governmentAdoptions: {},
+    governmentTenureTurns: {},
+    governmentHistory: [],
+    anarchyTurnsRemaining: 0,
+    freePolicyChangeAvailable: false,
     policies: [],
     pantheon: null,
     religion: null,
-    envoys: isCityState ? 0 : 1,
+    // Envoys are earned through Influence Points, civics, and first contact;
+    // majors do not begin with an unassigned free Envoy.
+    envoys: 0,
+    influencePoints: 0,
     envoysSent: {},
     greatPeoplePoints: emptyGreatPeoplePoints(),
     greatPeopleRecruited: [],
+    greatPeopleActivated: [],
+    greatPeoplePassed: [],
+    spies: [],
     tradeRoutes: [],
     tourism: 0,
     tourismPressure: {},
     cultureLifetime: 0,
+    civicCultureAppliedLifetime: 0,
+    civicBoostCultureLifetime: 0,
     greatWorks: 0,
+    greatWorkWritings: 0,
+    greatWorkArts: 0,
+    greatWorkMusic: 0,
+    relics: 0,
     bonusMods: {},
     bonusTourism: 0,
     explored: {},
@@ -73,7 +105,10 @@ function makeCiv(
     diplomacy: {},
     score: 0,
     flags: {},
-    spaceship: { satellite: false, moon: false, mars: false },
+    spaceship: {
+      satellite: false, moon: false, mars: false,
+      exoplanetLaunched: false, lightYears: 0, lagrangeStations: 0, terrestrialStations: 0,
+    },
     atWarWith: [],
   };
 }
@@ -83,7 +118,7 @@ function makeCity(
   civ: Civ,
   tile: Tile,
   name: string,
-  opts: { capital?: boolean; pop?: number; cityState?: boolean } = {},
+  opts: { capital?: boolean; pop?: number; cityState?: boolean; cityStateWalls?: boolean } = {},
 ): City {
   const city: City = {
     id: state.nextCityId++,
@@ -98,50 +133,57 @@ function makeCity(
     hp: 200,
     wallHp: 0,
     walls: 0,
+    urbanDefenseHp: hasTech(civ, 'steel') ? 400 : undefined,
+    cityAttackUsed: false,
     isCapital: opts.capital ?? false,
     originalOwner: civ.id,
     originalCapital: opts.capital ?? false,
+    loyalty: 100,
+    loyaltyPerTurn: 0,
     foundedTurn: state.turn,
-    resistanceTurns: 0,
     focus: 'balanced',
     cultureStored: 0,
-    cultureThreshold: 10,
+    cultureThreshold: 10 * gameSpeedCostMultiplier(state.gameSpeed),
+    culturePlotsAcquired: 0,
     religion: null,
-    pressure: {},
+    pressure: { atheism: 50 },
     lastYields: emptyYields(),
     foodSurplus: 0,
     turnsToGrow: 0,
+    tradingPostOwners: civ.civ === 'rome' ? [civ.id] : [],
   };
   state.cities.push(city);
   tile.owner = civ.id;
   tile.cityId = city.id;
   tile.goodyHut = false;
   tile.barbCamp = false;
-  for (const n of tileNeighbors(state, tile)) {
-    if (n.owner === undefined) {
-      n.owner = civ.id;
-      n.cityId = city.id;
-    }
-  }
-  if (opts.capital) addBuildingToCity(state, city, 'palace');
+  claimInitialCityTiles(state, city);
+  if (opts.capital && !opts.cityState) addBuildingToCity(state, city, 'palace');
+  if (civ.civ === 'rome' && civ.leader === 'Trajan') city.buildings.push('monument');
   if (opts.cityState) {
     addBuildingToCity(state, city, 'monument');
-    addBuildingToCity(state, city, 'walls');
-    city.walls = 1;
-    city.wallHp = 100;
-    city.hp = 220;
+    if (opts.cityStateWalls) {
+      addBuildingToCity(state, city, 'walls');
+      city.hp = 220;
+    }
     city.pop = opts.pop ?? 3;
   }
+  city.pressure.atheism = city.pop * 50;
   return city;
 }
 
-function startingUnits(state: GameState, civ: Civ, q: number, r: number, difficultyId: string): void {
+function startingUnits(state: GameState, civ: Civ, q: number, r: number, difficultyId: string, reservedStarts: ReadonlySet<string>): void {
   const diff = DIFFICULTY_BY_ID[difficultyId] ?? DIFFICULTY_BY_ID['prince'];
   spawnUnit(state, civ.id, 'settler', q, r);
-  spawnUnit(state, civ.id, 'warrior', q, r);
-  const extra = diff?.aiStartUnits ?? 0;
-  if (!civ.isHuman && extra > 0) {
-    for (let i = 0; i < extra; i++) spawnUnit(state, civ.id, 'warrior', q, r);
+  const warriorCount = civ.isHuman ? 1 : diff.aiStartingWarriors;
+  const available = (tile: Tile) => isLand(tile) && !isImpassable(tile) &&
+    !reservedStarts.has(tileKey(tile.q, tile.r)) &&
+    !state.units.some((unit) => unit.q === tile.q && unit.r === tile.r);
+  const start = getTile(state, q, r);
+  for (let i = 0; i < warriorCount; i++) {
+    const target = (start && tileNeighbors(state, start).find(available)) ??
+      state.tiles.filter(available).sort((a, b) => hexDistance(q, r, a.q, a.r) - hexDistance(q, r, b.q, b.r))[0];
+    if (target) spawnUnit(state, civ.id, 'warrior', target.q, target.r);
   }
   if (civ.isHuman) {
     civ.gold += 20;
@@ -151,22 +193,33 @@ function startingUnits(state: GameState, civ: Civ, q: number, r: number, difficu
 export function createGame(options: NewGameOptions = {}): GameState {
   const seed = options.seed ?? Math.floor(Math.random() * 0x7fffffff);
   const rng = new RNG(seed);
-  const civCount = Math.max(2, Math.min(CIVS.length, options.civCount ?? 6));
-  const cityStateCount = Math.max(0, Math.min(CITY_STATES.length, options.cityStateCount ?? 6));
+  const civCount = Math.max(2, Math.min(CIVS.length, options.civCount ?? 8));
   const difficulty = options.difficulty ?? 'prince';
-  const gameSpeed = options.gameSpeed ?? 1;
+  const gameSpeed = normalizeGameSpeed(options.gameSpeed ?? 'standard');
+  const ruleset = options.ruleset ?? 'base';
+  const enabledContentPacks = [...new Set(options.enabledContentPacks ?? [])];
+  const cityStatePool = cityStatesForGame(ruleset, enabledContentPacks);
+  const cityStateCount = Math.max(0, Math.min(cityStatePool.length, options.cityStateCount ?? 12));
   const mapType = options.mapType ?? 'continents';
   const width = options.width ?? Math.min(78, 34 + civCount * 3 + Math.floor(cityStateCount / 2) * 2);
   const height = options.height ?? Math.min(52, 24 + Math.floor(civCount * 1.4) + Math.floor(cityStateCount / 2));
   const humanCivId = options.humanCiv && CIV_BY_ID[options.humanCiv] ? options.humanCiv : 'rome';
-  const turnLimit = options.turnLimit ?? 250;
+  const aiCivIds = rng.shuffle(CIVS.filter((c) => c.id !== humanCivId).map((c) => c.id)).slice(0, civCount - 1);
+  const majorStartBiases = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBias ?? []);
+  const majorStartBiasHills = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasHills ?? false);
+  const turnLimit = options.turnLimit ?? gameSpeedTurnLimit(gameSpeed);
 
   const mapResult = generateMap({
     width,
     height,
     seed,
     mapType,
+    ruleset,
+    enabledContentPacks,
     startCount: civCount + cityStateCount,
+    startBiases: majorStartBiases,
+    startBiasHills: majorStartBiasHills,
+    naturalWonderCount: options.naturalWonderCount,
   });
 
   const state: GameState = {
@@ -176,47 +229,64 @@ export function createGame(options: NewGameOptions = {}): GameState {
     turn: 1,
     turnLimit,
     gameSpeed,
+    disasterIntensity: options.disasterIntensity ?? 2,
+    ruleset,
+    enabledContentPacks,
     difficulty,
     width,
     height,
+    mapSize: options.mapSize ?? inferMapSize(width, height),
     tiles: mapResult.tiles,
     units: [],
     cities: [],
     civs: [],
     religions: [],
+    greatWorks: [],
     notifications: [],
     nextUnitId: 1,
     nextCityId: 1,
     nextReligionId: 1,
+    nextNationalParkId: 1,
     nextTradeRouteId: 1,
     nextNotificationId: 1,
     humanCiv: 0,
     winner: null,
+    victoryTypes: [...new Set(options.victoryTypes ?? VICTORY_TYPES)]
+      .filter((type) => type !== 'diplomatic' || ruleset === 'gatheringStorm'),
+    greatPeopleOffers: {},
+    defeated: false,
     worldEra: 'ancient',
+    worldEraTurnsElapsed: 0,
+    worldEraCountdown: null,
+    climatePhase: 0,
+    climateChangePoints: 0,
     barbarianRage: 0,
     stats: { unitsBuilt: 0, citiesFounded: 0, battlesWon: 0, techsResearched: 0, wondersBuilt: 0 },
   };
+  state.climateRemovableFeatureTotal = countClimateFeatures(state);
+  state.climateFeaturesCleared = 0;
 
   const human = makeCiv(0, humanCivId, true, false);
   state.civs.push(human);
   state.humanCiv = human.id;
 
-  const aiCivIds = rng.shuffle(CIVS.filter((c) => c.id !== humanCivId).map((c) => c.id)).slice(0, civCount - 1);
   for (const civId of aiCivIds) {
     state.civs.push(makeCiv(state.civs.length, civId, false, false));
   }
-  const csIds = rng.shuffle(CITY_STATES.map((c) => c.id)).slice(0, cityStateCount);
+  const matchCityStatePool = cityStatesForMatch(ruleset, enabledContentPacks, new Set([humanCivId, ...aiCivIds]));
+  const csIds = rng.shuffle(matchCityStatePool.map((c) => c.id)).slice(0, Math.min(cityStateCount, matchCityStatePool.length));
   for (const csId of csIds) {
     const def = CITY_STATE_BY_ID[csId];
     state.civs.push(makeCiv(state.civs.length, csId, false, true, def?.type));
   }
 
   const starts = mapResult.starts;
+  const reservedStarts = new Set(starts.map((start) => tileKey(start.q, start.r)));
   let startIndex = 0;
   for (const civ of state.civs) {
     if (!civ.isCityState) {
       const start = starts[startIndex++] ?? starts[0] ?? { q: 0, r: 0 };
-      startingUnits(state, civ, start.q, start.r, difficulty);
+      startingUnits(state, civ, start.q, start.r, difficulty, reservedStarts);
     }
   }
   for (const civ of state.civs) {
@@ -225,11 +295,18 @@ export function createGame(options: NewGameOptions = {}): GameState {
     const tile = getTile(state, start.q, start.r);
     if (!tile) continue;
     const def = CITY_STATE_BY_ID[civ.civ];
-    makeCity(state, civ, tile, def?.name ?? civ.civ, { capital: true, pop: 3, cityState: true });
+    makeCity(state, civ, tile, def?.name ?? civ.civ, {
+      capital: true,
+      pop: 3,
+      cityState: true,
+      cityStateWalls: difficulty === 'immortal' || difficulty === 'deity',
+    });
     spawnUnit(state, civ.id, 'warrior', tile.q, tile.r);
     spawnUnit(state, civ.id, 'warrior', tile.q, tile.r);
     spawnUnit(state, civ.id, 'builder', tile.q, tile.r);
   }
+
+  initializeBarbarianOutposts(state);
 
   // Everyone can see their starting surroundings.
   for (const civ of state.civs) computeVisibility(state, civ.id);
@@ -275,6 +352,6 @@ export function civDisplayName(civ: Civ): string {
   return CIV_BY_ID[civ.civ]?.name ?? civ.civ;
 }
 
-export function turnLimitForSpeed(speed: number): number {
-  return Math.round(250 / Math.max(0.25, speed));
+export function turnLimitForSpeed(speed: number | import('./types').GameSpeedId): number {
+  return gameSpeedTurnLimit(speed);
 }

@@ -1,16 +1,133 @@
-import type { City, Civ, GameState, Religion } from './types';
-import { BELIEFS, BELIEF_BY_ID, RELIGION_COLORS, RELIGION_NAMES, PANTHEONS, FOUNDER_BELIEFS, FOLLOWER_BELIEFS, WORSHIP_BELIEFS } from './data/religions';
-import { civMods } from './mods';
-import { getCiv, getTile, tileDistance } from './map';
+import type { City, Civ, GameState, MapSizeId, Religion, Unit } from './types';
+import { BELIEFS, BELIEF_BY_ID, RELIGION_COLORS, RELIGION_NAMES, PANTHEONS, FOUNDER_BELIEFS, FOLLOWER_BELIEFS, WORSHIP_BELIEFS, ENHANCER_BELIEFS } from './data/religions';
+import { hasSuzerainBonus } from './mods';
+import { expandCityStateBordersForEnvoys } from './borders';
+import { getCiv, getTile, isAtWar, tileDistance } from './map';
+import { hexDistance } from './hex';
 import { triggerBoost } from './boosts';
+import { removeUnit, spawnUnit } from './spawn';
+import { DISTRICT_BY_ID } from './data/districts';
+import { cityBuildingIsPillaged, cityBuildings } from './yields';
+import { progressCityStateQuests } from './cityStateQuests';
+import { addEraScore } from './moments';
+import { syncSuzerainWars } from './diplomacy';
+import { hasGovernorPromotion } from './governors';
+import { hasActiveAlliance, allianceAgreement } from './alliances';
+import { normalAgeDedicationApplies } from './dedications';
+import { canPlacePalaceRelic, transferGreatWorksWithCity } from './greatWorks';
+import { founderBeliefReligions } from './beliefAccess';
+import { gameSpeedCostMultiplier } from './speed';
+import { gameHasExpansion } from './ruleset';
+
+const CITY_RELIC_SLOTS: Readonly<Record<string, number>> = {
+  montStMichel: 2,
+  stBasilsCathedral: 3,
+};
+
+function cityRelicSlotCapacity(state: GameState, city: City, ownerId: number): number {
+  let capacity = city.isCapital ? 1 : 0;
+  const buildings = cityBuildings(state, city);
+  if (buildings.includes('temple') || buildings.includes('staveChurch')) capacity += 1;
+  for (const tile of state.tiles) {
+    if (tile.owner !== ownerId || tile.cityId !== city.id || !tile.wonder) continue;
+    capacity += CITY_RELIC_SLOTS[tile.wonder] ?? 0;
+  }
+  return capacity;
+}
+
+/** Relics may be housed in the Palace's general slot or a dedicated Wonder slot. */
+export function canStoreRelic(state: GameState, civ: Civ): boolean {
+  return state.cities.some((city) => {
+    if (city.owner !== civ.id) return false;
+    return (city.relicsStored ?? 0) < cityRelicSlotCapacity(state, city, civ.id);
+  });
+}
+
+/** Place a new Relic in the first available owned city slot and update the empire total. */
+export function addRelic(state: GameState, civ: Civ, notify = true): boolean {
+  const cities = state.cities.filter((city) => city.owner === civ.id);
+  for (const city of cities) {
+    if ((city.relicsStored ?? 0) >= cityRelicSlotCapacity(state, city, civ.id)) continue;
+    city.relicsStored = (city.relicsStored ?? 0) + 1;
+    if (canPlacePalaceRelic(state, city)) city.relicsInPalaceSlot = 1;
+    civ.relics += 1;
+    if (notify) {
+      state.notifications.push({
+        id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+        text: `A Relic has been housed in ${city.name}.`, type: 'faith', q: city.q, r: city.r,
+      });
+    }
+    return true;
+  }
+  return false;
+}
+
+export function housedRelicCount(state: GameState, civ: Civ): number {
+  return state.cities.filter((city) => city.owner === civ.id)
+    .reduce((sum, city) => sum + (city.relicsStored ?? 0), 0);
+}
+
+/** Restore legacy empire totals into currently free slots without duplicating the total. */
+export function restoreRelicSlots(state: GameState, civ: Civ): void {
+  let unplaced = Math.max(0, civ.relics - housedRelicCount(state, civ));
+  for (const city of state.cities) {
+    if (!unplaced || city.owner !== civ.id) continue;
+    const available = Math.max(0, cityRelicSlotCapacity(state, city, civ.id) - (city.relicsStored ?? 0));
+    const placed = Math.min(unplaced, available);
+    city.relicsStored = (city.relicsStored ?? 0) + placed;
+    if (placed && city.isCapital && (city.relicsInPalaceSlot ?? 0) === 0) city.relicsInPalaceSlot = 1;
+    unplaced -= placed;
+  }
+}
+
+/** Transfer a city's stored Relics, then place them in the new owner's first free slots. */
+export function transferStoredRelicOwnership(state: GameState, city: City, newOwnerId: number, oldOwnerId = city.owner): void {
+  const count = city.relicsStored ?? 0;
+  if (!count || oldOwnerId === newOwnerId) return;
+  const oldOwner = getCiv(state, oldOwnerId);
+  const newOwner = getCiv(state, newOwnerId);
+  if (newOwner) transferGreatWorksWithCity(state, city, newOwner, oldOwner);
+  if (oldOwner) oldOwner.relics = Math.max(0, oldOwner.relics - count);
+  if (newOwner) {
+    city.relicsStored = 0;
+    newOwner.relics += count;
+    // A captured city's slot may not be valid for the recipient; preserve its
+    // work total and place only what fits in the recipient's available slots.
+    for (let i = 0; i < count; i++) {
+      let placed = false;
+      for (const target of state.cities) {
+        if (target.owner !== newOwner.id || (target.relicsStored ?? 0) >= cityRelicSlotCapacity(state, target, newOwner.id)) continue;
+        target.relicsStored = (target.relicsStored ?? 0) + 1;
+        placed = true;
+        break;
+      }
+      if (!placed) break;
+    }
+  }
+}
 
 export const PANTHEON_COST = 25;
 export const RELIGION_FAITH_COST = 200;
-export const MISSIONARY_FAITH_COST = 100;
+export const MISSIONARY_FAITH_COST = 150;
+export const ATHEISM_PRESSURE_PER_POP = 50;
+
+const RELIGIONS_BY_MAP_SIZE: Record<MapSizeId, number> = {
+  duel: 2, tiny: 3, small: 4, standard: 5, large: 6, huge: 7,
+};
+
+export function religionCapacity(state: GameState): number {
+  return RELIGIONS_BY_MAP_SIZE[state.mapSize ?? 'standard'];
+}
 
 export function religionById(state: GameState, id: number | null | undefined): Religion | undefined {
   if (id === null || id === undefined) return undefined;
   return state.religions.find((r) => r.id === id);
+}
+
+function citadelRejectsReligion(state: GameState, city: City, religionId: number): boolean {
+  const religion = religionById(state, religionId);
+  return !!religion && religion.founder !== city.owner &&
+    hasGovernorPromotion(state, city.id, 'moksha', 'citadelOfGod');
 }
 
 export function religionName(state: GameState, id: number | null | undefined): string {
@@ -22,30 +139,162 @@ export function availableReligionNames(state: GameState): string[] {
   return RELIGION_NAMES.filter((n) => !used.has(n));
 }
 
-export function availableBeliefs(state: GameState, kind: 'founder' | 'follower' | 'worship'): string[] {
+export function beliefDescription(state: GameState, beliefId: string): string {
+  if (!gameHasExpansion(state, 'gatheringStorm')) {
+    const legacyDescriptions: Record<string, string> = {
+      earthGoddess: '+1 Faith from tiles with Charming or Breathtaking Appeal.',
+      goddessOfFestivals: '+1 Food from Wine, Incense, Cocoa, Tobacco, Coffee, and Tea Plantations.',
+      goddessOfTheHunt: '+1 Food from Camps.',
+      godOfCraftsmen: '+1 Production from Mines over Strategic resources.',
+      ladyOfTheReeds: '+1 Production from Marsh, Oasis, and Floodplains.',
+      choralMusic: 'Shrines and Temples provide Culture equal to their intrinsic Faith output.',
+      feedTheWorld: 'Shrines and Temples provide Food equal to their intrinsic Faith output.',
+      religiousCommunity: 'Shrines and Temples each provide +1 Housing.',
+      tithe: '+1 Gold for every 4 Followers of this Religion.',
+      workEthic: '+1% Production for each Citizen following this Religion in the city, up to +15%.',
+      warriorMonks: 'Allows spending Faith to train Warrior Monks.',
+      worldChurch: '+1 Culture for every 5 Followers of this Religion in other civilizations.',
+      crossCulturalDialogue: '+1 Science for every 5 Followers of this Religion in other civilizations.',
+      pilgrimage: '+2 Faith for every city in another civilization or City-State following this Religion.',
+      pagoda: 'Allows construction or Faith purchase of a Pagoda (+3 Faith, +1 Housing).',
+      gurdwara: 'Allows construction or Faith purchase of a Gurdwara (+3 Faith, +2 Food).',
+    };
+    if (legacyDescriptions[beliefId]) return legacyDescriptions[beliefId];
+  }
+  return BELIEF_BY_ID[beliefId]?.desc ?? '';
+}
+
+export function availableBeliefs(state: GameState, kind: 'founder' | 'follower' | 'worship' | 'enhancer'): string[] {
   const used = new Set<string>();
   for (const r of state.religions) for (const b of r.beliefs) used.add(b);
-  const list = kind === 'founder' ? FOUNDER_BELIEFS : kind === 'follower' ? FOLLOWER_BELIEFS : WORSHIP_BELIEFS;
-  return list.filter((b) => !used.has(b.id)).map((b) => b.id);
+  const list = kind === 'founder' ? FOUNDER_BELIEFS : kind === 'follower' ? FOLLOWER_BELIEFS :
+    kind === 'worship' ? WORSHIP_BELIEFS : ENHANCER_BELIEFS;
+  const ruleset = state.ruleset ?? 'gatheringStorm';
+  return list.filter((belief) => !used.has(belief.id) &&
+    (!belief.availableRulesets || belief.availableRulesets.includes(ruleset))).map((belief) => belief.id);
+}
+
+export function evangelizeBeliefOptions(state: GameState, unit: Unit): string[] {
+  if (unit.type !== 'apostle' || !unit.religion || unit.moves <= 0 || (unit.charges ?? 0) < 3) return [];
+  const religion = religionById(state, unit.religion);
+  if (!religion || religion.beliefs.length >= 4) return [];
+  const existingKinds = new Set(religion.beliefs.map((id) => BELIEF_BY_ID[id]?.kind).filter(Boolean));
+  return (['founder', 'worship', 'enhancer'] as const)
+    .filter((kind) => !existingKinds.has(kind))
+    .flatMap((kind) => availableBeliefs(state, kind));
+}
+
+export function evangelizeBelief(state: GameState, unit: Unit, beliefId: string): { ok: boolean; reason?: string } {
+  const options = evangelizeBeliefOptions(state, unit);
+  if (!options.includes(beliefId)) {
+    if (unit.type !== 'apostle') return { ok: false, reason: 'Only an Apostle can Evangelize a Belief.' };
+    if ((unit.charges ?? 0) < 3) return { ok: false, reason: 'An Apostle needs at least 3 Spread charges to Evangelize.' };
+    if (!unit.moves) return { ok: false, reason: 'This Apostle has no movement remaining.' };
+    return { ok: false, reason: 'No eligible unused Founder, Worship, or Enhancer belief is available.' };
+  }
+  const religion = religionById(state, unit.religion);
+  if (!religion) return { ok: false, reason: 'This Apostle has no Religion.' };
+  religion.beliefs.push(beliefId);
+  if (religion.beliefs.length === 4) {
+    const worldFirst = !state.religions.some((other) => other.id !== religion.id && other.beliefs.length >= 4);
+    addEraScore(state, getCiv(state, religion.founder)!, worldFirst ? 4 : 3,
+      worldFirst ? `First Religion in the world to adopt all Beliefs: ${religion.name}` : `Completed all Beliefs for ${religion.name}`);
+  }
+  removeUnit(state, unit);
+  return { ok: true };
+}
+
+export function canLaunchInquisition(state: GameState, unit: Unit): boolean {
+  const religion = religionById(state, unit.religion);
+  const minimumCharges = getCiv(state, unit.owner)?.policies.includes('inquisition') ? 1 : 3;
+  return unit.type === 'apostle' && !!religion && !religion.inquisitionLaunched &&
+    unit.moves > 0 && (unit.charges ?? 0) >= minimumCharges;
+}
+
+export function launchInquisition(state: GameState, unit: Unit): { ok: boolean; reason?: string } {
+  if (!canLaunchInquisition(state, unit)) {
+    if (unit.type !== 'apostle') return { ok: false, reason: 'Only an Apostle can launch an Inquisition.' };
+    const minimumCharges = getCiv(state, unit.owner)?.policies.includes('inquisition') ? 1 : 3;
+    if ((unit.charges ?? 0) < minimumCharges) return { ok: false, reason: `An Apostle needs at least ${minimumCharges} Spread charge${minimumCharges === 1 ? '' : 's'} to launch an Inquisition.` };
+    if (unit.religion && religionById(state, unit.religion)?.inquisitionLaunched) return { ok: false, reason: 'This Religion has already launched an Inquisition.' };
+    return { ok: false, reason: 'This Apostle cannot launch an Inquisition.' };
+  }
+  const religion = religionById(state, unit.religion);
+  if (!religion) return { ok: false, reason: 'This Apostle has no Religion.' };
+  const founder = getCiv(state, religion.founder);
+  if (founder) {
+    const worldFirst = !state.religions.some((other) => other.id !== religion.id && other.inquisitionLaunched);
+    addEraScore(state, founder, worldFirst ? 2 : 1,
+      worldFirst ? `Launched the world’s first Inquisition for ${religion.name}` : `Launched an Inquisition for ${religion.name}`);
+  }
+  religion.inquisitionLaunched = true;
+  removeUnit(state, unit);
+  return { ok: true };
+}
+
+export function canRemoveHeresy(state: GameState, unit: Unit): boolean {
+  if (unit.type !== 'inquisitor' || !unit.religion || !unit.moves || (unit.charges ?? 0) <= 0) return false;
+  const city = state.cities.find((candidate) => candidate.owner === unit.owner && candidate.q === unit.q && candidate.r === unit.r);
+  return !!city && city.religion === unit.religion &&
+    Object.entries(city.pressure).some(([id, pressure]) => id !== String(unit.religion) && id !== 'atheism' &&
+      pressure > 0 && !citadelRejectsReligion(state, city, Number(id)));
+}
+
+export function removeHeresy(state: GameState, unit: Unit): { ok: boolean; reason?: string } {
+  if (unit.type !== 'inquisitor' || !unit.religion) return { ok: false, reason: 'Only an Inquisitor can Remove Heresy.' };
+  if (!unit.moves) return { ok: false, reason: 'This unit has no movement remaining.' };
+  if (!unit.charges || unit.charges <= 0) return { ok: false, reason: 'No charges left.' };
+  const city = state.cities.find((candidate) => candidate.owner === unit.owner && candidate.q === unit.q && candidate.r === unit.r);
+  if (!city || city.religion !== unit.religion) return { ok: false, reason: 'Move into one of your cities following this Religion.' };
+  const hasForeignPressure = Object.entries(city.pressure).some(([id, pressure]) => id !== String(unit.religion) && id !== 'atheism' &&
+    pressure > 0 && !citadelRejectsReligion(state, city, Number(id)));
+  if (!hasForeignPressure) return { ok: false, reason: 'There is no Heresy to remove in this city.' };
+  for (const [id, pressure] of Object.entries(city.pressure)) {
+    if (id !== String(unit.religion) && id !== 'atheism' && !citadelRejectsReligion(state, city, Number(id))) {
+      city.pressure[id] = pressure * 0.25;
+    }
+  }
+  updateCityMajority(state, city);
+  unit.charges -= 1;
+  unit.moves = 0;
+  unit.movedThisTurn = true;
+  unit.hasMovedThisTurn = true;
+  if (unit.charges <= 0) removeUnit(state, unit);
+  return { ok: true };
 }
 
 export function availablePantheons(state: GameState): string[] {
   const used = new Set(state.civs.map((c) => c.pantheon).filter(Boolean) as string[]);
-  return PANTHEONS.filter((p) => !used.has(p.id)).map((p) => p.id);
+  const ruleset = state.ruleset ?? 'gatheringStorm';
+  return PANTHEONS.filter((belief) => !used.has(belief.id) &&
+    (!belief.availableRulesets || belief.availableRulesets.includes(ruleset)) &&
+    (belief.id !== 'fireGoddess' || gameHasExpansion(state, 'gatheringStorm'))).map((belief) => belief.id);
+}
+
+export function pantheonFaithCost(state: GameState): number {
+  return Math.floor(PANTHEON_COST * gameSpeedCostMultiplier(state.gameSpeed));
 }
 
 export function canFoundPantheon(state: GameState, civ: Civ): boolean {
-  return !civ.pantheon && !civ.religion && civ.faith >= PANTHEON_COST && civ.alive;
+  return !civ.pantheon && !civ.religion && civ.faith >= pantheonFaithCost(state) && civ.alive;
 }
 
 export function foundPantheon(state: GameState, civ: Civ, beliefId: string): { ok: boolean; reason?: string } {
   if (civ.pantheon) return { ok: false, reason: 'You already have a pantheon.' };
   if (civ.religion) return { ok: false, reason: 'You have already founded a religion.' };
-  if (civ.faith < PANTHEON_COST) return { ok: false, reason: `Requires ${PANTHEON_COST} Faith.` };
+  const cost = pantheonFaithCost(state);
+  if (civ.faith < cost) return { ok: false, reason: `Requires ${cost} Faith.` };
   const belief = BELIEF_BY_ID[beliefId];
-  if (!belief || belief.kind !== 'pantheon') return { ok: false, reason: 'Invalid pantheon belief.' };
-  civ.faith -= PANTHEON_COST;
+  if (!belief || belief.kind !== 'pantheon' || !availablePantheons(state).includes(beliefId)) {
+    return { ok: false, reason: 'This Pantheon is not available in the selected ruleset.' };
+  }
+  civ.faith -= cost;
   civ.pantheon = beliefId;
+  triggerBoost(state, civ.id, 'pantheon');
+  if (beliefId === 'fertilityRites' || beliefId === 'religiousSettlements') {
+    const capital = state.cities.find((city) => city.owner === civ.id && city.isCapital);
+    if (capital) spawnUnit(state, civ.id, beliefId === 'fertilityRites' ? 'builder' : 'settler', capital.q, capital.r);
+  }
   if (civ.isHuman) {
     state.notifications.push({
       id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
@@ -55,13 +304,29 @@ export function foundPantheon(state: GameState, civ: Civ, beliefId: string): { o
   return { ok: true };
 }
 
+function cityHasHolySite(state: GameState, city: City): boolean {
+  return state.tiles.some((tile) =>
+    tile.cityId === city.id && tile.district?.complete &&
+      (tile.district.type === 'holySite' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'holySite'),
+  );
+}
+
+function cityHasStonehenge(state: GameState, city: City): boolean {
+  return state.tiles.some((tile) => tile.cityId === city.id && tile.wonder === 'stonehenge');
+}
+
+function cityCanHostReligion(state: GameState, city: City): boolean {
+  return cityHasHolySite(state, city) || cityHasStonehenge(state, city);
+}
+
 export function canFoundReligion(state: GameState, civ: Civ, free = false): { ok: boolean; reason?: string } {
+  if (civ.civ === 'kongo') return { ok: false, reason: 'Mvemba a Nzinga cannot found a Religion.' };
   if (civ.religion) return { ok: false, reason: 'You have already founded a religion.' };
-  if (state.religions.length >= RELIGION_NAMES.length) return { ok: false, reason: 'No religions remain to be founded.' };
+  if (state.religions.length >= religionCapacity(state)) return { ok: false, reason: 'No religions remain to be founded for this map size.' };
   if (!free && civ.faith < RELIGION_FAITH_COST) return { ok: false, reason: `Requires ${RELIGION_FAITH_COST} Faith.` };
-  const holy = state.cities.find((c) => c.owner === civ.id && c.buildings.includes('temple')) ??
-    state.cities.find((c) => c.owner === civ.id);
-  if (!holy) return { ok: false, reason: 'You need a city to host your religion.' };
+  if (!state.cities.some((city) => city.owner === civ.id && cityCanHostReligion(state, city))) {
+    return { ok: false, reason: 'Requires a completed Holy Site or Stonehenge.' };
+  }
   return { ok: true };
 }
 
@@ -76,26 +341,49 @@ export function foundReligion(
   const name = opts.name && names.includes(opts.name) ? opts.name : names[0];
   if (!name) return { ok: false, reason: 'No religion names remain.' };
   const holyCity = opts.holyCityId !== undefined
-    ? state.cities.find((c) => c.id === opts.holyCityId && c.owner === civ.id)
-    : state.cities.find((c) => c.owner === civ.id && c.buildings.includes('temple')) ??
-      state.cities.find((c) => c.owner === civ.id);
-  if (!holyCity) return { ok: false, reason: 'You need a holy city.' };
+    ? state.cities.find((city) => city.id === opts.holyCityId && city.owner === civ.id && cityCanHostReligion(state, city))
+    : state.cities.find((city) => city.owner === civ.id && city.buildings.includes('temple') && !cityBuildingIsPillaged(city, 'temple') && cityHasHolySite(state, city)) ??
+      state.cities.find((city) => city.owner === civ.id && cityCanHostReligion(state, city));
+  if (!holyCity) return { ok: false, reason: 'Choose a city with a completed Holy Site or Stonehenge.' };
   const chosen: string[] = [];
   const wanted = opts.beliefs ?? [];
   for (const b of wanted) {
     const def = BELIEF_BY_ID[b];
-    if (!def || def.kind === 'pantheon') continue;
-    if (chosen.includes(b)) continue;
+    if (!def || (def.kind !== 'founder' && def.kind !== 'follower' && def.kind !== 'worship' && def.kind !== 'enhancer')) {
+      return { ok: false, reason: 'Invalid founding belief.' };
+    }
+    if (chosen.length >= 2) {
+      return { ok: false, reason: 'Choose exactly one Follower belief and one other belief.' };
+    }
+    if (chosen.some((id) => BELIEF_BY_ID[id]?.kind === def.kind)) {
+      return { ok: false, reason: `Only one ${def.kind} belief may be chosen when founding.` };
+    }
+    if (!availableBeliefs(state, def.kind).includes(b)) {
+      return { ok: false, reason: 'That belief is already taken.' };
+    }
     chosen.push(b);
   }
-  const pick = (kind: 'founder' | 'follower' | 'worship') => {
-    if (chosen.some((id) => BELIEF_BY_ID[id]?.kind === kind)) return;
-    const avail = availableBeliefs(state, kind);
-    if (avail.length > 0) chosen.push(avail[0]);
-  };
-  pick('founder');
-  pick('follower');
-  pick('worship');
+  const selectedKinds = chosen.map((id) => BELIEF_BY_ID[id]?.kind);
+  if (selectedKinds.filter((kind) => kind === 'follower').length > 1 || selectedKinds.length > 2 ||
+    selectedKinds.some((kind) => kind === undefined)) {
+    return { ok: false, reason: 'Choose exactly one Follower belief and one Founder, Worship, or Enhancer belief.' };
+  }
+  if (!chosen.some((id) => BELIEF_BY_ID[id]?.kind === 'follower')) {
+    const available = availableBeliefs(state, 'follower');
+    if (!available.length) return { ok: false, reason: 'No Follower beliefs remain.' };
+    chosen.push(available[0]);
+  }
+  if (chosen.length < 2) {
+    const other = (['founder', 'worship', 'enhancer'] as const)
+      .flatMap((kind) => availableBeliefs(state, kind))
+      .find((id) => !chosen.includes(id));
+    if (!other) return { ok: false, reason: 'No additional beliefs remain.' };
+    chosen.push(other);
+  }
+  if (chosen.length !== 2 || !chosen.some((id) => BELIEF_BY_ID[id]?.kind === 'follower') ||
+    chosen.filter((id) => BELIEF_BY_ID[id]?.kind !== 'follower').length !== 1) {
+    return { ok: false, reason: 'Choose exactly one Follower belief and one Founder, Worship, or Enhancer belief.' };
+  }
   civ.faith -= opts.free ? 0 : RELIGION_FAITH_COST;
   const religion: Religion = {
     id: state.nextReligionId++,
@@ -105,11 +393,26 @@ export function foundReligion(
     beliefs: chosen,
     color: RELIGION_COLORS[state.religions.length % RELIGION_COLORS.length],
   };
+  const worldFirstReligion = state.religions.length === 0;
   state.religions.push(religion);
+  addEraScore(state, civ, worldFirstReligion ? 3 : 2,
+    worldFirstReligion ? 'Founded the world’s first Religion' : 'Founded a Religion');
   civ.religion = religion.id;
   civ.flags['religionFounded'] = 1;
-  holyCity.religion = religion.id;
-  holyCity.pressure[String(religion.id)] = 200;
+  for (const city of state.cities) {
+    if (city.owner !== civ.id || (city.id !== holyCity.id && !cityHasHolySite(state, city))) continue;
+    const previousReligion = city.religion;
+    city.religion = religion.id;
+    awardReligiousConversionMoments(state, city, previousReligion, religion.id);
+    const otherPressure = Object.entries(city.pressure)
+      .filter(([id]) => id !== String(religion.id))
+      .reduce((sum, [, pressure]) => sum + Math.max(0, pressure), 0);
+    city.pressure[String(religion.id)] = Math.max(
+      city.pressure[String(religion.id)] ?? 0,
+      otherPressure + 1,
+      200 * city.pop,
+    );
+  }
   if (civ.isHuman) {
     state.notifications.push({
       id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
@@ -120,36 +423,152 @@ export function foundReligion(
   return { ok: true, religion };
 }
 
+export function canFoundReligionWithProphet(state: GameState, unit: Unit): { ok: boolean; reason?: string; city?: City } {
+  if (unit.type !== 'greatProphet' || unit.owner < 0) return { ok: false, reason: 'Only a Great Prophet can found a Religion.' };
+  if (unit.moves <= 0) return { ok: false, reason: 'The Great Prophet has no movement remaining.' };
+  const tile = getTile(state, unit.q, unit.r);
+  if (!tile || tile.owner !== unit.owner) return { ok: false, reason: 'Activate the Great Prophet on your Holy Site or Stonehenge.' };
+  const atHolySite = !!tile.district?.complete &&
+    (tile.district.type === 'holySite' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'holySite');
+  const atStonehenge = tile.wonder === 'stonehenge';
+  if (!atHolySite && !atStonehenge) return { ok: false, reason: 'Activate the Great Prophet on your Holy Site or Stonehenge.' };
+  const city = tile.cityId === undefined ? undefined : state.cities.find((candidate) => candidate.id === tile.cityId && candidate.owner === unit.owner);
+  if (!city) return { ok: false, reason: 'The Holy Site or Stonehenge must belong to one of your cities.' };
+  const civ = getCiv(state, unit.owner);
+  if (!civ) return { ok: false, reason: 'No civilization owns this Great Prophet.' };
+  const check = canFoundReligion(state, civ, true);
+  return check.ok ? { ok: true, city } : { ok: false, reason: check.reason };
+}
+
+export function foundReligionWithProphet(
+  state: GameState,
+  unit: Unit,
+  name: string,
+  beliefs: string[],
+): { ok: boolean; reason?: string } {
+  const check = canFoundReligionWithProphet(state, unit);
+  if (!check.ok || !check.city) return { ok: false, reason: check.reason };
+  const civ = getCiv(state, unit.owner);
+  if (!civ) return { ok: false, reason: 'No civilization owns this Great Prophet.' };
+  const result = foundReligion(state, civ, { name, beliefs, holyCityId: check.city.id, free: true });
+  if (!result.ok) return { ok: false, reason: result.reason };
+  removeUnit(state, unit);
+  return { ok: true };
+}
+
 /** Adds religious pressure to a city and updates its majority religion. */
 export function spreadReligion(state: GameState, religionId: number, city: City, amount: number): void {
   const rel = religionById(state, religionId);
-  if (!rel || !city) return;
+  if (!rel || !city || citadelRejectsReligion(state, city, religionId)) return;
   const key = String(religionId);
   city.pressure[key] = (city.pressure[key] ?? 0) + amount;
-  // Conversion: a religion becomes dominant when it has at least 50 pressure
-  // and leads every other religion by 20%.
-  let bestId = city.religion;
-  let bestPressure = bestId !== null ? city.pressure[String(bestId)] ?? 0 : 0;
-  for (const [id, p] of Object.entries(city.pressure)) {
-    if (p > bestPressure) {
-      bestPressure = p;
-      bestId = Number(id);
+  updateCityMajority(state, city);
+}
+
+/** Apply a religious unit's burst and remove the specified share of rival pressure. */
+export function spreadReligionByUnit(
+  state: GameState,
+  religionId: number,
+  city: City,
+  amount: number,
+  rivalPressureReductionPct: number,
+): void {
+  if (!religionById(state, religionId) || !city || citadelRejectsReligion(state, city, religionId)) return;
+  const key = String(religionId);
+  city.pressure[key] = (city.pressure[key] ?? 0) + amount;
+  const retain = Math.max(0, 1 - rivalPressureReductionPct / 100);
+  for (const id of Object.keys(city.pressure)) {
+    if (id === key || id === 'atheism') continue;
+    city.pressure[id] *= retain;
+  }
+  updateCityMajority(state, city);
+}
+
+/** Condemning a religious unit removes 125 pressure from its Religion nearby. */
+export function applyCondemnHereticPressureLoss(state: GameState, religionId: number, q: number, r: number): void {
+  const religion = religionById(state, religionId);
+  if (!religion || religion.beliefs.includes('monasticIsolation')) return;
+  for (const city of state.cities) {
+    if (hexDistance(q, r, city.q, city.r) > 6) continue;
+    if (citadelRejectsReligion(state, city, religionId)) continue;
+    const key = String(religionId);
+    city.pressure[key] = Math.max(0, (city.pressure[key] ?? 0) - 125);
+    updateCityMajority(state, city);
+  }
+}
+
+/** Apply the pressure swing when a religious unit is defeated in theological combat. */
+export function applyTheologicalCombatPressure(state: GameState, winningReligionId: number | undefined, losingReligionId: number | undefined, q: number, r: number): void {
+  const losingReligion = religionById(state, losingReligionId);
+  for (const city of state.cities) {
+    if (hexDistance(q, r, city.q, city.r) > 10) continue;
+    if (losingReligion && !losingReligion.beliefs.includes('monasticIsolation') &&
+        !citadelRejectsReligion(state, city, losingReligion.id)) {
+      const key = String(losingReligion.id);
+      city.pressure[key] = Math.max(0, (city.pressure[key] ?? 0) - 250);
+    }
+    if (winningReligionId !== undefined && !citadelRejectsReligion(state, city, winningReligionId)) {
+      const key = String(winningReligionId);
+      city.pressure[key] = (city.pressure[key] ?? 0) + 250;
+    }
+    updateCityMajority(state, city);
+  }
+}
+
+function awardReligiousConversionMoments(state: GameState, city: City, oldReligionId: number | null, newReligionId: number): void {
+  const religion = religionById(state, newReligionId);
+  const founder = religion ? getCiv(state, religion.founder) : undefined;
+  if (!religion || !founder?.alive || founder.isCityState) return;
+  if (founder.religion === religion.id && normalAgeDedicationApplies(founder, 'exodusEvangelists')) {
+    const dedicationKey = `exodusCityConverted:${city.id}:${religion.id}`;
+    if (!founder.flags[dedicationKey]) {
+      founder.flags[dedicationKey] = 1;
+      addEraScore(state, founder, 2, `Converted ${city.name} to your Religion for Exodus of the Evangelists`);
     }
   }
-  if (bestId === null || bestId === undefined) return;
-  if (bestPressure < 50) return;
-  const second = Object.entries(city.pressure)
-    .filter(([id]) => Number(id) !== bestId)
-    .reduce((m, [, p]) => Math.max(m, p), 0);
-  if (bestPressure < second * 1.2) return;
-  if (city.religion !== bestId) {
-    city.religion = bestId;
+  const target = getCiv(state, city.owner);
+  if (target && !target.isCityState && target.id !== founder.id && isAtWar(state, founder.id, target.id)) {
+    const key = `enemyCityAdoptsReligion:${city.id}:${newReligionId}`;
+    if (!founder.flags[key]) {
+      founder.flags[key] = 1;
+      addEraScore(state, founder, 3, `Enemy city ${city.name} adopted your Religion during war`);
+    }
+  }
+  const rivalHolyReligion = oldReligionId === null ? undefined : state.religions.find((candidate) =>
+    candidate.id === oldReligionId && candidate.holyCity === city.id && candidate.founder !== founder.id);
+  if (rivalHolyReligion) {
+    const key = `rivalHolyCityConverted:${city.id}`;
+    if (!founder.flags[key]) {
+      founder.flags[key] = 1;
+      addEraScore(state, founder, 4, `Converted the rival Holy City of ${rivalHolyReligion.name}`);
+    }
+  }
+}
+
+function updateCityMajority(state: GameState, city: City): void {
+  // Followers include atheists. A religion is predominant only when its
+  // allocated Citizens exceed half of the city's population.
+  const followers = cityFollowers(state, city);
+  const predominant = followers.find((entry) => entry.religion !== null && entry.followers > city.pop / 2)?.religion?.id ?? null;
+  if (city.religion !== predominant) {
+    const previousReligion = city.religion;
+    city.religion = predominant;
+    if (predominant !== null) awardReligiousConversionMoments(state, city, previousReligion, predominant);
+    awardReligiousUnityEnvoy(state, city, previousReligion, predominant);
     const owner = getCiv(state, city.owner);
-    if (owner?.isHuman && bestId !== owner.religion) {
-      const relName = religionById(state, bestId)?.name ?? 'a foreign faith';
+    if (owner?.isCityState && predominant !== null) {
+      for (const major of state.civs) {
+        if (major.alive && !major.isCityState && major.religion === predominant) {
+          progressCityStateQuests(state, major.id, 'convertCityStateReligion', String(predominant), owner.id);
+        }
+      }
+    }
+    if (owner?.isHuman && predominant !== owner.religion) {
+      const relName = predominant === null ? 'no Religion' : religionById(state, predominant)?.name ?? 'a foreign faith';
       state.notifications.push({
         id: state.nextNotificationId++, turn: state.turn, civ: city.owner,
-        text: `${city.name} has converted to ${relName}.`, type: 'religion', q: city.q, r: city.r,
+        text: `${city.name} ${predominant === null ? 'no longer has a majority Religion' : `has converted to ${relName}`}.`,
+        type: 'religion', q: city.q, r: city.r,
       });
     }
   }
@@ -162,58 +581,182 @@ export function cityPressureSummary(state: GameState, city: City): { religion: R
     .sort((a, b) => b.pressure - a.pressure);
 }
 
-/** Per-turn religious pressure from holy cities and majority cities. */
-export function processReligion(state: GameState): void {
-  for (const civ of state.civs) {
-    if (!civ.alive || civ.isCityState) continue;
-    if (!civ.religion) continue;
-    const rel = religionById(state, civ.religion);
-    if (!rel) continue;
-    const holy = state.cities.find((c) => c.id === rel.holyCity);
-    if (holy && holy.owner === civ.id) {
-      // The holy city radiates pressure to nearby cities.
-      for (const city of state.cities) {
-        if (city.id === holy.id) continue;
-        const a = getTile(state, holy.q, holy.r);
-        const b = getTile(state, city.q, city.r);
-        if (!a || !b) continue;
-        const dist = tileDistance(a, b);
-        if (dist > 8) continue;
-        spreadReligion(state, rel.id, city, Math.max(1, 5 - Math.floor(dist / 2)));
-      }
-    }
-    // Each majority city slowly applies pressure to adjacent cities.
-    for (const city of state.cities) {
-      if (city.religion !== rel.id) continue;
-      for (const other of state.cities) {
-        if (other.id === city.id) continue;
-        const a = getTile(state, city.q, city.r);
-        const b = getTile(state, other.q, other.r);
-        if (!a || !b || tileDistance(a, b) > 4) continue;
-        spreadReligion(state, rel.id, other, 1);
-      }
+/** Allocate the city's Citizens by cumulative religious and atheist pressure. */
+export function cityFollowers(state: GameState, city: City): { religion: Religion | null; followers: number }[] {
+  const entries: { religion: Religion | null; pressure: number }[] = [];
+  for (const [id, pressure] of Object.entries(city.pressure)) {
+    if (id === 'atheism') entries.push({ religion: null, pressure: Math.max(0, pressure) });
+    else {
+      const religionId = Number(id);
+      if (citadelRejectsReligion(state, city, religionId)) continue;
+      const religion = religionById(state, religionId);
+      if (religion) entries.push({ religion, pressure: Math.max(0, pressure) });
     }
   }
-  // Passive decay of minority pressure keeps maps from freezing.
-  for (const city of state.cities) {
-    for (const key of Object.keys(city.pressure)) {
-      if (city.religion !== null && Number(key) === city.religion) continue;
-      city.pressure[key] = Math.max(0, (city.pressure[key] ?? 0) * 0.995);
+  const total = entries.reduce((sum, entry) => sum + entry.pressure, 0);
+  if (total <= 0 || city.pop <= 0) return [];
+  const allocations = entries.map((entry) => ({
+    religion: entry.religion,
+    exact: city.pop * entry.pressure / total,
+    followers: 0,
+  }));
+  let assigned = 0;
+  for (const allocation of allocations) {
+    allocation.followers = Math.floor(allocation.exact);
+    assigned += allocation.followers;
+  }
+  allocations.sort((a, b) => (b.exact - b.followers) - (a.exact - a.followers));
+  for (let i = 0; i < city.pop - assigned; i++) allocations[i % allocations.length].followers++;
+  return allocations.filter((entry) => entry.followers > 0).map(({ religion, followers }) => ({ religion, followers }));
+}
+
+/** Religions whose Follower beliefs benefit this city, including India's Dharma. */
+export function cityFollowerBeliefReligions(state: GameState, city: City): Religion[] {
+  const owner = getCiv(state, city.owner);
+  if (owner?.civ === 'india') {
+    return cityFollowers(state, city).flatMap((entry) => entry.religion ? [entry.religion] : []);
+  }
+  const majority = religionById(state, city.religion);
+  return majority ? [majority] : [];
+}
+
+/** A newly grown Citizen adds 50 pressure to the current majority, or to atheism. */
+export function addPopulationReligiousPressure(city: City): void {
+  const key = city.religion === null ? 'atheism' : String(city.religion);
+  city.pressure[key] = (city.pressure[key] ?? 0) + ATHEISM_PRESSURE_PER_POP;
+}
+
+/** Recalculate the city banner religion from the current citizen allocation. */
+export function synchronizeCityReligion(state: GameState, city: City): void {
+  const previousReligion = city.religion;
+  const predominant = cityFollowers(state, city)
+    .find((entry) => entry.religion !== null && entry.followers > city.pop / 2)?.religion?.id ?? null;
+  city.religion = predominant;
+  if (predominant !== null && predominant !== previousReligion) {
+    awardReligiousConversionMoments(state, city, previousReligion, predominant);
+  }
+  awardReligiousUnityEnvoy(state, city, previousReligion, predominant);
+}
+
+/** Religious Unity grants one Envoy the first time a City-State adopts that Religion. */
+function awardReligiousUnityEnvoy(state: GameState, city: City, previousReligion: number | null, predominant: number | null): void {
+  if (predominant === null || predominant === previousReligion) return;
+  const cityState = getCiv(state, city.owner);
+  const religion = religionById(state, predominant);
+  if (!cityState?.isCityState || !religion?.beliefs.includes('religiousUnity')) return;
+  religion.religiousUnityCityStates ??= [];
+  if (religion.religiousUnityCityStates.includes(cityState.id)) return;
+  religion.religiousUnityCityStates.push(cityState.id);
+  const recipients = state.civs.filter((civ) => civ.alive && !civ.isCityState &&
+    founderBeliefReligions(state, civ).some((beneficiaryReligion) => beneficiaryReligion.id === religion.id));
+  for (const recipient of recipients) {
+    const previousEnvoys = recipient.envoysSent[cityState.id] ?? 0;
+    const strongestRivalEnvoys = state.civs
+      .filter((other) => other.alive && !other.isCityState && other.id !== recipient.id)
+      .reduce((highest, other) => Math.max(highest, other.envoysSent[cityState.id] ?? 0), 0);
+    recipient.envoysSent[cityState.id] = previousEnvoys + 1;
+    expandCityStateBordersForEnvoys(state, cityState.id, previousEnvoys, recipient.envoysSent[cityState.id], strongestRivalEnvoys);
+  }
+  if (recipients.length) syncSuzerainWars(state);
+}
+
+/** Level-3 Religious Alliances increase a member's pressure by 20% in cities with no followers of the ally's Religion. */
+function religiousAlliancePressureMultiplier(state: GameState, sourceOwnerId: number, target: City): number {
+  const sourceOwner = getCiv(state, sourceOwnerId);
+  if (!sourceOwner) return 1;
+  for (const [allyId, agreement] of Object.entries(sourceOwner.diplomacy)) {
+    const alliance = allianceAgreement(agreement, 'religious');
+    if (!alliance || alliance.turns <= 0 || alliance.level < 3) continue;
+    const ally = getCiv(state, Number(allyId));
+    if (!ally?.alive || ally.religion === null) continue;
+    if (!cityFollowers(state, target).some((entry) => entry.religion === ally.religion && entry.followers > 0)) return 1.2;
+  }
+  return 1;
+}
+
+/** Per-turn passive religious pressure from majority cities, Holy Cities and trade routes. */
+export function processReligion(state: GameState): void {
+  const controlsJerusalem = new Set(state.civs.filter((civ) => civ.alive && state.civs.some((cityState) =>
+    cityState.isCityState && cityState.civ === 'jerusalem' && hasSuzerainBonus(state, civ.id, cityState.id),
+  )).map((civ) => civ.id));
+  const holyCityIds = new Set(state.religions.map((religion) => religion.holyCity));
+  // Snapshot origins before applying any pressure so a city converted during
+  // this phase cannot start radiating its new religion until the next turn.
+  const cityReligions = new Map(state.cities.map((city) => [city.id, city.religion]));
+  for (const source of state.cities) {
+    const religionId = cityReligions.get(source.id);
+    if (religionId === null || religionId === undefined || !religionById(state, religionId)) continue;
+    const religion = religionById(state, religionId)!;
+    const owner = getCiv(state, source.owner);
+    const jerusalemHolySite = !!owner && controlsJerusalem.has(owner.id) && cityHasHolySite(state, source);
+    const hasHolySite = cityHasHolySite(state, source);
+    // India's Dharma boosts pressure from its outgoing Trade Routes, not the
+    // passive pressure naturally exerted by its cities.
+    // Holy Site and Holy City are independent pressure multipliers. Their
+    // effects stack, so a Holy City with a Holy Site exerts 8x pressure.
+    const multiplier = (hasHolySite ? 2 : 1) * (holyCityIds.has(source.id) || jerusalemHolySite ? 4 : 1);
+    const pressureRange = religion.beliefs.includes('itinerantPreachers') ? 13 : 10;
+    const founder = getCiv(state, religion.founder);
+    const scriptureMultiplier = religion.beliefs.includes('scripture')
+      ? (founder?.techs.includes('printing') ? 1.5 : 1.25) : 1;
+    for (const target of state.cities) {
+      if (target.id === source.id) continue;
+      const targetOwner = getCiv(state, target.owner);
+      const religiousAlliance = owner && targetOwner && owner.id !== targetOwner.id &&
+        hasActiveAlliance(owner.diplomacy[targetOwner.id], 'religious');
+      if (religiousAlliance) continue;
+      const a = getTile(state, source.q, source.r);
+      const b = getTile(state, target.q, target.r);
+      if (!a || !b || tileDistance(a, b) > pressureRange) continue;
+      const allianceMultiplier = owner ? religiousAlliancePressureMultiplier(state, owner.id, target) : 1;
+      spreadReligion(state, religionId, target, multiplier * scriptureMultiplier * allianceMultiplier);
+    }
+  }
+  // Trade routes exert 1 pressure/turn from origin to destination and 0.5
+  // in reverse. India's Dharma doubles outgoing route pressure only.
+  for (const civ of state.civs) for (const route of civ.tradeRoutes) {
+    const origin = state.cities.find((city) => city.id === route.fromCity);
+    const destination = state.cities.find((city) => city.id === route.toCity);
+    if (!origin || !destination) continue;
+    const originReligion = cityReligions.get(origin.id);
+    const destinationReligion = cityReligions.get(destination.id);
+    const originPressure = getCiv(state, origin.owner)?.civ === 'india' ? 2 : 1;
+    const destinationPressure = 0.5;
+    if (originReligion !== null && originReligion !== undefined) {
+      const pressure = originPressure * religiousAlliancePressureMultiplier(state, origin.owner, destination);
+      spreadReligion(state, originReligion, destination, pressure);
+    }
+    if (destinationReligion !== null && destinationReligion !== undefined) {
+      const pressure = destinationPressure * religiousAlliancePressureMultiplier(state, destination.owner, origin);
+      spreadReligion(state, destinationReligion, origin, pressure);
     }
   }
 }
 
 export function religiousTourism(state: GameState, civ: Civ): number {
-  let tourism = 0;
-  for (const city of state.cities) {
-    if (city.owner !== civ.id) continue;
-    if (civ.religion !== null && city.religion === civ.religion) tourism += 1;
-  }
-  return tourism;
+  const cityTourism = state.cities.filter((city) => city.owner === civ.id).reduce((total, city) => {
+    const storedRelics = city.relicsStored ?? 0;
+    const hasStBasilsCathedral = state.tiles.some((tile) => tile.cityId === city.id &&
+      tile.owner === civ.id && tile.wonder === 'stBasilsCathedral');
+    let tourism = storedRelics * 8 * (cityFollowerBeliefReligions(state, city)
+      .some((religion) => religion.beliefs.includes('reliquaries')) ? 3 : 1);
+    if (hasStBasilsCathedral) tourism *= 2;
+    return total + tourism;
+  }, 0);
+  const holyCityTourism = state.religions.reduce((total, religion) => {
+    if (religion.founder !== civ.id) return total;
+    const city = state.cities.find((entry) => entry.id === religion.holyCity && entry.owner === civ.id);
+    if (!city) return total;
+    const hasStBasilsCathedral = state.tiles.some((tile) => tile.cityId === city.id &&
+      tile.owner === civ.id && tile.wonder === 'stBasilsCathedral');
+    // St. Basil's doubles Religious Tourism generated by its host city.
+    return total + 8 * (hasStBasilsCathedral ? 2 : 1);
+  }, 0);
+  return holyCityTourism + cityTourism;
 }
 
 export function beliefDef(id: string) {
   return BELIEF_BY_ID[id];
 }
 
-export { BELIEFS, PANTHEONS, FOUNDER_BELIEFS, FOLLOWER_BELIEFS, WORSHIP_BELIEFS };
+export { BELIEFS, PANTHEONS, FOUNDER_BELIEFS, FOLLOWER_BELIEFS, WORSHIP_BELIEFS, ENHANCER_BELIEFS };

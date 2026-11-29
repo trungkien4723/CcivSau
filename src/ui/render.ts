@@ -1,16 +1,14 @@
-import type { City, Civ, GameState, Tile, Unit } from '../game/types';
+import type { City, Civ, GameState, Tile, Unit, Yields } from '../game/types';
 import { tileKey } from '../game/types';
-import { hexCorners, hexToPixel, pixelToHex } from '../game/hex';
-import { tileMap, getTile, cityAt, unitsAt, isWater, tileNeighbors } from '../game/map';
+import { HEX_DIRS, hexCornerIndexForEdge, hexCorners, hexToPixel, pixelToHex } from '../game/hex';
+import { tileMap, getTile, cityAt, unitsAt, isWater, tileNeighbors, unitVisibleToCiv } from '../game/map';
 import { tileYields } from '../game/yields';
-import { RESOURCE_BY_ID, FEATURES, NATURAL_WONDER_BY_ID, IMPROVEMENT_BY_ID } from '../game/data/terrain';
-import { DISTRICT_BY_ID } from '../game/data/districts';
-import { WONDER_BY_ID } from '../game/data/wonders';
+import { RESOURCE_BY_ID, NATURAL_WONDER_BY_ID } from '../game/data/terrain';
 import { UNIT_BY_ID } from '../game/data/units';
 import { TECH_BY_ID } from '../game/data/techs';
 import {
   DISTRICT_ICON, FEATURE_ICON, TERRAIN_COLOR, TERRAIN_NAME, YIELD_COLOR, YIELD_ICON,
-  improvementIcon, resourceIcon, unitIcon, wonderIcon,
+  buildingIcon, improvementIcon, resourceIcon, SPEAR_ICON, SLINGER_ICON, CATAPULT_ICON, unitIcon, wonderIcon,
 } from './icons';
 
 export interface Camera {
@@ -25,11 +23,15 @@ export interface RenderSelection {
   tileKey: string | null;
   hoverKey: string | null;
   moveTiles: Set<string>;
+  paradropTiles: Set<string>;
   /** Tiles inside the selected unit's attack envelope. */
   rangeTiles: Set<string>;
   attackUnits: Set<number>;
   attackCities: Set<number>;
+  attackDistricts: Set<string>;
   placementTiles: Set<string>;
+  placementYields: Map<string, Yields>;
+  buyingTiles: boolean;
   showGrid: boolean;
   showYields: boolean;
   showBorders: boolean;
@@ -75,8 +77,8 @@ export class MapRenderer {
   camera: Camera = { x: 0, y: 0, zoom: 1 };
   selection: RenderSelection = {
     unitId: null, cityId: null, tileKey: null, hoverKey: null,
-    moveTiles: new Set(), rangeTiles: new Set(), attackUnits: new Set(), attackCities: new Set(), placementTiles: new Set(),
-    showGrid: true, showYields: false, showBorders: true,
+    moveTiles: new Set(), paradropTiles: new Set(), rangeTiles: new Set(), attackUnits: new Set(), attackCities: new Set(), attackDistricts: new Set(), placementTiles: new Set(), placementYields: new Map(),
+    buyingTiles: false, showGrid: true, showYields: false, showBorders: true,
   };
   width = 1;
   height = 1;
@@ -86,8 +88,10 @@ export class MapRenderer {
   private anim = 0;
   private raf = 0;
   private dirty = true;
+  private minimapLayer: HTMLCanvasElement | undefined;
+  private minimapDirty = true;
 
-  constructor(canvas: HTMLCanvasElement, state: GameState) {
+  constructor(canvas: HTMLCanvasElement, state: GameState, private minimap?: HTMLCanvasElement) {
     this.canvas = canvas;
     this.state = state;
     const ctx = canvas.getContext('2d', { alpha: false });
@@ -99,7 +103,7 @@ export class MapRenderer {
   setState(state: GameState): void {
     this.state = state;
     this.lookupSource = null;
-    this.invalidate();
+    this.invalidateMinimap();
   }
 
   invalidate(): void {
@@ -155,6 +159,67 @@ export class MapRenderer {
     this.camera.y = p.y;
     if (zoom !== undefined) this.camera.zoom = Math.max(0.3, Math.min(2.2, zoom));
     this.invalidate();
+  }
+
+  invalidateMinimap(): void {
+    this.minimapDirty = true;
+    this.invalidate();
+  }
+
+  private minimapTransform() {
+    const { width, height } = this.minimap!;
+    const hexWidth = BASE_HEX * Math.sqrt(3);
+    const worldWidth = (this.state.width + 0.5) * hexWidth;
+    const worldHeight = (1.5 * (this.state.height - 1) + 2) * BASE_HEX;
+    const scale = Math.min((width - 8) / worldWidth, (height - 8) / worldHeight);
+    return {
+      scale,
+      x: (width - worldWidth * scale) / 2 + hexWidth * scale / 2,
+      y: (height - worldHeight * scale) / 2 + BASE_HEX * scale,
+    };
+  }
+
+  centerFromMinimap(clientX: number, clientY: number): void {
+    if (!this.minimap) return;
+    const rect = this.minimap.getBoundingClientRect();
+    const { scale, x, y } = this.minimapTransform();
+    const worldX = ((clientX - rect.left - this.minimap.clientLeft) * this.minimap.width / this.minimap.clientWidth - x) / scale;
+    const worldY = ((clientY - rect.top - this.minimap.clientTop) * this.minimap.height / this.minimap.clientHeight - y) / scale;
+    const tile = pixelToHex(worldX, worldY, BASE_HEX);
+    const human = this.state.civs[this.state.humanCiv];
+    if (human?.explored[tileKey(tile.q, tile.r)]) this.centerOn(tile.q, tile.r);
+  }
+
+  private drawMinimap(human: Civ): void {
+    const canvas = this.minimap;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    const { scale, x, y } = this.minimapTransform();
+    const { width, height } = canvas;
+    const layer = this.minimapLayer ??= document.createElement('canvas');
+    if (this.minimapDirty || layer.width !== width || layer.height !== height) {
+      layer.width = width;
+      layer.height = height;
+      const backing = layer.getContext('2d')!;
+      backing.fillStyle = '#101c27';
+      backing.fillRect(0, 0, width, height);
+      for (const tile of this.state.tiles) {
+        const key = tileKey(tile.q, tile.r);
+        if (!human.explored[key]) continue;
+        const point = hexToPixel(tile.q, tile.r, BASE_HEX);
+        const owner = tile.owner === human.id || human.visible[key] ? tile.owner : undefined;
+        this.hexPath(backing, x + point.x * scale, y + point.y * scale, BASE_HEX * scale + 0.25);
+        backing.fillStyle = owner !== undefined ? this.state.civs[owner]?.color ?? TERRAIN_COLOR[tile.terrain] : TERRAIN_COLOR[tile.terrain];
+        backing.fill();
+      }
+      this.minimapDirty = false;
+    }
+    ctx.drawImage(layer, 0, 0);
+    const viewWidth = this.width * scale / this.camera.zoom;
+    const viewHeight = this.height * scale / this.camera.zoom;
+    ctx.strokeStyle = '#f9e9b2';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x + this.camera.x * scale - viewWidth / 2, y + this.camera.y * scale - viewHeight / 2, viewWidth, viewHeight);
   }
 
   fitToTiles(tiles: Tile[], padding = 80): void {
@@ -215,14 +280,36 @@ export class MapRenderer {
     }
     visible.sort((a, b) => a.tile.row - b.tile.row || a.tile.col - b.tile.col);
 
-    // Terrain, features, borders, rivers.
+    // Terrain, features and borders.
     for (const v of visible) {
-      if (!v.explored) {
-        this.drawUnknownHex(ctx, v.cx, v.cy, hexSize);
-        continue;
-      }
+      if (!v.explored) continue;
       this.drawTerrain(ctx, v.tile, v.cx, v.cy, hexSize, human, v.seen);
     }
+
+    // Draw riverbanks after terrain so either neighboring hex can reveal the edge.
+    ctx.lineWidth = Math.max(2, hexSize * 0.08);
+    ctx.lineCap = 'round';
+    for (const { tile, cx, cy, explored, seen } of visible) {
+      if (!explored || !(tile.riverEdges ?? 0)) continue;
+      const corners = hexCorners(cx, cy, hexSize);
+      for (const [direction, delta] of HEX_DIRS.entries()) {
+        if (!((tile.riverEdges ?? 0) & (1 << direction))) continue;
+        const neighbor = getTile(state, tile.q + delta.q, tile.r + delta.r);
+        const neighborKey = neighbor && tileKey(neighbor.q, neighbor.r);
+        const neighborSeen = !!(neighborKey && human.visible[neighborKey]);
+        const neighborSharesEdge = !!((neighbor?.riverEdges ?? 0) & (1 << ((direction + 3) % 6)));
+        if (direction >= 3 && neighborSharesEdge && neighborKey && human.explored[neighborKey]) continue;
+        const i = hexCornerIndexForEdge(direction);
+        const a = corners[i];
+        const b = corners[(i + 1) % 6];
+        ctx.strokeStyle = seen || neighborSeen ? 'rgba(105,190,235,0.95)' : 'rgba(87,139,165,0.8)';
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
+    }
+    ctx.lineCap = 'butt';
 
     // Grid.
     if (this.selection.showGrid) {
@@ -251,6 +338,21 @@ export class MapRenderer {
         ctx.arc(v.cx, v.cy, Math.max(1.6, hexSize * 0.055), 0, Math.PI * 2);
         ctx.fillStyle = 'rgba(220,242,255,0.85)';
         ctx.fill();
+      }
+    }
+
+    // Spec Ops paradrop destinations use a separate marker from ordinary movement.
+    if (this.selection.paradropTiles.size > 0) {
+      for (const v of visible) {
+        if (!v.explored || !this.selection.paradropTiles.has(tileKey(v.tile.q, v.tile.r))) continue;
+        this.hexPath(ctx, v.cx, v.cy, hexSize * 0.84);
+        ctx.fillStyle = 'rgba(70,220,205,0.18)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(110,255,235,0.9)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([3, 3]);
+        ctx.stroke();
+        ctx.setLineDash([]);
       }
     }
 
@@ -295,11 +397,11 @@ export class MapRenderer {
     if (this.selection.placementTiles.size > 0) {
       for (const v of visible) {
         const key = tileKey(v.tile.q, v.tile.r);
-        if (!this.selection.placementTiles.has(key)) continue;
+        if (!v.explored || !this.selection.placementTiles.has(key)) continue;
         this.hexPath(ctx, v.cx, v.cy, hexSize * 0.9);
-        ctx.fillStyle = 'rgba(120,230,140,0.28)';
+        ctx.fillStyle = this.selection.buyingTiles ? 'rgba(241,193,85,0.24)' : 'rgba(120,230,140,0.28)';
         ctx.fill();
-        ctx.strokeStyle = 'rgba(150,255,170,0.9)';
+        ctx.strokeStyle = this.selection.buyingTiles ? '#f4cd72' : 'rgba(150,255,170,0.9)';
         ctx.lineWidth = 2;
         ctx.stroke();
       }
@@ -309,6 +411,8 @@ export class MapRenderer {
     for (const v of visible) {
       if (!v.explored) continue;
       this.drawTileIcons(ctx, v.tile, v.cx, v.cy, hexSize, human, v.seen);
+      const placementYields = this.selection.placementYields.get(tileKey(v.tile.q, v.tile.r));
+      if (placementYields) this.drawPlacementYieldPreview(ctx, placementYields, v.cx, v.cy, hexSize);
     }
 
     // Cities and units.
@@ -319,7 +423,7 @@ export class MapRenderer {
     }
     for (const v of visible) {
       if (!v.seen) continue;
-      const units = unitsAt(state, v.tile.q, v.tile.r).filter((u) => u.owner === human.id || human.visible[tileKey(u.q, u.r)]);
+      const units = unitsAt(state, v.tile.q, v.tile.r).filter((u) => unitVisibleToCiv(state, u, human.id));
       if (units.length > 0) this.drawUnits(ctx, units, v.cx, v.cy, hexSize, zoom, human);
     }
 
@@ -333,6 +437,7 @@ export class MapRenderer {
 
     // Attack targets and selection.
     for (const v of visible) {
+      if (!v.explored) continue;
       const key = tileKey(v.tile.q, v.tile.r);
       if (this.selection.tileKey === key) {
         this.hexPath(ctx, v.cx, v.cy, hexSize * 0.94);
@@ -350,17 +455,24 @@ export class MapRenderer {
       const unit = unitsAt(state, v.tile.q, v.tile.r)[0];
       const targetCity = city && this.selection.attackCities.has(city.id);
       const targetUnit = unit && this.selection.attackUnits.has(unit.id);
-      if (targetCity || targetUnit) {
+      const targetDistrict = this.selection.attackDistricts.has(key);
+      if (targetCity || targetUnit || targetDistrict) {
         this.hexPath(ctx, v.cx, v.cy, hexSize * 0.9);
         ctx.strokeStyle = 'rgba(255,90,80,0.95)';
-        ctx.lineWidth = 3;
+        ctx.lineWidth = 2;
         ctx.stroke();
         ctx.fillStyle = 'rgba(255,70,60,0.14)';
         ctx.fill();
+        const selectedUnit = this.selection.unitId === null ? undefined : state.units.find((candidate) => candidate.id === this.selection.unitId);
+        const selectedDef = selectedUnit ? UNIT_BY_ID[selectedUnit.type] : undefined;
+        if (selectedDef && ((selectedDef.rangedStrength ?? 0) > 0 || (selectedDef.bombardStrength ?? 0) > 0)) {
+          this.drawTargetReticle(ctx, v.cx, v.cy, hexSize);
+        }
       }
     }
 
     ctx.restore();
+    this.drawMinimap(human);
   }
 
   private hexPath(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number): void {
@@ -371,25 +483,6 @@ export class MapRenderer {
     ctx.closePath();
   }
 
-  private drawUnknownHex(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number): void {
-    const h = hash2(Math.round(cx), Math.round(cy));
-    this.hexPath(ctx, cx, cy, size * 0.97);
-    ctx.fillStyle = '#0d1a26';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(120,160,190,0.055)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    // Faint clouds over unexplored land.
-    ctx.fillStyle = 'rgba(120,155,185,0.022)';
-    for (let i = 0; i < 2; i++) {
-      const ox = (h * 2 - 1) * size * 0.2 + (i - 0.5) * size * 0.35;
-      const oy = (h * 1.7 - 0.85) * size * 0.18 + (i - 0.5) * size * 0.12;
-      ctx.beginPath();
-      ctx.ellipse(cx + ox, cy + oy, size * 0.24, size * 0.13, h * Math.PI, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
   private drawTerrain(ctx: CanvasRenderingContext2D, tile: Tile, cx: number, cy: number, size: number, human: Civ, seen: boolean): void {
     const h = hash2(tile.q, tile.r);
     let color = TERRAIN_COLOR[tile.terrain];
@@ -398,6 +491,16 @@ export class MapRenderer {
     this.hexPath(ctx, cx, cy, size);
     ctx.fillStyle = color;
     ctx.fill();
+
+    if (seen && tile.coastalFlooded) {
+      this.hexPath(ctx, cx, cy, size);
+      ctx.fillStyle = 'rgba(35,145,205,0.42)';
+      ctx.fill();
+      this.hexPath(ctx, cx, cy, size);
+      ctx.strokeStyle = 'rgba(115,220,255,0.9)';
+      ctx.lineWidth = Math.max(1, size * 0.055);
+      ctx.stroke();
+    }
 
     // Hills.
     if (tile.hills && tile.terrain !== 'mountain') {
@@ -481,6 +584,29 @@ export class MapRenderer {
       ctx.beginPath();
       ctx.ellipse(cx, cy, size * 0.42, size * 0.3, h * Math.PI, 0, Math.PI * 2);
       ctx.fill();
+    } else if (tile.feature === 'volcanicSoil') {
+      ctx.fillStyle = 'rgba(65,43,36,0.6)';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + size * 0.12, size * 0.34, size * 0.18, h * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(218,104,43,0.8)';
+      ctx.beginPath();
+      ctx.arc(cx, cy + size * 0.08, size * 0.07, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (tile.feature === 'geothermalFissure') {
+      ctx.strokeStyle = 'rgba(80,38,30,0.9)';
+      ctx.lineWidth = Math.max(2, size * 0.07);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - size * 0.24, cy + size * 0.2);
+      ctx.lineTo(cx - size * 0.08, cy - size * 0.18);
+      ctx.lineTo(cx + size * 0.02, cy + size * 0.12);
+      ctx.lineTo(cx + size * 0.2, cy - size * 0.23);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(239,130,67,0.82)';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + size * 0.03, size * 0.28, size * 0.12, 0, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     // Resources drawn as vector icons on top of terrain.
@@ -516,38 +642,18 @@ export class MapRenderer {
       ctx.restore();
     }
 
-    // Rivers on edges toward lower ground or water.
-    if (tile.river) {
-      const pts = hexCorners(cx, cy, size);
-      const dirs = [
-        { q: 1, r: 0 }, { q: 1, r: -1 }, { q: 0, r: -1 }, { q: -1, r: 0 }, { q: -1, r: 1 }, { q: 0, r: 1 },
-      ];
-      ctx.strokeStyle = 'rgba(105,190,235,0.95)';
-      ctx.lineWidth = Math.max(2, size * 0.08);
-      ctx.lineCap = 'round';
-      for (let i = 0; i < 6; i++) {
-        const n = getTile(this.state, tile.q + dirs[i].q, tile.r + dirs[i].r);
-        const lower = !n || n.elevation < tile.elevation - 0.005 || isWater(n);
-        if (!lower) continue;
-        const a = pts[i];
-        const b = pts[(i + 1) % 6];
-        ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
-        ctx.stroke();
-      }
-    }
-
     // Coast foam.
     if (tile.terrain === 'coast' || tile.terrain === 'lake') {
       const pts = hexCorners(cx, cy, size);
       ctx.strokeStyle = 'rgba(230,250,255,0.35)';
       ctx.lineWidth = Math.max(1, size * 0.035);
       for (let i = 0; i < 6; i++) {
-        const n = getTile(this.state, tile.q + [1, 1, 0, -1, -1, 0][i], tile.r + [0, -1, -1, 0, 1, 1][i]);
+        const delta = HEX_DIRS[i];
+        const n = getTile(this.state, tile.q + delta.q, tile.r + delta.r);
         if (n && !isWater(n)) {
-          const a = pts[i];
-          const b = pts[(i + 1) % 6];
+          const corner = hexCornerIndexForEdge(i);
+          const a = pts[corner];
+          const b = pts[(corner + 1) % 6];
           ctx.beginPath();
           ctx.moveTo(a.x, a.y);
           ctx.lineTo(b.x, b.y);
@@ -564,15 +670,13 @@ export class MapRenderer {
         ctx.fillStyle = withAlpha(civ.color, 0.1);
         ctx.fill();
         const pts = hexCorners(cx, cy, size * 0.99);
-        const dirs = [
-          { q: 1, r: 0 }, { q: 1, r: -1 }, { q: 0, r: -1 }, { q: -1, r: 0 }, { q: -1, r: 1 }, { q: 0, r: 1 },
-        ];
         ctx.strokeStyle = civ.color;
         ctx.lineWidth = 3;
         ctx.lineCap = 'round';
-        for (let i = 0; i < 6; i++) {
-          const n = getTile(this.state, tile.q + dirs[i].q, tile.r + dirs[i].r);
+        for (const [direction, delta] of HEX_DIRS.entries()) {
+          const n = getTile(this.state, tile.q + delta.q, tile.r + delta.r);
           if (n && n.owner === tile.owner) continue;
+          const i = hexCornerIndexForEdge(direction);
           const a = pts[i];
           const b = pts[(i + 1) % 6];
           ctx.beginPath();
@@ -596,6 +700,31 @@ export class MapRenderer {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
+    if (seen && tile.road) {
+      const railroad = tile.roadTier === 'railroad';
+      const origin = hexToPixel(tile.q, tile.r, size);
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = tile.roadPillaged ? 'rgba(225,85,70,0.55)' : railroad ? 'rgba(42,48,54,0.9)' : 'rgba(190,156,102,0.82)';
+      ctx.lineWidth = Math.max(2, size * (railroad ? 0.11 : 0.075));
+      if (tile.roadPillaged) ctx.setLineDash([size * 0.12, size * 0.1]);
+      for (const neighbor of tileNeighbors(this.state, tile)) {
+        if (!neighbor.road) continue;
+        const destination = hexToPixel(neighbor.q, neighbor.r, size);
+        const dx = (destination.x - origin.x) / 2;
+        const dy = (destination.y - origin.y) / 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + dx, cy + dy);
+        ctx.stroke();
+      }
+      ctx.restore();
+      if (railroad) {
+        ctx.font = `${Math.max(8, size * 0.22)}px serif`;
+        ctx.fillText('🚂', cx, cy + size * 0.34);
+      }
+    }
+
     if (tile.naturalWonder) {
       const nw = NATURAL_WONDER_BY_ID[tile.naturalWonder];
       ctx.save();
@@ -613,52 +742,15 @@ export class MapRenderer {
     }
 
     if (tile.wonder) {
-      const w = WONDER_BY_ID[tile.wonder];
-      ctx.font = `${iconSize * 1.15}px serif`;
-      ctx.fillText(wonderIcon(tile.wonder), cx, cy - size * 0.02);
-      return;
-    }
-
-    if (tile.district) {
-      const d = DISTRICT_BY_ID[tile.district.type];
-      ctx.beginPath();
-      ctx.arc(cx, cy, size * 0.34, 0, Math.PI * 2);
-      ctx.fillStyle = tile.district.complete ? 'rgba(20,28,38,0.55)' : 'rgba(20,28,38,0.28)';
-      ctx.fill();
-      ctx.strokeStyle = tile.district.complete ? 'rgba(240,230,190,0.7)' : 'rgba(240,230,190,0.35)';
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash(tile.district.complete ? [] : [3, 3]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.font = `${iconSize}px serif`;
-      ctx.fillText(DISTRICT_ICON[tile.district.type] ?? '🏙️', cx, cy);
-      if (!tile.district.complete) {
-        ctx.font = `700 ${Math.max(7, size * 0.17)}px Inter, sans-serif`;
-        ctx.fillStyle = 'rgba(255,255,255,0.8)';
-        ctx.fillText('…', cx, cy + size * 0.4);
-      }
-      void d;
-      return;
-    }
-
-    if (tile.improvement) {
-      ctx.font = `${iconSize * 0.82}px serif`;
-      ctx.globalAlpha = tile.improvementPillaged ? 0.45 : 0.95;
-      ctx.fillText(improvementIcon(tile.improvement), cx - size * 0.34, cy + size * 0.3);
-      ctx.globalAlpha = 1;
-      if (tile.improvementPillaged) {
-        ctx.strokeStyle = 'rgba(255,80,70,0.9)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(cx - size * 0.48, cy + size * 0.44);
-        ctx.lineTo(cx - size * 0.2, cy + size * 0.16);
-        ctx.stroke();
-      }
-    }
-
-    if (tile.resource && isRevealedResource(this.state, human, tile.resource)) {
-      ctx.font = `${iconSize * 0.86}px serif`;
-      ctx.fillText(resourceIcon(tile.resource), cx + size * 0.28, cy - size * 0.28);
+      this.drawStructureMarker(ctx, wonderIcon(tile.wonder), cx, cy, size, 'rgba(255,212,133,0.95)');
+    } else if (tile.district) {
+      this.drawStructureMarker(ctx, DISTRICT_ICON[tile.district.type] ?? '🏙️', cx, cy, size,
+        'rgba(200,229,252,0.92)', !tile.district.complete, tile.district.pillaged);
+      const activeBuildings = tile.district.buildings.filter((id) => !tile.district?.pillagedBuildings?.includes(id));
+      if (activeBuildings.length) this.drawBuildingBadge(ctx, buildingIcon(activeBuildings[0]), activeBuildings.length, cx, cy, size);
+    } else if (tile.improvement) {
+      this.drawStructureMarker(ctx, improvementIcon(tile.improvement), cx, cy, size,
+        'rgba(211,225,182,0.85)', false, tile.improvementPillaged);
     }
 
     if (tile.goodyHut) {
@@ -674,6 +766,161 @@ export class MapRenderer {
       ctx.fillStyle = 'rgba(7,13,20,0.2)';
       ctx.fill();
     }
+  }
+
+  private drawStructureMarker(
+    ctx: CanvasRenderingContext2D, glyph: string, x: number, y: number, size: number,
+    border: string, unfinished = false, pillaged = false,
+  ): void {
+    const radius = Math.max(7, Math.min(37, size * 0.46));
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(15,24,30,0.91)';
+    ctx.fill();
+    ctx.strokeStyle = pillaged ? '#f87969' : border;
+    ctx.lineWidth = Math.max(1, radius * 0.1);
+    if (unfinished) ctx.setLineDash([3, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = pillaged || unfinished ? 0.62 : 1;
+    ctx.font = `${radius * 1.48}px serif`;
+    ctx.fillStyle = '#f6efde';
+    ctx.fillText(glyph, x, y);
+    if (pillaged) {
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.moveTo(x - radius * 0.58, y + radius * 0.58);
+      ctx.lineTo(x + radius * 0.58, y - radius * 0.58);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawPlacementYieldPreview(ctx: CanvasRenderingContext2D, yields: Yields, x: number, y: number, size: number): void {
+    const entries = (['food', 'production', 'gold', 'science', 'culture', 'faith'] as const)
+      .filter((key) => Math.abs(yields[key]) >= 0.5)
+      .map((key) => `${yields[key] > 0 ? '+' : ''}${Math.round(yields[key])}${YIELD_ICON[key]}`);
+    if (!entries.length) return;
+    const fontSize = Math.max(8, Math.min(12, size * 0.23));
+    ctx.save();
+    ctx.font = `700 ${fontSize}px system-ui, sans-serif`;
+    const text = entries.join(' ');
+    const width = ctx.measureText(text).width + fontSize * 0.8;
+    const height = fontSize * 1.6;
+    const left = x - width / 2;
+    const top = y - size * 0.66 - height / 2;
+    ctx.beginPath();
+    ctx.roundRect(left, top, width, height, height * 0.35);
+    ctx.fillStyle = 'rgba(13,22,30,0.94)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(245,211,126,0.95)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#f5e9c8';
+    ctx.fillText(text, x, top + height / 2);
+    ctx.restore();
+  }
+
+  private drawBuildingBadge(ctx: CanvasRenderingContext2D, glyph: string, count: number, x: number, y: number, size: number): void {
+    const radius = Math.max(6, Math.min(13, size * 0.22));
+    const bx = x + size * 0.32;
+    const by = y + size * 0.31;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(bx, by, radius, 0, Math.PI * 2);
+    ctx.fillStyle = '#172532';
+    ctx.fill();
+    ctx.strokeStyle = '#f4cf79';
+    ctx.lineWidth = Math.max(1, radius * 0.16);
+    ctx.stroke();
+    ctx.font = `${radius * 1.35}px serif`;
+    ctx.fillStyle = '#fff4d5';
+    ctx.fillText(glyph, bx, by);
+    if (count > 1) {
+      ctx.font = `700 ${Math.max(7, radius * 0.75)}px system-ui`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fff';
+      ctx.fillText(String(count), bx + radius * 0.72, by - radius * 0.72);
+    }
+    ctx.restore();
+  }
+
+  private drawTargetReticle(ctx: CanvasRenderingContext2D, x: number, y: number, size: number): void {
+    const radius = Math.max(7, size * 0.25);
+    ctx.save();
+    ctx.strokeStyle = '#fff0d1';
+    ctx.fillStyle = '#ff665d';
+    ctx.lineWidth = Math.max(1.6, size * 0.055);
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.moveTo(x - radius * 1.45, y); ctx.lineTo(x - radius * 0.62, y);
+    ctx.moveTo(x + radius * 0.62, y); ctx.lineTo(x + radius * 1.45, y);
+    ctx.moveTo(x, y - radius * 1.45); ctx.lineTo(x, y - radius * 0.62);
+    ctx.moveTo(x, y + radius * 0.62); ctx.lineTo(x, y + radius * 1.45);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(1.8, size * 0.06), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawUnitGlyph(ctx: CanvasRenderingContext2D, glyph: string, x: number, y: number, size: number): void {
+    if (glyph !== SPEAR_ICON && glyph !== SLINGER_ICON && glyph !== CATAPULT_ICON) {
+      ctx.fillText(glyph, x, y);
+      return;
+    }
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(size, size);
+    if (glyph === SLINGER_ICON) {
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 0.11;
+      ctx.strokeStyle = '#d7ad73';
+      ctx.beginPath();
+      ctx.moveTo(-0.36, 0.43); ctx.lineTo(-0.16, -0.22); ctx.lineTo(0, 0.07);
+      ctx.moveTo(0.36, 0.43); ctx.lineTo(0.16, -0.22); ctx.lineTo(0, 0.07);
+      ctx.stroke();
+      ctx.strokeStyle = '#d9e1e8';
+      ctx.beginPath(); ctx.moveTo(-0.16, -0.22); ctx.lineTo(0, -0.02); ctx.lineTo(0.16, -0.22); ctx.stroke();
+      ctx.fillStyle = '#edc878'; ctx.beginPath(); ctx.arc(0, -0.27, 0.13, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      return;
+    }
+    if (glyph === CATAPULT_ICON) {
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 0.12;
+      ctx.strokeStyle = '#d7ad73';
+      ctx.beginPath();
+      ctx.moveTo(-0.4, 0.3); ctx.lineTo(0.34, 0.3); ctx.lineTo(0.08, -0.12);
+      ctx.moveTo(-0.1, 0.3); ctx.lineTo(0.12, -0.3); ctx.lineTo(0.36, -0.42);
+      ctx.stroke();
+      ctx.fillStyle = '#d9e1e8'; ctx.beginPath(); ctx.arc(0.42, -0.47, 0.12, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      return;
+    }
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 0.11;
+    ctx.strokeStyle = '#dfad75';
+    ctx.beginPath();
+    ctx.moveTo(-0.44, 0.44);
+    ctx.lineTo(0.19, -0.19);
+    ctx.stroke();
+    ctx.fillStyle = '#f3f5df';
+    ctx.beginPath();
+    ctx.moveTo(0.47, -0.47);
+    ctx.lineTo(0.34, -0.16);
+    ctx.lineTo(0.18, -0.08);
+    ctx.lineTo(0.08, -0.18);
+    ctx.lineTo(0.16, -0.34);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
   }
 
   private drawYieldOverlay(ctx: CanvasRenderingContext2D, tile: Tile, cx: number, cy: number, size: number, human: Civ): void {
@@ -697,7 +944,7 @@ export class MapRenderer {
 
   private drawCity(ctx: CanvasRenderingContext2D, city: City, cx: number, cy: number, size: number, zoom: number): void {
     const civ = this.state.civs[city.owner];
-    if (!civ) return;
+    const color = civ?.color ?? (city.isFreeCity || city.owner === -2 ? '#777a86' : '#5e6470');
     const r = Math.max(8, size * 0.34);
     ctx.save();
     ctx.beginPath();
@@ -705,7 +952,7 @@ export class MapRenderer {
     ctx.fillStyle = '#f4efe0';
     ctx.fill();
     ctx.lineWidth = Math.max(2, size * 0.06);
-    ctx.strokeStyle = civ.color;
+    ctx.strokeStyle = color;
     ctx.stroke();
 
     // Stylized city skyline so the settlement reads clearly at any zoom.
@@ -713,13 +960,13 @@ export class MapRenderer {
     ctx.beginPath();
     ctx.arc(cx, cy, r - 1, 0, Math.PI * 2);
     ctx.clip();
-    const wall = shade(civ.color, -22);
+    const wall = shade(color, -22);
     ctx.fillStyle = wall;
     ctx.fillRect(cx - r * 0.58, cy - r * 0.02, r * 0.28, r * 0.58);
     ctx.fillRect(cx - r * 0.14, cy - r * 0.38, r * 0.34, r * 0.94);
     ctx.fillRect(cx + r * 0.36, cy - r * 0.02, r * 0.24, r * 0.58);
     // Battlements.
-    ctx.fillStyle = shade(civ.color, -40);
+    ctx.fillStyle = shade(color, -40);
     for (const [x, w, top] of [
       [cx - r * 0.58, r * 0.28, cy - r * 0.02],
       [cx - r * 0.14, r * 0.34, cy - r * 0.38],
@@ -766,7 +1013,7 @@ export class MapRenderer {
     const bh = Math.max(16, size * 0.38);
     const bx = cx - bw / 2;
     const by = cy + r + 3;
-    ctx.fillStyle = withAlpha(civ.color, 0.92);
+    ctx.fillStyle = withAlpha(color, 0.92);
     ctx.beginPath();
     ctx.roundRect(bx, by, bw, bh, bh / 2);
     ctx.fill();
@@ -782,7 +1029,7 @@ export class MapRenderer {
       const def = UNIT_BY_ID[item.id];
       const iconText = item.kind === 'unit' ? unitIcon(item.id, def?.class) : item.kind === 'district' ? DISTRICT_ICON[item.id as keyof typeof DISTRICT_ICON] : item.kind === 'wonder' ? wonderIcon(item.id) : item.kind === 'building' ? '🏢' : '🛠️';
       ctx.font = `${Math.max(8, size * 0.22)}px serif`;
-      ctx.fillText(iconText ?? '⏳', cx, by + bh + Math.max(7, size * 0.16));
+      this.drawUnitGlyph(ctx, iconText ?? '⏳', cx, by + bh + Math.max(7, size * 0.16), Math.max(8, size * 0.22));
     }
   }
 
@@ -799,14 +1046,16 @@ export class MapRenderer {
       const x = cx + ox;
       const y = cy + oy;
       const selected = this.selection.unitId === unit.id;
+      const barbarian = unit.owner < 0;
+      const exhausted = !barbarian && unit.moves <= 0;
       ctx.save();
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fillStyle = unit.owner === -1 ? '#2a1c1c' : '#1b2430';
+      ctx.fillStyle = barbarian ? '#251b1c' : exhausted ? '#30363b' : '#1b2430';
       ctx.fill();
-      ctx.lineWidth = selected ? 3 : 2;
+      ctx.lineWidth = selected ? 3 : barbarian ? 2.8 : 2;
       ctx.strokeStyle = selected ? '#ffffff' : (civ?.color ?? '#aa3333');
-      if (unit.owner === -1) ctx.strokeStyle = '#b23b35';
+      if (barbarian) ctx.strokeStyle = '#f5a623';
       ctx.stroke();
       if (selected) {
         ctx.beginPath();
@@ -818,7 +1067,19 @@ export class MapRenderer {
       ctx.font = `${r * 1.2}px serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(unitIcon(unit.type, def.class), x, y + 0.5);
+      if (exhausted) ctx.globalAlpha = 0.58;
+      this.drawUnitGlyph(ctx, unitIcon(unit.type, def.class), x, y + 0.5, r * 1.35);
+      ctx.globalAlpha = 1;
+      if (barbarian) {
+        const badgeR = Math.max(3.5, r * 0.36);
+        const badgeX = x + r * 0.78;
+        const badgeY = y - r * 0.72;
+        ctx.beginPath(); ctx.arc(badgeX, badgeY, badgeR, 0, Math.PI * 2);
+        ctx.fillStyle = '#19191b'; ctx.fill();
+        ctx.strokeStyle = '#f5a623'; ctx.lineWidth = 1; ctx.stroke();
+        ctx.font = `${badgeR * 1.4}px serif`; ctx.fillStyle = '#f5a623';
+        ctx.fillText('☠', badgeX, badgeY + 0.5);
+      }
       // HP bar.
       const hpFrac = Math.max(0, Math.min(1, unit.hp / 100));
       if (hpFrac < 0.999) {
@@ -830,13 +1091,29 @@ export class MapRenderer {
       }
       if (unit.fortified > 0) {
         ctx.font = `${Math.max(7, r * 0.75)}px serif`;
-        ctx.fillText('🛡️', x + r * 0.85, y - r * 0.85);
+        ctx.fillText('🛡️', x + r * (barbarian ? -0.85 : 0.85), y - r * 0.85);
       }
-      if (unit.owner !== -1 && unit.moves <= 0 && zoom > 0.5) {
+      if (exhausted && zoom > 0.5) {
         ctx.beginPath();
-        ctx.arc(x + r * 0.8, y + r * 0.8, Math.max(2, r * 0.15), 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(255,255,255,0.45)';
+        ctx.arc(x, y, r + 2.5, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(205,215,223,0.8)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([2.5, 2]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        const markerR = Math.max(3, r * 0.23);
+        const markerX = x + r * 0.78;
+        const markerY = y + r * 0.78;
+        ctx.arc(markerX, markerY, markerR, 0, Math.PI * 2);
+        ctx.fillStyle = '#30363b';
         ctx.fill();
+        ctx.strokeStyle = '#cdd7df'; ctx.lineWidth = 1; ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(markerX, markerY - markerR * 0.55);
+        ctx.lineTo(markerX, markerY);
+        ctx.lineTo(markerX + markerR * 0.42, markerY);
+        ctx.strokeStyle = '#eaf0f3'; ctx.lineWidth = 1; ctx.stroke();
       }
       ctx.restore();
     });

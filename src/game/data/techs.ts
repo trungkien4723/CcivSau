@@ -1,32 +1,29 @@
 import type { TechDef } from '../types';
 
 // The technology tree. Costs are tuned for the standard game speed; the engine
-// multiplies them by GameState.gameSpeed.
+// scales them through the selected GameSpeed definition.
 export const TECHS: TechDef[] = [
   // ---------------------------------------------------------------- Ancient
   {
     id: 'pottery', name: 'Pottery', era: 'ancient', cost: 25, prereqs: [],
-    boost: { text: 'Build a Farm', trigger: 'improvement:farm' },
   },
   {
     id: 'animalHusbandry', name: 'Animal Husbandry', era: 'ancient', cost: 25, prereqs: [],
-    boost: { text: 'Build a Pasture', trigger: 'improvement:pasture' },
   },
   {
     id: 'mining', name: 'Mining', era: 'ancient', cost: 25, prereqs: [],
-    boost: { text: 'Build a Mine', trigger: 'improvement:mine' },
   },
   {
-    id: 'sailing', name: 'Sailing', era: 'ancient', cost: 50, prereqs: ['pottery'],
+    id: 'sailing', name: 'Sailing', era: 'ancient', cost: 50, prereqs: [],
     boost: { text: 'Found a coastal city', trigger: 'coastalCity' },
   },
   {
-    id: 'astrology', name: 'Astrology', era: 'ancient', cost: 50, prereqs: ['pottery'],
+    id: 'astrology', name: 'Astrology', era: 'ancient', cost: 50, prereqs: [],
     boost: { text: 'Discover a Natural Wonder', trigger: 'naturalWonder' },
   },
   {
     id: 'irrigation', name: 'Irrigation', era: 'ancient', cost: 50, prereqs: ['pottery'],
-    boost: { text: 'Improve a Wheat, Rice or Maize resource', trigger: 'improve:wheat' },
+    boost: { text: 'Build a Farm on a Resource', trigger: 'farmResource' },
   },
   {
     id: 'writing', name: 'Writing', era: 'ancient', cost: 50, prereqs: ['pottery'],
@@ -34,7 +31,7 @@ export const TECHS: TechDef[] = [
   },
   {
     id: 'archery', name: 'Archery', era: 'ancient', cost: 50, prereqs: ['animalHusbandry'],
-    boost: { text: 'Train an Archer', trigger: 'units:archer' },
+    boost: { text: 'Kill a unit with a Slinger', trigger: 'killWith:slinger' },
   },
   {
     id: 'masonry', name: 'Masonry', era: 'ancient', cost: 80, prereqs: ['mining'],
@@ -42,253 +39,277 @@ export const TECHS: TechDef[] = [
   },
   {
     id: 'bronzeWorking', name: 'Bronze Working', era: 'ancient', cost: 80, prereqs: ['mining'],
-    boost: { text: 'Clear a barbarian camp', trigger: 'barbCamp' },
+    boost: { text: 'Kill 3 Barbarians', trigger: 'killBarbarians:3' },
   },
   {
     id: 'wheel', name: 'The Wheel', era: 'ancient', cost: 80, prereqs: ['mining'],
-    boost: { text: 'Found a second city', trigger: 'cities:2' },
+    boost: { text: 'Build a Mine on a Resource', trigger: 'mineResource' },
   },
 
   // ---------------------------------------------------------------- Classical
   {
-    id: 'horsebackRiding', name: 'Horseback Riding', era: 'classical', cost: 120, prereqs: ['animalHusbandry'],
-    boost: { text: 'Build a Pasture', trigger: 'improvement:pasture' },
+    id: 'horsebackRiding', name: 'Horseback Riding', era: 'classical', cost: 120, prereqs: ['archery'],
+    boost: { text: 'Build a Pasture on a Resource', trigger: 'pastureResource' },
   },
   {
     id: 'ironWorking', name: 'Iron Working', era: 'classical', cost: 120, prereqs: ['bronzeWorking'],
-    boost: { text: 'Build a Mine', trigger: 'improvement:mine' },
+    boost: { text: 'Build a Mine on Iron', trigger: 'mineIron' },
   },
   {
     id: 'currency', name: 'Currency', era: 'classical', cost: 120, prereqs: ['writing'],
-    boost: { text: 'Build a Market', trigger: 'building:market' },
+    boost: { text: 'Establish a Trade Route', trigger: 'tradeRouteEstablished' },
   },
   {
-    id: 'construction', name: 'Construction', era: 'classical', cost: 150, prereqs: ['masonry', 'wheel'],
+    id: 'construction', name: 'Construction', era: 'classical', cost: 200, prereqs: ['horsebackRiding', 'masonry'],
     boost: { text: 'Build a Water Mill', trigger: 'building:waterMill' },
   },
   {
-    id: 'engineering', name: 'Engineering', era: 'classical', cost: 150, prereqs: ['wheel', 'masonry'],
-    boost: { text: 'Build an Aqueduct', trigger: 'district:aqueduct' },
+    id: 'engineering', name: 'Engineering', era: 'classical', cost: 200, prereqs: ['wheel'],
+    boost: { text: 'Build Ancient Walls', trigger: 'building:walls' },
   },
   {
-    id: 'mathematics', name: 'Mathematics', era: 'classical', cost: 180, prereqs: ['writing', 'currency'],
-    boost: { text: 'Build 2 Campuses', trigger: 'district:campus:2' },
+    id: 'mathematics', name: 'Mathematics', era: 'classical', cost: 200, prereqs: ['currency'],
+    boost: { text: 'Build 3 different specialty Districts', trigger: 'builtSpecialtyDistrictTypes:3' },
   },
   {
-    id: 'shipbuilding', name: 'Shipbuilding', era: 'classical', cost: 150, prereqs: ['sailing'],
+    id: 'shipbuilding', name: 'Shipbuilding', era: 'classical', cost: 200, prereqs: ['sailing'],
     boost: { text: 'Own 2 Galleys', trigger: 'units:galley:2' },
   },
   {
-    id: 'celestialNavigation', name: 'Celestial Navigation', era: 'classical', cost: 180, prereqs: ['sailing', 'astrology'],
-    boost: { text: 'Build Fishing Boats', trigger: 'improvement:fishingBoats' },
+    id: 'celestialNavigation', name: 'Celestial Navigation', era: 'classical', cost: 120, prereqs: ['sailing', 'astrology'],
+    boost: { text: 'Improve 2 Sea Resources', trigger: 'seaResourceBoats:2' },
   },
   {
-    id: 'metalCasting', name: 'Metal Casting', era: 'classical', cost: 180, prereqs: ['ironWorking'],
-    boost: { text: 'Build 2 Mines', trigger: 'improvement:mine:2' },
+    id: 'metalCasting', name: 'Metal Casting', era: 'renaissance', cost: 730, prereqs: ['gunpowder'],
+    boost: { text: 'Own 2 Crossbowmen', trigger: 'units:crossbowman:2' },
   },
 
   // ---------------------------------------------------------------- Medieval
   {
-    id: 'apprenticeship', name: 'Apprenticeship', era: 'medieval', cost: 250, prereqs: ['currency', 'ironWorking'],
-    boost: { text: 'Build a Workshop', trigger: 'building:workshop' },
+    id: 'buttress', name: 'Buttress', era: 'medieval', cost: 300, prereqs: ['mathematics', 'shipbuilding'],
+    boost: { text: 'Own a Wonder from the Classical Era or later', trigger: 'wonderEra:classical' },
   },
   {
-    id: 'machinery', name: 'Machinery', era: 'medieval', cost: 250, prereqs: ['engineering'],
-    boost: { text: 'Build a Lumber Mill', trigger: 'improvement:lumberMill' },
+    id: 'apprenticeship', name: 'Apprenticeship', era: 'medieval', cost: 300, prereqs: ['currency', 'horsebackRiding'],
+    boost: { text: 'Build 3 Mines', trigger: 'improvement:mine:3' },
+  },
+  {
+    id: 'machinery', name: 'Machinery', era: 'medieval', cost: 300, prereqs: ['engineering', 'ironWorking'],
+    boost: { text: 'Own 3 Archers', trigger: 'units:archer:3' },
   },
   {
     id: 'castles', name: 'Castles', era: 'medieval', cost: 250, prereqs: ['construction'],
-    boost: { text: 'Build Ancient Walls', trigger: 'building:walls' },
+    boost: { text: 'Adopt a Tier 2 Government', trigger: 'governmentTier:2' },
   },
   {
     id: 'education', name: 'Education', era: 'medieval', cost: 250, prereqs: ['apprenticeship', 'mathematics'],
-    boost: { text: 'Build a University', trigger: 'building:university' },
+    boost: { text: 'Recruit a Great Scientist', trigger: 'greatPerson:scientist' },
   },
   {
-    id: 'militaryTactics', name: 'Military Tactics', era: 'medieval', cost: 275, prereqs: ['mathematics'],
-    boost: { text: 'Recruit a Great General', trigger: 'greatPerson:general' },
+    id: 'militaryTactics', name: 'Military Tactics', era: 'medieval', cost: 300, prereqs: ['mathematics'],
+    boost: { text: 'Kill a unit with a Spearman', trigger: 'killWith:spearman' },
   },
   {
-    id: 'stirrups', name: 'Stirrups', era: 'medieval', cost: 275, prereqs: ['horsebackRiding'],
-    boost: { text: 'Build a Knight', trigger: 'units:knight' },
+    id: 'stirrups', name: 'Stirrups', era: 'medieval', cost: 390, prereqs: ['apprenticeship', 'horsebackRiding'],
+    boost: { text: 'Have the Feudalism civic', trigger: 'civic:feudalism' },
   },
   {
-    id: 'siegeTactics', name: 'Siege Tactics', era: 'medieval', cost: 275, prereqs: ['engineering'],
-    boost: { text: 'Train a Catapult', trigger: 'units:catapult' },
+    id: 'siegeTactics', name: 'Siege Tactics', era: 'renaissance', cost: 730, prereqs: ['castles'],
+    boost: { text: 'Own 2 Trebuchets', trigger: 'units:trebuchet:2' },
   },
   {
-    id: 'militaryEngineering', name: 'Military Engineering', era: 'medieval', cost: 300, prereqs: ['construction', 'engineering'],
+    id: 'militaryEngineering', name: 'Military Engineering', era: 'medieval', cost: 390, prereqs: ['construction'],
     boost: { text: 'Build an Aqueduct', trigger: 'district:aqueduct' },
   },
   {
-    id: 'printing', name: 'Printing', era: 'medieval', cost: 300, prereqs: ['education'],
+    id: 'printing', name: 'Printing', era: 'renaissance', cost: 600, prereqs: ['machinery'],
     boost: { text: 'Build 2 Universities', trigger: 'building:university:2' },
   },
 
   // ---------------------------------------------------------------- Renaissance
   {
-    id: 'banking', name: 'Banking', era: 'renaissance', cost: 400, prereqs: ['currency', 'education'],
-    boost: { text: 'Build 2 Markets', trigger: 'building:market:2' },
+    id: 'banking', name: 'Banking', era: 'renaissance', cost: 600, prereqs: ['education', 'stirrups'],
+    boost: { text: 'Have the Guilds civic', trigger: 'civic:guilds' },
   },
   {
-    id: 'gunpowder', name: 'Gunpowder', era: 'renaissance', cost: 400, prereqs: ['militaryEngineering', 'stirrups'],
-    boost: { text: 'Recruit a Great General', trigger: 'greatPerson:general' },
+    id: 'gunpowder', name: 'Gunpowder', era: 'renaissance', cost: 600, prereqs: ['apprenticeship', 'militaryEngineering', 'stirrups'],
+    boost: { text: 'Build an Armory', trigger: 'building:armory' },
   },
   {
-    id: 'economics', name: 'Economics', era: 'renaissance', cost: 450, prereqs: ['banking'],
+    id: 'economics', name: 'Economics', era: 'industrial', cost: 1070, costByRuleset: { base: 970, riseAndFall: 970 }, prereqs: ['metalCasting', 'scientificTheory'],
     boost: { text: 'Build a Bank', trigger: 'building:bank' },
   },
   {
-    id: 'cartography', name: 'Cartography', era: 'renaissance', cost: 400, prereqs: ['shipbuilding', 'printing'],
-    boost: { text: 'Found 2 coastal cities', trigger: 'coastalCities:2' },
+    id: 'cartography', name: 'Cartography', era: 'renaissance', cost: 600, prereqs: ['buttress'],
+    boost: { text: 'Build 2 Harbors', trigger: 'district:harbor:2' },
   },
   {
-    id: 'massProduction', name: 'Mass Production', era: 'renaissance', cost: 450, prereqs: ['education', 'machinery'],
-    boost: { text: 'Build 2 Workshops', trigger: 'building:workshop:2' },
+    id: 'massProduction', name: 'Mass Production', era: 'renaissance', cost: 600, costByRuleset: { base: 540, riseAndFall: 540 }, prereqs: ['buttress', 'education', 'militaryTactics'],
+    boost: { text: 'Build a Lumber Mill', trigger: 'improvement:lumberMill' },
   },
   {
-    id: 'scientificTheory', name: 'Scientific Theory', era: 'renaissance', cost: 500, prereqs: ['printing', 'education'],
-    boost: { text: 'Build 3 Campuses', trigger: 'district:campus:3' },
+    id: 'scientificTheory', name: 'Scientific Theory', era: 'industrial', cost: 930, costByRuleset: { base: 845, riseAndFall: 845 }, prereqs: ['astronomy', 'banking'],
+    boost: { text: 'Have The Enlightenment civic', trigger: 'civic:theEnlightenment' },
   },
   {
-    id: 'sanitation', name: 'Sanitation', era: 'renaissance', cost: 500, prereqs: ['massProduction'],
-    boost: { text: 'Build 2 Aqueducts', trigger: 'district:aqueduct:2' },
+    id: 'sanitation', name: 'Sanitation', era: 'industrial', cost: 1070, costByRuleset: { base: 970, riseAndFall: 970 }, prereqs: ['scientificTheory'],
+    boost: { text: 'Build 2 Neighborhoods', trigger: 'district:neighborhood:2' },
   },
   {
-    id: 'astronomy', name: 'Astronomy', era: 'renaissance', cost: 450, prereqs: ['celestialNavigation', 'printing'],
-    boost: { text: 'Build a Campus next to a Mountain', trigger: 'district:campus:2' },
+    id: 'astronomy', name: 'Astronomy', era: 'renaissance', cost: 730, prereqs: ['education'],
+    boost: { text: 'Build a University next to a Mountain', trigger: 'universityMountain' },
   },
   {
-    id: 'squareRigging', name: 'Square Rigging', era: 'renaissance', cost: 500, prereqs: ['cartography', 'gunpowder'],
-    boost: { text: 'Build a Harbor', trigger: 'district:harbor' },
+    id: 'squareRigging', name: 'Square Rigging', era: 'renaissance', cost: 730, prereqs: ['cartography'],
+    boost: { text: 'Kill a unit with a Musketman', trigger: 'killWith:musketman' },
   },
 
   // ---------------------------------------------------------------- Industrial
   {
-    id: 'industrialization', name: 'Industrialization', era: 'industrial', cost: 600, prereqs: ['massProduction', 'economics'],
-    boost: { text: 'Build 3 Mines', trigger: 'improvement:mine:3' },
+    id: 'industrialization', name: 'Industrialization', era: 'industrial', cost: 930, costByRuleset: { base: 845, riseAndFall: 845 }, prereqs: ['massProduction', 'squareRigging'],
+    boost: { text: 'Own 2 Workshops', trigger: 'building:workshop:2' },
   },
   {
-    id: 'steamPower', name: 'Steam Power', era: 'industrial', cost: 600, prereqs: ['industrialization', 'sanitation'],
-    boost: { text: 'Build an Industrial Zone', trigger: 'district:industrialZone' },
+    id: 'steamPower', name: 'Steam Power', era: 'industrial', cost: 1070, costByRuleset: { base: 970, riseAndFall: 970 }, prereqs: ['industrialization'],
+    boost: { text: 'Own 2 Shipyards', trigger: 'building:shipyard:2' },
   },
   {
-    id: 'rifling', name: 'Rifling', era: 'industrial', cost: 650, prereqs: ['gunpowder', 'massProduction'],
-    boost: { text: 'Own 4 Musketmen', trigger: 'units:musketman:4' },
+    id: 'rifling', name: 'Rifling', era: 'industrial', cost: 1070, costByRuleset: { base: 970, riseAndFall: 970 }, prereqs: ['ballistics', 'militaryScience'],
+    boost: { text: 'Build a Mine on a Niter resource', trigger: 'mineNiter' },
   },
   {
-    id: 'ballistics', name: 'Ballistics', era: 'industrial', cost: 650, prereqs: ['rifling', 'militaryTactics'],
-    boost: { text: 'Build a Field Cannon', trigger: 'units:fieldCannon' },
+    id: 'ballistics', name: 'Ballistics', era: 'industrial', cost: 930, costByRuleset: { base: 845, riseAndFall: 845 }, prereqs: ['metalCasting'],
+    boost: { text: 'Own 2 Forts', trigger: 'improvement:fort:2' },
   },
   {
-    id: 'militaryScience', name: 'Military Science', era: 'industrial', cost: 650, prereqs: ['militaryEngineering', 'gunpowder'],
-    boost: { text: 'Recruit a Great General', trigger: 'greatPerson:general' },
+    id: 'militaryScience', name: 'Military Science', era: 'industrial', cost: 930, costByRuleset: { base: 845, riseAndFall: 845 }, prereqs: ['printing', 'siegeTactics'],
+    boost: { text: 'Destroy an enemy unit with a Knight', trigger: 'killWith:knight' },
   },
   {
-    id: 'electricity', name: 'Electricity', era: 'industrial', cost: 700, prereqs: ['steamPower'],
-    boost: { text: 'Build 2 Industrial Zones', trigger: 'district:industrialZone:2' },
+    id: 'electricity', name: 'Electricity', era: 'modern', cost: 1370, prereqs: ['steamPower'],
+    boost: { text: 'Own 2 Privateers', trigger: 'units:privateer:2' },
   },
   {
-    id: 'replaceableParts', name: 'Replaceable Parts', era: 'industrial', cost: 700, prereqs: ['rifling', 'economics'],
-    boost: { text: 'Improve 6 tiles', trigger: 'improvements:any:6' },
+    id: 'replaceableParts', name: 'Replaceable Parts', era: 'modern', cost: 1250, costByRuleset: { base: 1140, riseAndFall: 1140 }, prereqs: ['economics'],
+    boost: { text: 'Own 3 Line Infantry', trigger: 'units:lineInfantry:3' },
   },
   {
-    id: 'steel', name: 'Steel', era: 'industrial', cost: 750, prereqs: ['steamPower', 'rifling'],
-    boost: { text: 'Build a Factory', trigger: 'building:factory' },
-  },
-  {
-    id: 'refrigeration', name: 'Refrigeration', era: 'industrial', cost: 750, prereqs: ['electricity'],
-    boost: { text: 'Build a Sewer', trigger: 'building:sewer' },
+    id: 'steel', name: 'Steel', era: 'modern', cost: 1250, costByRuleset: { base: 1140, riseAndFall: 1140 }, prereqs: ['rifling'],
+    boost: { text: 'Own an Ironclad and a Mine on Coal', trigger: 'ironcladCoalMine' },
   },
 
   // ---------------------------------------------------------------- Modern
   {
-    id: 'combustion', name: 'Combustion', era: 'modern', cost: 800, prereqs: ['steel', 'electricity'],
-    boost: { text: 'Improve an Oil resource', trigger: 'improve:oil' },
+    id: 'refining', name: 'Refining', era: 'modern', cost: 1250, prereqs: ['rifling'],
+    boost: { text: 'Own a Coal Power Plant', trigger: 'building:powerPlant' },
   },
   {
-    id: 'radio', name: 'Radio', era: 'modern', cost: 800, prereqs: ['electricity'],
-    boost: { text: 'Build 2 Theater Squares', trigger: 'district:theaterSquare:2' },
+    id: 'combustion', name: 'Combustion', era: 'modern', cost: 1370, costByRuleset: { base: 1250, riseAndFall: 1250 }, prereqs: ['refining', 'steel'],
+    boost: { text: 'Extract an Artifact', trigger: 'artifactExcavated' },
   },
   {
-    id: 'chemistry', name: 'Chemistry', era: 'modern', cost: 850, prereqs: ['scientificTheory', 'sanitation'],
-    boost: { text: 'Build 3 Campuses', trigger: 'district:campus:3' },
+    id: 'radio', name: 'Radio', era: 'modern', cost: 1370, prereqs: ['flight', 'steamPower'],
+    boost: { text: 'Create a National Park', trigger: 'nationalParkCreated' },
   },
   {
-    id: 'flight', name: 'Flight', era: 'modern', cost: 850, prereqs: ['combustion', 'ballistics'],
-    boost: { text: 'Build an Aerodrome', trigger: 'district:encampment:2' },
+    id: 'chemistry', name: 'Chemistry', era: 'modern', cost: 1370, prereqs: ['replaceableParts', 'sanitation'],
+    boost: { text: 'Reach Alliance Level 2', trigger: 'allianceLevel:2' },
   },
   {
-    id: 'advancedFlight', name: 'Advanced Flight', era: 'modern', cost: 900, prereqs: ['flight', 'radio'],
-    boost: { text: 'Build an Airport', trigger: 'building:airport' },
+    id: 'flight', name: 'Flight', era: 'modern', cost: 1250, costByRuleset: { base: 1140, riseAndFall: 1140 }, prereqs: ['industrialization', 'scientificTheory'],
+    boost: { text: 'Own a Wonder from the Industrial Era or later', trigger: 'wonderEra:industrial' },
   },
   {
-    id: 'combinedArms', name: 'Combined Arms', era: 'modern', cost: 950, prereqs: ['militaryScience', 'combustion'],
-    boost: { text: 'Own 8 military units', trigger: 'militaryUnits:8' },
+    id: 'advancedFlight', name: 'Advanced Flight', era: 'atomic', cost: 1480, costByRuleset: { base: 1410, riseAndFall: 1410 }, prereqs: ['radio'],
+    boost: { text: 'Own 2 Biplanes', trigger: 'units:biplane:2' },
   },
   {
-    id: 'rocketry', name: 'Rocketry', era: 'modern', cost: 950, prereqs: ['chemistry', 'advancedFlight'],
-    boost: { text: 'Recruit a Great Scientist', trigger: 'greatPerson:scientist' },
+    id: 'combinedArms', name: 'Combined Arms', era: 'atomic', cost: 1480, costByRuleset: { base: 1410, riseAndFall: 1410 }, prereqs: ['combustion', 'steel'],
+    boost: { text: 'Own 3 Armies', trigger: 'armies:3' },
   },
   {
-    id: 'computers', name: 'Computers', era: 'modern', cost: 950, prereqs: ['radio', 'chemistry'],
-    boost: { text: 'Build a Research Lab', trigger: 'building:researchLab' },
+    id: 'rocketry', name: 'Rocketry', era: 'atomic', cost: 1480, costByRuleset: { base: 1410, riseAndFall: 1410 }, prereqs: ['chemistry', 'radio'],
+  },
+  {
+    id: 'computers', name: 'Computers', era: 'atomic', cost: 1660, costByRuleset: { base: 1580, riseAndFall: 1580 }, prereqs: ['electricity', 'radio'],
+    boost: { text: 'Adopt a Tier 3 Government', trigger: 'governmentTier:3' },
   },
 
   // ---------------------------------------------------------------- Atomic
   {
-    id: 'nuclearFission', name: 'Nuclear Fission', era: 'atomic', cost: 1000, prereqs: ['chemistry', 'combinedArms'],
-    boost: { text: 'Improve a Uranium resource', trigger: 'improve:uranium' },
+    id: 'advancedBallistics', name: 'Advanced Ballistics', era: 'atomic', cost: 1480, costByRuleset: { base: 1410, riseAndFall: 1410 }, prereqs: ['replaceableParts', 'steel'],
+    boost: { text: 'Own an Oil Power Plant', trigger: 'building:oilPowerPlant' },
   },
   {
-    id: 'satellites', name: 'Satellites', era: 'atomic', cost: 1100, prereqs: ['rocketry', 'computers'],
-    boost: { text: 'Launch an Earth Satellite', trigger: 'spaceship:satellite' },
+    id: 'plastics', name: 'Plastics', era: 'atomic', cost: 1480, prereqs: ['combustion'],
+    boost: { text: 'Build an Oil Well on an Oil resource', trigger: 'oilWellOnOil' },
   },
   {
-    id: 'guidanceSystems', name: 'Guidance Systems', era: 'atomic', cost: 1100, prereqs: ['rocketry', 'computers'],
-    boost: { text: 'Launch a Moon Landing', trigger: 'spaceship:moon' },
+    id: 'syntheticMaterials', name: 'Synthetic Materials', era: 'atomic', cost: 1660, prereqs: ['plastics'],
+    boost: { text: 'Own 2 Aerodromes', trigger: 'district:aerodrome:2' },
   },
   {
-    id: 'nuclearFusion', name: 'Nuclear Fusion', era: 'atomic', cost: 1200, prereqs: ['nuclearFission', 'guidanceSystems'],
-    boost: { text: 'Launch a Mars Colony', trigger: 'spaceship:mars' },
+    id: 'nuclearFission', name: 'Nuclear Fission', era: 'atomic', cost: 1660, costByRuleset: { base: 1580, riseAndFall: 1580 }, prereqs: ['advancedBallistics', 'combinedArms'],
   },
   {
-    id: 'lasers', name: 'Lasers', era: 'atomic', cost: 1100, prereqs: ['computers'],
-    boost: { text: 'Recruit a Great Scientist', trigger: 'greatPerson:scientist' },
+    id: 'satellites', name: 'Satellites', era: 'information', cost: 1850, prereqs: ['advancedFlight', 'rocketry'],
+    boost: { text: 'Build 2 Broadcast Centers', trigger: 'building:broadcastCenter:2' },
   },
   {
-    id: 'telecommunications', name: 'Telecommunications', era: 'atomic', cost: 1050, prereqs: ['computers'],
-    boost: { text: 'Build 3 Broadcast Centers', trigger: 'building:broadcastCenter:3' },
+    id: 'guidanceSystems', name: 'Guidance Systems', era: 'information', cost: 1850, prereqs: ['advancedBallistics', 'rocketry'],
+    boost: { text: 'Destroy an enemy Fighter', trigger: 'kill:fighter' },
   },
   {
-    id: 'robotics', name: 'Robotics', era: 'atomic', cost: 1150, prereqs: ['computers', 'nuclearFission'],
-    boost: { text: 'Build 3 Factories', trigger: 'building:factory:3' },
+    id: 'nuclearFusion', name: 'Nuclear Fusion', era: 'information', cost: 2155, prereqs: ['lasers'],
+    boost: { text: 'Build a Nuclear Power Plant', trigger: 'building:nuclearPowerPlant' },
   },
   {
-    id: 'nanotechnology', name: 'Nanotechnology', era: 'atomic', cost: 1200, prereqs: ['robotics'],
-    boost: { text: 'Build 3 Research Labs', trigger: 'building:researchLab:3' },
+    id: 'lasers', name: 'Lasers', era: 'information', cost: 1850, prereqs: ['nuclearFission'],
+    boost: { text: 'Build 2 Drones', trigger: 'units:drone:2' },
+  },
+  {
+    id: 'composites', name: 'Composites', era: 'information', cost: 1850, prereqs: ['syntheticMaterials'],
+    boost: { text: 'Own 3 Tanks', trigger: 'units:tank:3' },
+  },
+  {
+    id: 'stealthTechnology', name: 'Stealth Technology', era: 'information', cost: 1850, prereqs: ['syntheticMaterials'],
+  },
+  {
+    id: 'telecommunications', name: 'Telecommunications', era: 'information', cost: 1850, prereqs: ['computers'],
+  },
+  {
+    id: 'robotics', name: 'Robotics', era: 'information', cost: 2155, prereqs: ['computers', 'guidanceSystems', 'lasers', 'satellites'],
+    boost: { text: 'Have the Globalization civic', trigger: 'civic:globalization' },
+  },
+  {
+    id: 'nanotechnology', name: 'Nanotechnology', era: 'information', cost: 2155, prereqs: ['composites'],
+    boost: { text: 'Build a Mine on Aluminum', trigger: 'mineAluminum' },
   },
 
   // ---------------------------------------------------------------- Information
   {
-    id: 'internet', name: 'The Internet', era: 'information', cost: 1300, prereqs: ['computers', 'telecommunications'],
-    boost: { text: 'Have 3 trade routes', trigger: 'tradeRoutes:3' },
+    id: 'smartMaterials', requiresRuleset: 'gatheringStorm', name: 'Smart Materials', era: 'future', cost: 2200, prereqs: [],
   },
   {
-    id: 'genetics', name: 'Genetics', era: 'information', cost: 1300, prereqs: ['nanotechnology', 'chemistry'],
-    boost: { text: 'Recruit a Great Scientist', trigger: 'greatPerson:scientist' },
+    id: 'predictiveSystems', requiresRuleset: 'gatheringStorm', name: 'Predictive Systems', era: 'future', cost: 2200, prereqs: [],
   },
   {
-    id: 'smartMaterials', name: 'Smart Materials', era: 'information', cost: 1350, prereqs: ['nanotechnology', 'robotics'],
-    boost: { text: 'Build 3 Industrial Zones', trigger: 'district:industrialZone:3' },
+    id: 'advancedAi', requiresRuleset: 'gatheringStorm', name: 'Advanced AI', era: 'future', cost: 2200, prereqs: [],
   },
   {
-    id: 'predictiveSystems', name: 'Predictive Systems', era: 'information', cost: 1400, prereqs: ['internet', 'genetics'],
-    boost: { text: 'Build 3 Research Labs', trigger: 'building:researchLab:3' },
+    id: 'advancedPowerCells', requiresRuleset: 'gatheringStorm', name: 'Advanced Power Cells', era: 'future', cost: 2200, prereqs: [],
   },
   {
-    id: 'futureTech', name: 'Future Technology', era: 'future', cost: 1500, prereqs: ['smartMaterials', 'predictiveSystems'],
-    boost: { text: 'Complete the Space Race', trigger: 'spaceship:mars' },
+    id: 'cybernetics', requiresRuleset: 'gatheringStorm', name: 'Cybernetics', era: 'future', cost: 2200, prereqs: [],
+  },
+  {
+    id: 'seasteads', requiresRuleset: 'gatheringStorm', name: 'Seasteads', era: 'future', cost: 2200, prereqs: [],
+  },
+  {
+    id: 'offworldMission', requiresRuleset: 'gatheringStorm', name: 'Offworld Mission', era: 'future', cost: 2500, prereqs: [],
+  },
+  {
+    id: 'futureTech', name: 'Future Tech', era: 'future', cost: 2600, prereqs: ['offworldMission'], repeatable: true,
     quote: 'Any sufficiently advanced technology is indistinguishable from magic.',
   },
 ];

@@ -1,4 +1,4 @@
-import type { Feature, ImprovementDef, NaturalWonderDef, ResourceDef, Terrain, Yields } from '../types';
+import type { Feature, ImprovementDef, NaturalWonderDef, ResourceDef, Terrain, Tile, Yields } from '../types';
 
 export interface TerrainDef {
   id: Terrain;
@@ -34,88 +34,222 @@ export const FEATURES: Record<Feature, FeatureDef> = {
   forest: { id: 'forest', name: 'Woods', yields: { production: 1 }, movementCost: 2, defense: 3 },
   rainforest: { id: 'rainforest', name: 'Rainforest', yields: { food: 1 }, movementCost: 2, defense: 3 },
   marsh: { id: 'marsh', name: 'Marsh', yields: { food: 1 }, movementCost: 2, defense: -2 },
-  floodplains: { id: 'floodplains', name: 'Floodplains', yields: { food: 1 }, movementCost: 1, defense: 0 },
+  // GS: only Desert Floodplains add Food; Grassland/Plains Floodplains use
+  // the underlying flat-terrain yield.
+  floodplains: { id: 'floodplains', name: 'Floodplains', yields: {}, movementCost: 1, defense: 0 },
   oasis: { id: 'oasis', name: 'Oasis', yields: { food: 3, gold: 1 }, movementCost: 1, defense: 0 },
   reef: { id: 'reef', name: 'Reef', yields: { food: 1, production: 1 }, movementCost: 1, defense: 3 },
   ice: { id: 'ice', name: 'Ice', yields: {}, movementCost: 1, defense: 0, impassable: true },
+  volcanicSoil: { id: 'volcanicSoil', name: 'Volcanic Soil', yields: {}, movementCost: 1, defense: 0 },
+  geothermalFissure: { id: 'geothermalFissure', name: 'Geothermal Fissure', yields: { science: 1 }, movementCost: 1, defense: -2 },
 };
 
 export const RESOURCES: ResourceDef[] = [
   // Bonus resources
-  { id: 'wheat', name: 'Wheat', kind: 'bonus', terrain: ['plains'], feature: ['floodplains'], yields: { food: 1 }, improvement: 'farm', icon: '🌾', frequency: 7 },
-  { id: 'rice', name: 'Rice', kind: 'bonus', terrain: ['grassland'], feature: ['floodplains', 'marsh'], yields: { food: 1 }, improvement: 'farm', icon: '🌾', frequency: 6 },
-  { id: 'cattle', name: 'Cattle', kind: 'bonus', terrain: ['grassland'], yields: { food: 1 }, improvement: 'pasture', icon: '🐄', frequency: 5 },
-  { id: 'sheep', name: 'Sheep', kind: 'bonus', terrain: ['grassland', 'plains'], hills: true, yields: { food: 1 }, improvement: 'pasture', icon: '🐑', frequency: 5 },
-  { id: 'deer', name: 'Deer', kind: 'bonus', terrain: ['tundra', 'grassland', 'plains'], feature: ['forest'], yields: { food: 1, production: 1 }, improvement: 'camp', icon: '🦌', frequency: 4 },
-  { id: 'fish', name: 'Fish', kind: 'bonus', terrain: ['coast'], yields: { food: 1 }, improvement: 'fishingBoats', icon: '🐟', frequency: 7 },
-  { id: 'crabs', name: 'Crabs', kind: 'bonus', terrain: ['coast'], yields: { food: 1, gold: 1 }, improvement: 'fishingBoats', icon: '🦀', frequency: 3 },
-  { id: 'stone', name: 'Stone', kind: 'bonus', terrain: ['grassland', 'plains', 'desert'], hills: true, yields: { production: 1 }, improvement: 'quarry', icon: '🪨', frequency: 5 },
-  { id: 'copper', name: 'Copper', kind: 'bonus', terrain: ['desert', 'plains', 'tundra'], hills: true, yields: { gold: 2 }, improvement: 'mine', icon: '🟠', frequency: 4 },
-  { id: 'bananas', name: 'Bananas', kind: 'bonus', terrain: ['grassland', 'plains'], feature: ['rainforest'], yields: { food: 1 }, improvement: 'plantation', icon: '🍌', frequency: 4 },
+  { id: 'maize', name: 'Maize', kind: 'bonus', requiresContentPack: 'mayaGranColombia', harvestTech: 'pottery', terrain: ['grassland', 'plains'], placements: [
+    { terrain: ['grassland', 'plains'], featureless: true, hills: false },
+    { terrain: ['grassland', 'plains'], feature: ['floodplains'], hills: false },
+  ], yields: { gold: 2 }, harvestYields: { gold: 40 }, improvement: 'farm', icon: '🌽', frequency: 6 },
+  { id: 'wheat', name: 'Wheat', kind: 'bonus', harvestTech: 'pottery', terrain: ['plains', 'desert'], placements: [
+    { terrain: ['plains'], featureless: true, hills: false },
+    { terrain: ['plains', 'desert'], feature: ['floodplains'], hills: false },
+  ], feature: ['floodplains'], yields: { food: 1 }, harvestYields: { food: 20 }, improvement: 'farm', icon: '🌾', frequency: 7 },
+  { id: 'rice', name: 'Rice', kind: 'bonus', harvestTech: 'pottery', terrain: ['grassland'], feature: ['floodplains', 'marsh'], yields: { food: 1 }, harvestYields: { food: 20 }, improvement: 'farm', icon: '🌾', frequency: 6 },
+  { id: 'cattle', name: 'Cattle', kind: 'bonus', harvestTech: 'animalHusbandry', terrain: ['grassland'], placements: [{ terrain: ['grassland'], featureless: true, hills: false }], yields: { food: 1 }, harvestYields: { food: 20 }, improvement: 'pasture', icon: '🐄', frequency: 5 },
+  { id: 'sheep', name: 'Sheep', kind: 'bonus', harvestTech: 'animalHusbandry', terrain: ['desert', 'grassland', 'plains', 'tundra'], placements: [
+    { terrain: ['desert', 'grassland', 'plains', 'tundra'], featureless: true, hills: true },
+  ], hills: true, yields: { food: 1 }, harvestYields: { food: 20 }, improvement: 'pasture', icon: '🐑', frequency: 4 },
+  { id: 'deer', name: 'Deer', kind: 'bonus', harvestTech: 'animalHusbandry', terrain: ['tundra', 'grassland', 'plains'], placements: [
+    { terrain: ['tundra'], featureless: true, hills: false },
+    { terrain: ['tundra'], featureless: true, hills: true },
+    { terrain: ['tundra', 'grassland', 'plains'], feature: ['forest'] },
+  ], feature: ['forest'], yields: { production: 1 }, harvestYields: { production: 20 }, improvement: 'camp', icon: '🦌', frequency: 4 },
+  { id: 'fish', name: 'Fish', kind: 'bonus', harvestTech: 'celestialNavigation', terrain: ['coast', 'lake'], yields: { food: 1 }, harvestYields: { food: 20 }, improvement: 'fishingBoats', icon: '🐟', frequency: 7 },
+  { id: 'crabs', name: 'Crabs', kind: 'bonus', harvestTech: 'celestialNavigation', terrain: ['coast', 'lake'], yields: { gold: 2 }, harvestYields: { gold: 40 }, improvement: 'fishingBoats', icon: '🦀', frequency: 3 },
+  { id: 'stone', name: 'Stone', kind: 'bonus', harvestTech: 'masonry', terrain: ['grassland'], placements: [{ terrain: ['grassland'], featureless: true, hills: false }, { terrain: ['grassland'], featureless: true, hills: true }], hills: true, yields: { production: 1 }, harvestYields: { production: 20 }, improvement: 'quarry', icon: '🪨', frequency: 5 },
+  { id: 'copper', name: 'Copper', kind: 'bonus', harvestTech: 'mining', terrain: ['grassland', 'plains', 'desert', 'tundra', 'snow'], placements: [{ terrain: ['grassland', 'plains', 'desert', 'tundra', 'snow'], featureless: true, hills: true }], hills: true, yields: { gold: 2 }, harvestYields: { gold: 40 }, improvement: 'mine', icon: '🟠', frequency: 4 },
+  { id: 'bananas', name: 'Bananas', kind: 'bonus', harvestTech: 'irrigation', terrain: ['grassland', 'plains'], feature: ['rainforest'], yields: { food: 1 }, harvestYields: { food: 20 }, improvement: 'plantation', icon: '🍌', frequency: 4 },
 
   // Luxury resources
-  { id: 'wine', name: 'Wine', kind: 'luxury', terrain: ['grassland', 'plains'], yields: { food: 1, gold: 1 }, improvement: 'plantation', amenities: 1, icon: '🍷', frequency: 5 },
-  { id: 'furs', name: 'Furs', kind: 'luxury', terrain: ['tundra', 'grassland', 'plains'], feature: ['forest'], yields: { food: 1, gold: 1 }, improvement: 'camp', amenities: 1, icon: '🦊', frequency: 4 },
-  { id: 'silver', name: 'Silver', kind: 'luxury', terrain: ['desert', 'tundra', 'plains'], hills: true, yields: { gold: 2 }, improvement: 'mine', amenities: 1, icon: '⚪', frequency: 4 },
-  { id: 'gems', name: 'Gems', kind: 'luxury', terrain: ['grassland', 'plains', 'desert'], hills: true, feature: ['rainforest'], yields: { gold: 2 }, improvement: 'mine', amenities: 1, icon: '💎', frequency: 3 },
-  { id: 'spices', name: 'Spices', kind: 'luxury', terrain: ['grassland', 'plains'], feature: ['rainforest'], yields: { food: 1, gold: 1 }, improvement: 'plantation', amenities: 1, icon: '🌶️', frequency: 3 },
-  { id: 'silk', name: 'Silk', kind: 'luxury', terrain: ['grassland', 'plains'], feature: ['forest'], yields: { culture: 1, gold: 1 }, improvement: 'plantation', amenities: 1, icon: '🧵', frequency: 3 },
-  { id: 'dyes', name: 'Dyes', kind: 'luxury', terrain: ['grassland', 'plains'], feature: ['rainforest'], yields: { faith: 1, gold: 1 }, improvement: 'plantation', amenities: 1, icon: '🟣', frequency: 3 },
-  { id: 'incense', name: 'Incense', kind: 'luxury', terrain: ['desert', 'plains'], yields: { faith: 1, gold: 1 }, improvement: 'plantation', amenities: 1, icon: '🕯️', frequency: 3 },
-  { id: 'cocoa', name: 'Cocoa', kind: 'luxury', terrain: ['grassland', 'plains'], feature: ['rainforest'], yields: { food: 1, gold: 1 }, improvement: 'plantation', amenities: 1, icon: '🍫', frequency: 3 },
-  { id: 'coffee', name: 'Coffee', kind: 'luxury', terrain: ['grassland', 'plains'], hills: true, yields: { food: 1, gold: 1 }, improvement: 'plantation', amenities: 1, icon: '☕', frequency: 3 },
-  { id: 'tobacco', name: 'Tobacco', kind: 'luxury', terrain: ['grassland', 'plains'], yields: { faith: 1, gold: 1 }, improvement: 'plantation', amenities: 1, icon: '🍃', frequency: 3 },
-  { id: 'tea', name: 'Tea', kind: 'luxury', terrain: ['grassland', 'plains'], hills: true, yields: { science: 1, gold: 1 }, improvement: 'plantation', amenities: 1, icon: '🍵', frequency: 3 },
-  { id: 'salt', name: 'Salt', kind: 'luxury', terrain: ['desert', 'plains', 'tundra'], yields: { food: 1, gold: 1 }, improvement: 'mine', amenities: 1, icon: '🧂', frequency: 3 },
-  { id: 'marble', name: 'Marble', kind: 'luxury', terrain: ['grassland', 'plains'], hills: true, yields: { culture: 1, gold: 1 }, improvement: 'quarry', amenities: 1, icon: '🏛️', frequency: 3 },
-  { id: 'ivory', name: 'Ivory', kind: 'luxury', terrain: ['plains', 'desert'], yields: { production: 1, gold: 1 }, improvement: 'camp', amenities: 1, icon: '🐘', frequency: 3 },
-  { id: 'pearls', name: 'Pearls', kind: 'luxury', terrain: ['coast'], yields: { faith: 1, gold: 1 }, improvement: 'fishingBoats', amenities: 1, icon: '🦪', frequency: 3 },
+  { id: 'amber', name: 'Amber', kind: 'luxury', requiresRuleset: 'riseAndFall', terrain: ['grassland', 'plains', 'tundra', 'coast', 'lake'], placements: [
+    { terrain: ['grassland', 'plains', 'tundra'], feature: ['forest', 'rainforest'] },
+    { terrain: ['coast', 'lake'], featureless: true },
+  ], yields: { culture: 1 }, improvement: 'mine', alternateImprovements: ['fishingBoats'], amenities: 1, icon: '🟠', frequency: 3 },
+  { id: 'citrus', name: 'Citrus', kind: 'luxury', terrain: ['grassland', 'plains'], placements: [{ terrain: ['grassland', 'plains'], featureless: true, hills: false }], yields: { food: 2 }, improvement: 'plantation', amenities: 1, icon: '🍊', frequency: 3 },
+  { id: 'cotton', name: 'Cotton', kind: 'luxury', terrain: ['grassland', 'plains', 'desert'], placements: [
+    { terrain: ['grassland', 'plains'], featureless: true, hills: false },
+    { terrain: ['grassland', 'plains', 'desert'], feature: ['floodplains'], hills: false },
+  ], yields: { gold: 3 }, improvement: 'plantation', amenities: 1, icon: '🧶', frequency: 3 },
+  { id: 'diamonds', name: 'Diamonds', kind: 'luxury', terrain: ['grassland', 'plains', 'desert', 'tundra'], placements: [
+    { terrain: ['grassland', 'plains', 'desert', 'tundra'], featureless: true, hills: true },
+    { terrain: ['grassland', 'plains', 'desert'], feature: ['rainforest'] },
+  ], yields: { gold: 3 }, improvement: 'mine', amenities: 1, icon: '💎', frequency: 3 },
+  { id: 'gypsum', name: 'Gypsum', kind: 'luxury', terrain: ['plains', 'desert', 'tundra'], placements: [
+    { terrain: ['plains'], featureless: true, hills: false },
+    { terrain: ['plains', 'desert', 'tundra'], featureless: true, hills: true },
+  ], yields: { production: 1, gold: 1 }, improvement: 'quarry', amenities: 1, icon: '🧴', frequency: 3 },
+  { id: 'honey', name: 'Honey', kind: 'luxury', requiresContentPack: 'mayaGranColombia', terrain: ['grassland', 'plains'], placements: [{ terrain: ['grassland', 'plains'], featureless: true, hills: false }], yields: { food: 2 }, improvement: 'camp', amenities: 1, icon: '🍯', frequency: 3 },
+  { id: 'jade', name: 'Jade', kind: 'luxury', terrain: ['grassland', 'plains', 'tundra'], placements: [{ terrain: ['grassland', 'plains', 'tundra'], featureless: true, hills: false }], yields: { culture: 1 }, improvement: 'mine', amenities: 1, icon: '🟩', frequency: 3 },
+  { id: 'mercury', name: 'Mercury', kind: 'luxury', terrain: ['plains'], placements: [{ terrain: ['plains'], featureless: true, hills: false }], yields: { science: 1 }, improvement: 'mine', amenities: 1, icon: '⚗️', frequency: 3 },
+  { id: 'olives', name: 'Olives', kind: 'luxury', requiresRuleset: 'riseAndFall', terrain: ['grassland'], placements: [{ terrain: ['grassland'], featureless: true, hills: false }], yields: { production: 1, gold: 1 }, improvement: 'plantation', amenities: 1, icon: '🫒', frequency: 3 },
+  { id: 'sugar', name: 'Sugar', kind: 'luxury', terrain: ['grassland', 'plains', 'desert'], placements: [
+    { terrain: ['grassland', 'plains', 'desert'], feature: ['floodplains'], hills: false },
+    { terrain: ['grassland'], feature: ['marsh'], hills: false },
+  ], yields: { food: 2 }, improvement: 'plantation', amenities: 1, icon: '🍬', frequency: 3 },
+  { id: 'truffles', name: 'Truffles', kind: 'luxury', terrain: ['grassland', 'plains', 'tundra'], placements: [
+    { terrain: ['grassland', 'plains'], feature: ['marsh', 'forest', 'rainforest'] },
+    { terrain: ['tundra'], feature: ['forest'] },
+  ], yields: { gold: 3 }, improvement: 'camp', amenities: 1, icon: '🍄', frequency: 3 },
+  { id: 'turtles', name: 'Turtles', kind: 'luxury', requiresRuleset: 'riseAndFall', terrain: ['coast'], placements: [{ terrain: ['coast'], feature: ['reef'] }], yields: { science: 1 }, improvement: 'fishingBoats', amenities: 1, icon: '🐢', frequency: 2 },
+  { id: 'whales', name: 'Whales', kind: 'luxury', terrain: ['coast'], placements: [{ terrain: ['coast'], featureless: true }], yields: { production: 1, gold: 1 }, improvement: 'fishingBoats', amenities: 1, icon: '🐋', frequency: 2 },
+  { id: 'wine', name: 'Wine', kind: 'luxury', terrain: ['grassland', 'plains'], placements: [
+    { terrain: ['grassland', 'plains'], featureless: true, hills: false },
+    { terrain: ['grassland', 'plains', 'tundra'], feature: ['forest'] },
+  ], yields: { food: 1, gold: 1 }, improvement: 'plantation', amenities: 1, icon: '🍷', frequency: 5 },
+  { id: 'furs', name: 'Furs', kind: 'luxury', terrain: ['tundra', 'grassland', 'plains'], placements: [
+    { terrain: ['tundra'], featureless: true, hills: false },
+    { terrain: ['grassland', 'plains', 'tundra'], feature: ['forest'] },
+  ], feature: ['forest'], yields: { food: 1, gold: 1 }, improvement: 'camp', amenities: 1, icon: '🦊', frequency: 4 },
+  { id: 'silver', name: 'Silver', kind: 'luxury', terrain: ['desert', 'tundra'], placements: [
+    { terrain: ['desert', 'tundra'], featureless: true, hills: false },
+    { terrain: ['desert', 'tundra'], featureless: true, hills: true },
+  ], hills: true, yields: { gold: 3 }, improvement: 'mine', amenities: 1, icon: '⚪', frequency: 4 },
+  { id: 'spices', name: 'Spices', kind: 'luxury', terrain: ['grassland', 'plains', 'tundra'], placements: [{ terrain: ['grassland', 'plains', 'tundra'], feature: ['rainforest', 'forest'] }], feature: ['rainforest'], yields: { food: 2 }, improvement: 'plantation', amenities: 1, icon: '🌶️', frequency: 3 },
+  { id: 'silk', name: 'Silk', kind: 'luxury', terrain: ['grassland', 'plains', 'tundra'], placements: [{ terrain: ['grassland', 'plains', 'tundra'], feature: ['forest'] }], feature: ['forest'], yields: { culture: 1 }, improvement: 'plantation', amenities: 1, icon: '🧵', frequency: 3 },
+  { id: 'dyes', name: 'Dyes', kind: 'luxury', terrain: ['grassland', 'plains', 'tundra'], placements: [{ terrain: ['grassland', 'plains', 'tundra'], feature: ['rainforest', 'forest'] }], feature: ['rainforest'], yields: { faith: 1 }, improvement: 'plantation', amenities: 1, icon: '🟣', frequency: 3 },
+  { id: 'incense', name: 'Incense', kind: 'luxury', terrain: ['desert', 'plains'], placements: [{ terrain: ['desert', 'plains'], featureless: true, hills: false }], yields: { faith: 1 }, improvement: 'plantation', amenities: 1, icon: '🕯️', frequency: 3 },
+  { id: 'cocoa', name: 'Cocoa', kind: 'luxury', terrain: ['grassland', 'plains'], placements: [{ terrain: ['grassland', 'plains'], feature: ['rainforest'] }], feature: ['rainforest'], yields: { gold: 3 }, improvement: 'plantation', amenities: 1, icon: '🍫', frequency: 3 },
+  { id: 'coffee', name: 'Coffee', kind: 'luxury', terrain: ['grassland', 'plains'], placements: [
+    { terrain: ['grassland'], featureless: true, hills: false },
+    { terrain: ['grassland', 'plains'], feature: ['rainforest'] },
+  ], yields: { culture: 1 }, improvement: 'plantation', amenities: 1, icon: '☕', frequency: 3 },
+  { id: 'tobacco', name: 'Tobacco', kind: 'luxury', terrain: ['grassland', 'plains'], placements: [{ terrain: ['grassland', 'plains'], featureless: true, hills: false }, { terrain: ['grassland', 'plains'], feature: ['forest', 'rainforest'] }], yields: { faith: 1 }, improvement: 'plantation', amenities: 1, icon: '🍃', frequency: 3 },
+  { id: 'tea', name: 'Tea', kind: 'luxury', terrain: ['grassland', 'plains'], placements: [{ terrain: ['grassland'], featureless: true, hills: false }, { terrain: ['grassland'], featureless: true, hills: true }], hills: true, yields: { science: 1 }, improvement: 'plantation', amenities: 1, icon: '🍵', frequency: 3 },
+  { id: 'salt', name: 'Salt', kind: 'luxury', terrain: ['desert', 'plains', 'tundra'], placements: [{ terrain: ['desert', 'plains', 'tundra'], featureless: true, hills: false }], yields: { food: 1, gold: 1 }, improvement: 'mine', amenities: 1, icon: '🧂', frequency: 3 },
+  { id: 'marble', name: 'Marble', kind: 'luxury', terrain: ['grassland', 'plains'], placements: [{ terrain: ['grassland'], featureless: true, hills: false }, { terrain: ['grassland', 'plains'], featureless: true, hills: true }], hills: true, yields: { culture: 1 }, improvement: 'quarry', amenities: 1, icon: '🏛️', frequency: 3 },
+  { id: 'ivory', name: 'Ivory', kind: 'luxury', terrain: ['plains', 'desert'], placements: [{ terrain: ['plains', 'desert'], featureless: true, hills: false }, { terrain: ['plains'], feature: ['forest', 'rainforest'] }], yields: { production: 1, gold: 1 }, improvement: 'camp', amenities: 1, icon: '🐘', frequency: 3 },
+  { id: 'pearls', name: 'Pearls', kind: 'luxury', terrain: ['coast', 'lake'], yields: { faith: 1 }, improvement: 'fishingBoats', amenities: 1, icon: '🦪', frequency: 3 },
 
   // Strategic resources
-  { id: 'horses', name: 'Horses', kind: 'strategic', terrain: ['grassland', 'plains'], yields: { food: 1, production: 1 }, improvement: 'pasture', revealTech: 'animalHusbandry', icon: '🐎', frequency: 6 },
-  { id: 'iron', name: 'Iron', kind: 'strategic', terrain: ['grassland', 'plains', 'desert', 'tundra'], hills: true, yields: { production: 1 }, improvement: 'mine', revealTech: 'bronzeWorking', icon: '⛏️', frequency: 6 },
-  { id: 'niter', name: 'Niter', kind: 'strategic', terrain: ['grassland', 'plains', 'desert', 'tundra'], yields: { food: 1, production: 1 }, improvement: 'mine', revealTech: 'militaryEngineering', icon: '🧪', frequency: 5 },
-  { id: 'coal', name: 'Coal', kind: 'strategic', terrain: ['grassland', 'plains', 'tundra'], hills: true, yields: { production: 2 }, improvement: 'mine', revealTech: 'industrialization', icon: '⚫', frequency: 5 },
-  { id: 'oil', name: 'Oil', kind: 'strategic', terrain: ['desert', 'tundra', 'snow', 'coast'], feature: ['marsh'], yields: { production: 2 }, improvement: 'oilWell', revealTech: 'combustion', icon: '🛢️', frequency: 4 },
-  { id: 'aluminum', name: 'Aluminum', kind: 'strategic', terrain: ['desert', 'plains', 'tundra'], hills: true, yields: { production: 1 }, improvement: 'mine', revealTech: 'radio', icon: '🔩', frequency: 4 },
-  { id: 'uranium', name: 'Uranium', kind: 'strategic', terrain: ['desert', 'tundra', 'snow'], hills: true, yields: { production: 2 }, improvement: 'mine', revealTech: 'nuclearFission', icon: '☢️', frequency: 3 },
+  { id: 'horses', name: 'Horses', kind: 'strategic', terrain: ['grassland', 'plains'], placements: [{ terrain: ['grassland', 'plains'], featureless: true, hills: false }], yields: { food: 1, production: 1 }, improvement: 'pasture', revealTech: 'animalHusbandry', icon: '🐎', frequency: 6 },
+  { id: 'iron', name: 'Iron', kind: 'strategic', terrain: ['grassland', 'plains', 'desert', 'tundra'], placements: [{ terrain: ['grassland', 'plains', 'desert', 'tundra'], featureless: true, hills: true }], hills: true, yields: { science: 1 }, improvement: 'mine', revealTech: 'bronzeWorking', icon: '⛏️', frequency: 6 },
+  { id: 'niter', name: 'Niter', kind: 'strategic', terrain: ['grassland', 'plains', 'desert', 'tundra'], placements: [
+    { terrain: ['desert', 'grassland', 'plains', 'tundra'], featureless: true, hills: false },
+    { terrain: ['grassland', 'plains'], feature: ['floodplains'], hills: false },
+    { terrain: ['desert'], feature: ['floodplains'], hills: false },
+  ], yields: { food: 1, production: 1 }, improvement: 'mine', revealTech: 'militaryEngineering', icon: '🧪', frequency: 5 },
+  { id: 'coal', name: 'Coal', kind: 'strategic', terrain: ['grassland', 'plains', 'tundra'], placements: [
+    { terrain: ['grassland', 'plains'], featureless: true, hills: true },
+    { terrain: ['grassland', 'plains', 'tundra'], feature: ['forest'] },
+  ], yields: { production: 2 }, improvement: 'mine', revealTech: 'industrialization', extractionRate: 3, icon: '⚫', frequency: 5 },
+  { id: 'oil', name: 'Oil', kind: 'strategic', terrain: ['desert', 'grassland', 'tundra', 'snow', 'coast', 'lake'], placements: [
+    { terrain: ['desert'], featureless: true, hills: false },
+    { terrain: ['desert'], feature: ['floodplains'], hills: false },
+    { terrain: ['grassland'], feature: ['marsh'], hills: false },
+    { terrain: ['tundra', 'snow'], featureless: true, hills: false },
+    { terrain: ['coast', 'lake'], featureless: true },
+  ], yields: { production: 3 }, improvement: 'oilWell', revealTech: 'refining', extractionRate: 3, icon: '🛢️', frequency: 4 },
+  { id: 'aluminum', name: 'Aluminum', kind: 'strategic', terrain: ['desert', 'plains', 'grassland'], placements: [
+    { terrain: ['desert'], featureless: true, hills: false },
+    { terrain: ['desert'], featureless: true, hills: true },
+    { terrain: ['plains'], featureless: true, hills: false },
+    { terrain: ['grassland', 'plains'], feature: ['rainforest'] },
+  ], yields: { science: 1 }, improvement: 'mine', revealTech: 'radio', extractionRate: 2, icon: '🔩', frequency: 4 },
+  { id: 'uranium', name: 'Uranium', kind: 'strategic', terrain: ['desert', 'grassland', 'plains', 'tundra', 'snow'], placements: [
+    { terrain: ['desert', 'grassland', 'plains', 'tundra', 'snow'], featureless: true, hills: false },
+    { terrain: ['desert', 'grassland', 'plains', 'tundra', 'snow'], featureless: true, hills: true },
+    { terrain: ['grassland', 'plains', 'tundra'], feature: ['forest'] },
+    { terrain: ['grassland', 'plains'], feature: ['rainforest'] },
+  ], yields: { production: 2 }, improvement: 'mine', revealTech: 'combinedArms', extractionRate: 3, icon: '☢️', frequency: 3 },
 ];
 
 export const RESOURCE_BY_ID: Record<string, ResourceDef> = Object.fromEntries(RESOURCES.map((r) => [r.id, r]));
 
+export function resourceImprovementForTile(resource: ResourceDef, tile: Tile): string | undefined {
+  if (resource.id === 'amber') {
+    return tile.terrain === 'coast' || tile.terrain === 'lake' || tile.terrain === 'ocean'
+      ? 'fishingBoats'
+      : 'mine';
+  }
+  if (resource.id === 'oil') {
+    return tile.terrain === 'coast' || tile.terrain === 'lake' || tile.terrain === 'ocean'
+      ? 'offshorePlatform'
+      : 'oilWell';
+  }
+  return resource.improvement;
+}
+
 export const IMPROVEMENTS: ImprovementDef[] = [
-  { id: 'farm', name: 'Farm', yields: { food: 1 }, terrain: ['grassland', 'plains', 'desert', 'tundra'], desc: '+1 Food. Requires flat land.' },
-  { id: 'mine', name: 'Mine', tech: 'mining', yields: { production: 1 }, terrain: ['grassland', 'plains', 'desert', 'tundra', 'snow'], hills: true, desc: '+1 Production. Built on hills or mineral resources.' },
-  { id: 'quarry', name: 'Quarry', tech: 'masonry', yields: { production: 1, gold: 1 }, resource: 'stone', desc: '+1 Production, +1 Gold. Built on Stone or Marble.' },
-  { id: 'pasture', name: 'Pasture', tech: 'animalHusbandry', yields: { production: 1 }, resourceKind: 'bonus', desc: '+1 Production. Built on Cattle, Sheep or Horses.' },
-  { id: 'camp', name: 'Camp', tech: 'animalHusbandry', yields: { gold: 1, food: 1 }, desc: '+1 Food, +1 Gold. Built on Deer, Furs or Ivory.' },
-  { id: 'plantation', name: 'Plantation', tech: 'irrigation', yields: { gold: 2 }, desc: '+2 Gold. Built on plantation resources.' },
-  { id: 'fishingBoats', name: 'Fishing Boats', tech: 'sailing', yields: { food: 1, gold: 1 }, desc: '+1 Food, +1 Gold. Built on sea resources.' },
-  { id: 'lumberMill', name: 'Lumber Mill', tech: 'machinery', yields: { production: 1 }, feature: 'forest', desc: '+1 Production. Built in Woods.' },
-  { id: 'oilWell', name: 'Oil Well', tech: 'combustion', yields: { production: 2 }, resource: 'oil', desc: '+2 Production. Built on Oil.' },
-  { id: 'offshorePlatform', name: 'Offshore Platform', tech: 'combustion', yields: { production: 2, gold: 1 }, resource: 'oil', desc: '+2 Production, +1 Gold. Built on offshore Oil.' },
+  { id: 'farm', name: 'Farm', pillageHeal: 50, yields: { food: 1 }, terrain: ['grassland', 'plains', 'desert'], desc: '+1 Food. Built on Grassland, Plains, eligible Floodplains or farm resources; Civil Engineering allows Grassland and Plains Hills.' },
+  { id: 'mine', name: 'Mine', pillageYield: { gold: 50 }, tech: 'mining', yields: { production: 1 }, terrain: ['grassland', 'plains', 'desert', 'tundra', 'snow'], hills: true, desc: '+1 Production. Built on hills or mineral resources.' },
+  { id: 'quarry', name: 'Quarry', pillageYield: { faith: 25 }, tech: 'mining', yields: { production: 1 }, desc: 'Unlocked by Mining. Base/Rise & Fall: +1 Gold after Banking and +1 Production after Rocketry. Gathering Storm: +1 Production after Gunpowder, Rocketry, and Predictive Systems; no Banking Gold. Built on a valid Quarry resource.' },
+  { id: 'pasture', name: 'Pasture', pillageYield: { faith: 25 }, tech: 'animalHusbandry', yields: { production: 1 }, resourceKind: 'bonus', desc: '+1 Production. Built on Cattle, Sheep or Horses.' },
+  { id: 'camp', name: 'Camp', pillageYield: { faith: 25 }, tech: 'animalHusbandry', yields: { gold: 2 }, desc: '+2 Gold. Built on eligible Camp resources.' },
+  { id: 'plantation', name: 'Plantation', pillageYield: { faith: 25 }, tech: 'irrigation', yields: { gold: 2 }, desc: '+2 Gold; +1 Food after Feudalism and another +1 Food after Scientific Theory; +2 Gold after Globalization. Built on eligible Plantation resources.' },
+  { id: 'fishingBoats', name: 'Fishing Boats', pillageHeal: 50, tech: 'sailing', yields: { food: 1 }, desc: '+1 Food, +0.5 Housing. Cartography adds +2 Gold, Plastics +1 Food, and Colonialism +1 Production.' },
+  { id: 'fishery', requiresRuleset: 'gatheringStorm', name: 'Fishery', pillageHeal: 50, yields: { food: 1 }, terrain: ['coast', 'lake'], desc: '+1 Food, +0.5 Housing and +1 Food for each adjacent Sea resource. +1 Production while Liang is established in this city.' },
+  { id: 'cityPark', requiresRuleset: 'riseAndFall', name: 'City Park', pillageHeal: 50, yields: { culture: 1 }, terrain: ['grassland', 'plains', 'desert', 'tundra', 'snow'], desc: '+2 Appeal to adjacent tiles, +1 Culture and +1 Amenity if adjacent to a River, Lake or Coast. +3 Culture while Liang is established in this city.' },
+  { id: 'lumberMill', name: 'Lumber Mill', pillageYield: { gold: 50 }, tech: 'machinery', techByRuleset: { gatheringStorm: 'construction' }, civicByRuleset: { gatheringStorm: 'mercantilism' }, yields: { production: 1 }, desc: 'Base/Rise & Fall: +1 Production, +1 beside a River, +1 with Steel; requires Machinery and Woods. Gathering Storm: +2 Production, +1 with Steel, +1 with Cybernetics; requires Construction, and Mercantilism allows Rainforest placement. No River bonus in Gathering Storm.' },
+  { id: 'oilWell', name: 'Oil Well', pillageYield: { gold: 50 }, tech: 'refining', yields: { production: 2 }, resource: 'oil', desc: '+2 Production. Built on Oil.' },
+  { id: 'offshorePlatform', name: 'Offshore Platform', pillageYield: { gold: 50 }, tech: 'plastics', yields: { production: 2, gold: 1 }, resource: 'oil', desc: '+2 Production, +1 Gold. Built on offshore Oil.' },
+  { id: 'fort', name: 'Fort', tech: 'siegeTactics', desc: 'Military Engineer improvement. The occupying unit receives +4 Defense Strength and 2 turns of fortification.' },
+  { id: 'airstrip', name: 'Airstrip', tech: 'flight', desc: 'Military Engineer improvement on flat land. Supports up to 3 aircraft and reduces Appeal of adjacent tiles by 1; aircraft storage is not available until aircraft units are implemented.' },
+  { id: 'seastead', requiresRuleset: 'gatheringStorm', name: 'Seastead', pillageHeal: 50, tech: 'seasteads', yields: { food: 2 }, terrain: ['coast', 'lake', 'ocean'], desc: '+2 Food, +2 Housing, +1 Production per adjacent Fishing Boat, and +1 Culture/Tourism per adjacent Reef. Cannot be adjacent to another Seastead.' },
+  { id: 'geothermalPlant', requiresRuleset: 'gatheringStorm', name: 'Geothermal Plant', tech: 'syntheticMaterials', feature: 'geothermalFissure', powerOutput: 4, yields: { production: 2, science: 1 }, desc: '+2 Production, +1 Science, and 4 Power. Must be built on a Geothermal Fissure.' },
+  { id: 'solarFarm', requiresRuleset: 'gatheringStorm', name: 'Solar Farm', tech: 'satellites', terrain: ['grassland', 'plains', 'desert', 'tundra'], flat: true, powerOutput: 2, yields: { production: 1, gold: 1 }, desc: '+1 Production, +1 Gold and 2 Power. Must be built on flat Grassland, Plains, Desert or Tundra.' },
+  { id: 'windFarm', requiresRuleset: 'gatheringStorm', name: 'Wind Farm', tech: 'composites', terrain: ['grassland', 'plains', 'desert', 'tundra', 'snow'], hills: true, powerOutput: 2, yields: { production: 1, gold: 2 }, desc: '+1 Production, +2 Gold and 2 Power. Must be built on Hills.' },
+  { id: 'offshoreWindFarm', requiresRuleset: 'gatheringStorm', name: 'Offshore Wind Farm', tech: 'predictiveSystems', terrain: ['coast', 'lake'], powerOutput: 2, yields: { production: 2, gold: 1 }, desc: '+2 Production, +1 Gold and 2 Power. Must be built on Coast or Lake.' },
   // Unique improvements
-  { id: 'sphinx', name: 'Sphinx', tech: 'masonry', yields: { culture: 1, faith: 1 }, terrain: ['desert'], feature: 'floodplains', uniqueTo: 'egypt', desc: '+1 Culture, +1 Faith. Egypt only.' },
-  { id: 'greatWall', name: 'Great Wall', tech: 'masonry', yields: { culture: 1, gold: 1 }, terrain: ['grassland', 'plains', 'desert', 'tundra'], uniqueTo: 'china', desc: '+1 Culture, +1 Gold. China only.' },
-  { id: 'chateau', name: 'Château', tech: 'castles', yields: { culture: 1, gold: 1 }, terrain: ['grassland', 'plains'], uniqueTo: 'france', desc: '+1 Culture, +1 Gold. France only.' },
-  { id: 'stepwell', name: 'Stepwell', tech: 'irrigation', yields: { food: 1, faith: 1 }, terrain: ['grassland', 'plains', 'desert'], uniqueTo: 'india', desc: '+1 Food, +1 Faith. India only.' },
-  { id: 'kurgan', name: 'Kurgan', tech: 'animalHusbandry', yields: { faith: 1, gold: 1 }, terrain: ['grassland', 'plains', 'tundra'], uniqueTo: 'scythia', desc: '+1 Faith, +1 Gold. Scythia only.' },
-  { id: 'pairidaeza', name: 'Pairidaeza', civic: 'earlyEmpire', yields: { culture: 1, gold: 1 }, terrain: ['grassland', 'plains', 'desert'], uniqueTo: 'persia', desc: '+1 Culture, +1 Gold. Persia only.' },
+  { id: 'mekewap', name: 'Mekewap', pillageHeal: 50, tech: 'pottery', yields: { production: 1 }, housing: 1, uniqueTo: 'cree', desc: '+1 Production and +1 Housing. +1 Production with Civil Service. +1 Gold when adjacent to a Luxury resource, and +2 additional Gold per adjacent Luxury resource with Cartography. +1 Food per 2 adjacent Bonus resources, or +1 per adjacent Bonus resource after Conservation. Must be adjacent to a Bonus or Luxury resource; cannot be adjacent to another Mekewap.' },
+  { id: 'hacienda', name: 'Hacienda', civic: 'mercantilism', yields: { gold: 2, production: 1 }, housing: 0.5, terrain: ['grassland', 'plains'], uniqueTo: 'granColombia', desc: '+2 Gold, +1 Production and +0.5 Housing. +1 Food per 2 adjacent Plantations (per Plantation after Replaceable Parts). Plantations and Haciendas gain +1 Production per 2 adjacent Haciendas (per Hacienda after Rapid Deployment).' },
+  { id: 'outbackStation', name: 'Outback Station', civic: 'guilds', yields: { food: 1, production: 1 }, housing: 0.5, terrain: ['desert', 'grassland', 'plains'], uniqueTo: 'australia', desc: '+1 Food, +1 Production, +0.5 Housing; +1 Food per adjacent Pasture, +1 Production per 2 adjacent Outback Stations after Steam Power, and +1 Food per 2 adjacent Outback Stations after Rapid Deployment. Buildable on Desert (including Hills), Grassland or Plains.' },
+  { id: 'mission', name: 'Mission', pillageYield: { faith: 25 }, tech: 'education', yields: { faith: 2 }, terrain: ['grassland', 'plains', 'desert', 'tundra', 'snow'], uniqueTo: 'spain', desc: '+2 Faith; +2 Science after Cultural Heritage; +1 Science per adjacent Campus and Holy Site. On a continent other than Spain’s original Capital, also provides +2 Faith, +1 Production and +1 Food. Grants +2 Loyalty per turn when adjacent to its City Center on another continent.' },
+  { id: 'ziggurat', name: 'Ziggurat', yields: { science: 2 }, terrain: ['grassland', 'plains', 'desert', 'tundra', 'snow'], flat: true, uniqueTo: 'sumeria', desc: '+2 Science; +1 Culture if adjacent to a River, and +1 additional Culture after Natural History. Cannot be built on Hills.' },
+  { id: 'sphinx', name: 'Sphinx', pillageYield: { faith: 25 }, civic: 'craftsmanship', yields: { culture: 1, faith: 1 }, terrain: ['grassland', 'plains', 'desert', 'tundra'], uniqueTo: 'egypt', desc: '+1 Culture, +1 Faith; provides +2 Appeal to adjacent tiles; +1 Culture on Floodplains and with Natural History; +2 Faith adjacent to a Wonder. Cannot be adjacent to another Sphinx or built on Snow.' },
+  { id: 'greatWall', name: 'Great Wall', pillageYield: { gold: 50 }, tech: 'masonry', yields: { gold: 2 }, terrain: ['grassland', 'plains', 'desert', 'tundra', 'snow'], uniqueTo: 'china', desc: 'Provides +2 Gold and a defensive bonus. Base/Rise & Fall: +1 Gold per adjacent Great Wall after Masonry and +1 Culture per adjacent Great Wall after Castles. Gathering Storm: +2 Culture per adjacent Great Wall after Masonry and +2 Gold per adjacent Great Wall after Castles. Must form a line along your border.' },
+  { id: 'chateau', name: 'Château', pillageYield: { faith: 25 }, civic: 'humanism', yields: { culture: 2, gold: 1 }, terrain: ['grassland', 'plains', 'desert', 'tundra', 'snow'], uniqueTo: 'france', desc: '+2 Culture, +1 Gold; provides +1 Appeal to adjacent tiles; +1 Culture per adjacent Wonder (+2 after Flight), +2 Gold per adjacent River edge. Must be adjacent to a Bonus or Luxury resource and cannot be adjacent to another Château.' },
+  { id: 'nubianPyramid', name: 'Nubian Pyramid', pillageYield: { faith: 25 }, tech: 'masonry', yields: { food: 2, faith: 2 }, terrain: ['desert'], uniqueTo: 'nubia', desc: '+2 Food, +2 Faith; +1 Food if adjacent to a City Center; +1 of the appropriate yield for each adjacent Campus, Commercial Hub, Harbor, Holy Site, Industrial Zone or Theater Square. Buildable on Desert, Desert Hills and Desert Floodplains.' },
+  { id: 'stepwell', name: 'Stepwell', pillageHeal: 50, tech: 'irrigation', yields: { food: 1 }, terrain: ['grassland', 'plains', 'desert', 'tundra', 'snow'], uniqueTo: 'india', desc: '+1 Food, +1 Housing; +1 Faith adjacent to a Holy Site, +1 Food adjacent to a Farm, +1 Faith at Feudalism, +1 Food at Professional Sports, and +1 Housing at Sanitation. Prevents Drought food loss. Cannot be built on Hills or adjacent to another Stepwell.' },
+  { id: 'kurgan', name: 'Kurgan', pillageYield: { faith: 25 }, tech: 'animalHusbandry', yields: { faith: 1, gold: 3 }, terrain: ['grassland', 'plains', 'desert', 'tundra'], uniqueTo: 'scythia', desc: '+1 Faith, +3 Gold, +1 Faith per adjacent Pasture (+2 after Stirrups). Cannot be built on Hills or adjacent to another Kurgan.' },
+  { id: 'pairidaeza', name: 'Pairidaeza', pillageYield: { faith: 25 }, civic: 'earlyEmpire', yields: { culture: 1, gold: 2 }, terrain: ['grassland', 'plains', 'desert'], uniqueTo: 'persia', desc: '+1 Culture, +2 Gold; provides +1 Appeal to adjacent tiles; +1 Culture per adjacent Holy Site/Theater Square and +1 Gold per adjacent Commercial Hub/City Center; +1 Culture after Diplomatic Service. Cannot be built on Tundra/Snow or adjacent to another Pairidaeza.' },
+  { id: 'batey', name: 'Batey', yields: { culture: 1 }, terrain: ['grassland', 'plains', 'desert', 'tundra', 'snow'], desc: '+1 Culture, plus Culture for adjacent Bonus resources and Entertainment Complexes (doubled with Exploration); after Flight, provides 100% additional Tourism from its Culture.' },
+  { id: 'cahokiaMound', name: 'Cahokia Mound', yields: { gold: 3 }, terrain: ['grassland', 'plains', 'desert', 'tundra'], desc: '+3 Gold, +1 Housing (+1 with Cultural Heritage), +1 Amenity from the first in its city and a second after Natural History; Feudalism adds +1 Food per 2 adjacent districts, Replaceable Parts per adjacent district.' },
+  { id: 'monastery', name: 'Monastery', yields: { faith: 2 }, terrain: ['grassland', 'plains', 'desert', 'tundra', 'snow'], desc: '+2 Faith, +1 Faith per 2 adjacent districts, +1 Housing (+1 with Colonialism); a resting friendly Missionary heals an additional 15 HP here. Cannot be built adjacent to another Monastery.' },
+  { id: 'colossalHead', name: 'Colossal Head', yields: { faith: 2 }, terrain: ['grassland', 'plains', 'desert', 'tundra'], desc: '+2 Faith, +1 Faith per 2 adjacent Woods and separately per 2 adjacent Rainforest tiles (each tile grants +1 Faith after Humanism), +1 Culture with Humanism, and Tourism equal to Faith after Flight. Cannot be built on Snow.' },
+  { id: 'nazcaLine', name: 'Nazca Line', terrain: ['desert'], desc: '+1 Faith to adjacent tiles, +1 additional Faith to adjacent resource tiles, +1 Food to adjacent Desert after Civil Service, +1 Production to adjacent flat tiles after Mass Production. +1 Appeal. This tile cannot be worked.' },
+  { id: 'tradingDome', name: 'Trading Dome', yields: { gold: 2 }, desc: '+2 Gold, +1 Gold for each adjacent Luxury resource; each Dome in an origin city adds +1 Gold to its outgoing international Trade Routes. Cannot be built adjacent to another Trading Dome.' },
+  { id: 'moai', name: 'Moai', yields: { culture: 1 }, desc: '+1 Culture; +1 for every 2 adjacent Moai, or every adjacent Moai after Medieval Faires. +2 Culture on or adjacent to Volcanic Soil; +1 Culture adjacent to Coast/Lake. Provides Tourism after Flight.' },
+  { id: 'alcazar', name: 'Alcázar', pillageYield: { culture: 25 }, yields: { culture: 2 }, terrain: ['grassland', 'plains', 'desert', 'tundra', 'snow'], desc: '+2 Culture, Science equal to half the tile Appeal, and +4 defensive Strength/+2 turns of fortification for an occupying military unit. Provides Tourism after Flight. Cannot be adjacent to another Alcázar.' },
+  { id: 'mahavihara', name: 'Mahavihara', yields: { science: 2 }, terrain: ['grassland', 'plains', 'desert', 'tundra', 'snow'], desc: '+2 Science, +1 Housing, +1 Faith per adjacent Holy Site and +1 Science per adjacent Campus (+1 more after Scientific Theory). The first built grants a random available technology. Must be on flat land and not adjacent to another Mahavihara.' },
+  { id: 'seasideResort', name: 'Seaside Resort', tech: 'radio', yields: {}, terrain: ['grassland', 'plains', 'desert'], desc: 'Provides Tourism equal to tile Appeal. Requires Breathtaking Appeal on eligible coastal Grassland, Plains, Desert, or Volcanic Soil.' },
+  { id: 'skiResort', name: 'Ski Resort', civic: 'professionalSports', pillageable: false, terrain: ['mountain'], desc: '+1 Amenity to its city and Tourism equal to tile Appeal. A Builder constructs it from an adjacent tile. Cannot be adjacent to another Ski Resort and cannot be removed.' },
+  { id: 'terraceFarm', name: 'Terrace Farm', pillageHeal: 50, yields: { food: 1 }, terrain: ['grassland', 'plains', 'desert'], hills: true, uniqueTo: 'inca', desc: '+1 Food, +1 Housing, and +1 Food per adjacent Mountain. Feudalism adds +1 Food for every 2 adjacent Terrace Farms; Replaceable Parts replaces this with +1 Food per adjacent Terrace Farm. +2 Production per adjacent Aqueduct; +1 Production when adjacent to Fresh Water and no Aqueduct.' },
+  { id: 'qhapaqNan', name: 'Qhapaq Ñan', civic: 'foreignTrade', pillageable: false, terrain: ['mountain'], uniqueTo: 'inca', desc: 'Mountain portal built by an Incan Builder from an adjacent tile. Land units and Trade Routes travel between same-owner portals on the same contiguous Mountain range for 2 Movement. Each Trade Route crossing adds 15 transportation-efficiency points, capped at +100% of destination-district Gold. Cannot be pillaged or removed.' },
+  { id: 'iceHockeyRink', name: 'Ice Hockey Rink', civic: 'colonialism', amenities: 1, terrain: ['tundra', 'snow'], uniqueTo: 'canada', desc: '+1 Amenity and +1 Culture for each adjacent Tundra or Snow tile. +2 Food and Production with Professional Sports; +4 Culture when adjacent to a Stadium. Culture provides Tourism after Flight. Adds +2 Appeal to adjacent tiles and is limited to one per city.' },
 ];
 
 export const IMPROVEMENT_BY_ID: Record<string, ImprovementDef> = Object.fromEntries(IMPROVEMENTS.map((i) => [i.id, i]));
 
 export const NATURAL_WONDERS: NaturalWonderDef[] = [
-  { id: 'everest', name: 'Mount Everest', terrain: ['mountain'], yields: { faith: 2 }, impassable: true, desc: 'Sacred mountain. Adjacent Holy Sites gain +2 Faith.', icon: '🏔️' },
-  { id: 'kilimanjaro', name: 'Mount Kilimanjaro', terrain: ['mountain'], yields: { food: 2, faith: 1 }, impassable: true, desc: 'Fertile slopes. Adjacent tiles gain +1 Food.', icon: '🌋' },
-  { id: 'barrierReef', name: 'Great Barrier Reef', terrain: ['coast'], yields: { food: 2, science: 1 }, desc: 'A living wonder. Adjacent Campus gains +2 Science.', icon: '🪸' },
-  { id: 'torres', name: 'Torres del Paine', terrain: ['mountain'], yields: { production: 2, culture: 1 }, impassable: true, desc: 'Jagged peaks. Adjacent tiles gain +1 Production.', icon: '🏞️' },
-  { id: 'zhangjiajie', name: 'Zhangjiajie', terrain: ['mountain'], yields: { culture: 2 }, impassable: true, desc: 'Pillars of stone. Adjacent Theater Squares gain +2 Culture.', icon: '🗻' },
-  { id: 'pantanal', name: 'Pantanal', terrain: ['grassland', 'plains'], feature: 'marsh', yields: { food: 3 }, desc: 'A vast wetland. Adjacent tiles gain +1 Food.', icon: '🪷' },
-  { id: 'sahara', name: 'Sahara el Beyda', terrain: ['desert'], yields: { culture: 1, faith: 1 }, desc: 'White desert. Adjacent tiles gain +1 Culture.', icon: '🏜️' },
-  { id: 'uluru', name: 'Uluru', terrain: ['desert', 'plains'], yields: { faith: 2, culture: 1 }, impassable: true, desc: 'The red heart. Adjacent Holy Sites gain +2 Faith.', icon: '🪨' },
-  { id: 'galapagos', name: 'Galápagos Islands', terrain: ['coast'], yields: { science: 2, food: 1 }, desc: 'A living laboratory. Adjacent Campus gains +2 Science.', icon: '🐢' },
-  { id: 'tundra', name: 'Lake Baikal', terrain: ['lake', 'tundra'], yields: { faith: 2, food: 1 }, desc: 'The sacred sea. Adjacent Holy Sites gain +1 Faith.', icon: '💧' },
+  { id: 'everest', name: 'Mount Everest', terrain: ['mountain'], yields: {}, tileCount: 3, impassable: true, desc: 'Three impassable Mountain tiles. Each gives adjacent tiles +1 Faith. Missionaries that move adjacent permanently ignore Hills movement costs.', icon: '🏔️' },
+  { id: 'kilimanjaro', name: 'Mount Kilimanjaro', terrain: ['mountain'], yields: {}, impassable: true, desc: 'Volcanic wonder. Adjacent tiles gain +2 Food; it can erupt.', icon: '🌋' },
+  { id: 'barrierReef', name: 'Great Barrier Reef', terrain: ['coast'], yields: { food: 3, science: 2 }, tileCount: 2, desc: 'A two-tile living wonder. Each Reef tile yields +3 Food/+2 Science; adjacent Campus gets +2 Science per Reef tile.', icon: '🪸' },
+  { id: 'torres', name: 'Torres del Paine', terrain: ['mountain'], yields: {}, tileCount: 2, impassable: true, desc: 'A two-tile impassable wonder. Doubles adjacent tiles’ base terrain yields.', icon: '🏞️' },
+  { id: 'pantanal', name: 'Pantanal', terrain: ['grassland', 'plains'], feature: 'marsh', yields: { food: 2, culture: 2 }, tileCount: 4, desc: 'A four-tile wetland. Each tile yields +2 Food/+2 Culture and adds +2 Appeal to adjacent tiles.', icon: '🪷' },
+  { id: 'sahara', requiresRuleset: 'gatheringStorm', name: 'Sahara el Beyda', terrain: ['desert'], yields: { science: 1, culture: 1, gold: 4 }, tileCount: 4, desc: 'A four-tile Natural Wonder. Each tile yields +1 Science, +1 Culture and +4 Gold.', icon: '🏜️' },
+  { id: 'pamukkale', requiresRuleset: 'gatheringStorm', name: 'Pamukkale', terrain: ['grassland', 'plains', 'desert'], yields: {}, tileCount: 2, impassable: true, desc: 'Two-tile impassable Natural Wonder. Provides Fresh Water and +1 Amenity to a city owning a tile (+1 more with an adjacent Entertainment Complex). Adjacent Campus, Theater Square and Commercial Hub districts gain major adjacency; Holy Sites gain standard adjacency.', icon: '♨️' },
+  { id: 'uluru', requiresContentPack: 'australia', name: 'Uluru', terrain: ['desert'], yields: {}, impassable: true, desc: 'One impassable Desert tile. Adjacent tiles gain +2 Faith, +2 Culture and +4 Appeal.', icon: '🏜️' },
+  { id: 'galapagos', name: 'Galápagos Islands', terrain: ['coast'], yields: {}, tileCount: 2, impassable: true, desc: 'A two-tile impassable wonder. Each tile gives adjacent non-Wonder tiles +2 Science.', icon: '🐢' },
+  { id: 'craterLake', name: 'Crater Lake', terrain: ['lake'], yields: { science: 1, faith: 5 }, desc: 'A one-tile Natural Wonder that appears as a Lake, provides Fresh Water, +1 Science and +5 Faith.', icon: '🌊' },
+  { id: 'cliffsDover', name: 'Cliffs of Dover', terrain: ['grassland', 'plains'], yields: { food: 2, culture: 3, gold: 3 }, tileCount: 2, desc: 'Two land tiles beside water. Each yields +2 Food, +3 Culture and +3 Gold; adjacent tiles gain +4 Appeal.', icon: '🌊' },
+  { id: 'deadSea', name: 'Dead Sea', terrain: ['lake'], yields: { culture: 2, faith: 2 }, tileCount: 2, desc: 'Two Lake tiles; does not provide Fresh Water. Units that spend a full turn healing adjacent to it recover all HP.', icon: '🌊' },
+  { id: 'eyeSahara', requiresRuleset: 'riseAndFall', name: 'Eye of the Sahara', terrain: ['desert'], yields: { production: 2, science: 1 }, tileCount: 3, desc: 'Three passable Desert tiles. Each yields +2 Production/+1 Science; each gains +1 Production/+3 Science in the Atomic Era.', icon: '🏜️' },
+  { id: 'yosemite', name: 'Yosemite', terrain: ['plains', 'tundra'], yields: {}, tileCount: 2, impassable: true, desc: 'Two impassable tiles. Each gives adjacent tiles +1 Food, +1 Gold and +1 Science.', icon: '🏞️' },
+  { id: 'delicateArch', requiresRuleset: 'riseAndFall', name: 'Delicate Arch', terrain: ['desert'], yields: {}, impassable: true, desc: 'One impassable Desert tile. Adjacent tiles gain +2 Faith and +1 Gold.', icon: '⛰️' },
+  { id: 'matterhorn', requiresRuleset: 'riseAndFall', name: 'Matterhorn', terrain: ['grassland', 'plains'], yields: {}, impassable: true, desc: 'An impassable Natural Wonder. Adjacent tiles gain +1 Culture and +2 Appeal. Land combat units that move adjacent gain permanent Hill movement and combat bonuses.', icon: '🏔️' },
+  { id: 'mountRoraima', requiresRuleset: 'riseAndFall', name: 'Mount Roraima', terrain: ['grassland'], yields: {}, tileCount: 4, tileLayout: [{ q: 0, r: 0 }, { q: 1, r: 0 }, { q: 2, r: 0 }, { q: 2, r: 1 }], impassable: true, desc: 'Four impassable Grassland tiles in an L-shape. Each gives adjacent tiles +1 Faith and +1 Science.', icon: '⛰️' },
+  { id: 'chocolateHills', requiresRuleset: 'gatheringStorm', name: 'Chocolate Hills', terrain: ['grassland', 'plains'], yields: { food: 1, production: 2, science: 1 }, tileCount: 4, tileLayout: [{ q: 0, r: 0 }, { q: 1, r: 0 }, { q: 0, r: 1 }, { q: 1, r: 1 }], desc: 'Four passable tiles in a vertical diamond; each yields +1 Food/+2 Production/+1 Science.', icon: '🍫' },
+  { id: 'tsingy', name: 'Tsingy de Bemaraha', terrain: ['grassland', 'plains', 'tundra'], yields: {}, impassable: true, desc: 'One impassable tile. Adjacent tiles gain +1 Culture and +1 Science.', icon: '🌋' },
 ];
 
 export const NATURAL_WONDER_BY_ID: Record<string, NaturalWonderDef> = Object.fromEntries(NATURAL_WONDERS.map((n) => [n.id, n]));

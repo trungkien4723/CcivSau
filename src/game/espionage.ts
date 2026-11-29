@@ -1,0 +1,220 @@
+import type { Civ, GameState, Spy } from './types';
+import { tileKey } from './types';
+import { gameSpeedCostMultiplier } from './speed';
+import { gameHasExpansion } from './ruleset';
+import { RNG } from './rng';
+import { SPY_PROMOTIONS } from './data/spyPromotions';
+
+export type SpyMissionId = 'gainSources' | 'listeningPost';
+
+const isBlackQueen = (civ: Civ): boolean => civ.civ === 'france' && civ.leader === 'Catherine de Medici';
+
+function giveFreePromotionChoice(state: GameState, spy: Spy): void {
+  const available = SPY_PROMOTIONS.map((promotion) => promotion.id)
+    .filter((promotionId) => !spy.promotions.includes(promotionId));
+  const rng = new RNG(state.rngState);
+  spy.promotionChoices = rng.shuffle(available).slice(0, 3);
+  state.rngState = rng.state;
+}
+
+export function createSpy(state: GameState, civ: Civ, id: number, cityId: number | null): Spy {
+  const spy: Spy = {
+    id,
+    cityId,
+    level: isBlackQueen(civ) ? 2 : 1,
+    promotions: [],
+    status: 'idle',
+  };
+  if (isBlackQueen(civ)) giveFreePromotionChoice(state, spy);
+  return spy;
+}
+
+export function migrateBlackQueenSpyPromotions(state: GameState, civ: Civ): void {
+  if (!isBlackQueen(civ)) return;
+  for (const spy of civ.spies ?? []) {
+    spy.level = Math.max(2, spy.level);
+    if (!spy.promotions.length && !spy.promotionChoices?.length) giveFreePromotionChoice(state, spy);
+  }
+}
+
+export function selectSpyPromotion(civ: Civ, spyId: number, promotionId: string): boolean {
+  const spy = civ.spies?.find((entry) => entry.id === spyId);
+  if (!spy || !spy.promotionChoices?.includes(promotionId)) return false;
+  spy.promotions.push(promotionId);
+  spy.promotionChoices = undefined;
+  return true;
+}
+
+export function spyRankName(level: number): string {
+  return ['Recruit', 'Agent', 'Secret Agent', 'Master Spy'][Math.max(1, Math.min(4, Math.floor(level))) - 1] ?? 'Recruit';
+}
+
+export function spyMissionDuration(state: GameState, spy: Spy): number {
+  const standardTurns = spy.promotions.includes('linguist') ? 6 : 8;
+  return scaledTurns(standardTurns, state);
+}
+
+/** Base Game Spy capacity from Diplomatic Service, Nationalism, Ideology, Cold War and Computers. */
+export function spyCapacity(civ: Civ): number {
+  const baseCapacity = Number(civ.civics.includes('diplomaticService')) +
+    Number(civ.civics.includes('nationalism')) +
+    Number(civ.civics.includes('ideology')) +
+    Number(civ.civics.includes('coldWar')) +
+    Number(civ.techs.includes('computers'));
+  const catherineCapacity = civ.civ === 'france' && civ.leader === 'Catherine de Medici' && civ.techs.includes('castles') ? 1 : 0;
+  return baseCapacity + catherineCapacity;
+}
+
+/** Catherine's Black Queen receives one free Spy and one capacity at Castles. */
+export function grantCatherineCastleSpy(state: GameState, civ: Civ): boolean {
+  if (civ.civ !== 'france' || civ.leader !== 'Catherine de Medici' || !civ.techs.includes('castles') ||
+      civ.flags.catherineCastleSpyGranted) return false;
+  civ.spies ??= [];
+  civ.spies.push(createSpy(state, civ, civ.spies.reduce((max, spy) => Math.max(max, spy.id), 0) + 1, null));
+  civ.flags.catherineCastleSpyGranted = 1;
+  if (civ.isHuman) state.notifications.push({
+    id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+    text: 'Catherine’s Black Queen ability grants a free Spy at Castles.', type: 'diplo',
+  });
+  return true;
+}
+
+export function spyMissionBlocker(state: GameState, civId: number, spyId: number, targetCityId: number, mission: SpyMissionId): string | null {
+  const alreadyAssigned = state.civs.some((owner) => owner.spies?.some((other) =>
+    (owner.id !== civId || other.id !== spyId) && other.status === 'operating' &&
+      other.targetCityId === targetCityId && other.mission === mission,
+  ));
+  return alreadyAssigned ? `A Spy is already performing ${mission === 'gainSources' ? 'Gain Sources' : 'Listening Post'} in this city.` : null;
+}
+
+const scaledTurns = (standardTurns: number, state: GameState): number =>
+  Math.max(1, Math.round(standardTurns * gameSpeedCostMultiplier(state.gameSpeed)));
+
+/**
+ * Sends an agent to a revealed city. Civ VI uses air/sea/road/foot travel
+ * methods with different durations. Until those route methods are modeled,
+ * this uses the game's SPY_TRAVEL_NEW_CITY base of 3 Standard turns.
+ */
+export function sendSpyToCity(state: GameState, civId: number, spyId: number, targetCityId: number): { ok: boolean; reason?: string } {
+  const civ = state.civs.find((entry) => entry.id === civId);
+  const spy = civ?.spies?.find((entry) => entry.id === spyId);
+  const target = state.cities.find((entry) => entry.id === targetCityId);
+  if (!civ || !spy || !target) return { ok: false, reason: 'Spy or destination city no longer exists.' };
+  if (spy.status !== 'idle') return { ok: false, reason: 'This Spy is already traveling or on an operation.' };
+  if (spy.cityId === target.id) return { ok: false, reason: 'This Spy is already established in that city.' };
+  if (!civ.explored[tileKey(target.q, target.r)]) return { ok: false, reason: 'The destination city must be revealed first.' };
+  if (target.owner !== civ.id) {
+    const relation = civ.diplomacy[target.owner];
+    if (!relation?.met) return { ok: false, reason: 'You must meet this civilization first.' };
+    if (Object.values(relation.alliances ?? {}).some((alliance) => alliance.turns > 0) || (relation.allianceTurns ?? 0) > 0) {
+      return { ok: false, reason: 'Spies cannot be sent to an ally’s city.' };
+    }
+    const owner = state.civs.find((entry) => entry.id === target.owner);
+    if (owner?.isCityState && !gameHasExpansion(state, 'riseAndFall')) {
+      return { ok: false, reason: 'Espionage against City-States is not available in the Base Game.' };
+    }
+  }
+  spy.cityId = null;
+  spy.targetCityId = target.id;
+  spy.status = 'traveling';
+  spy.turnsRemaining = scaledTurns(3, state);
+  spy.mission = undefined;
+  spy.targetDistrict = undefined;
+  return { ok: true };
+}
+
+export function startSpyMission(state: GameState, civId: number, spyId: number, mission: SpyMissionId): { ok: boolean; reason?: string } {
+  const civ = state.civs.find((entry) => entry.id === civId);
+  const spy = civ?.spies?.find((entry) => entry.id === spyId);
+  const city = spy?.cityId == null ? undefined : state.cities.find((entry) => entry.id === spy.cityId);
+  if (!civ || !spy || !city) return { ok: false, reason: 'This Spy is not established in a city.' };
+  if (spy.status !== 'idle') return { ok: false, reason: 'This Spy is already assigned.' };
+  if (city.owner === civ.id) return { ok: false, reason: 'Choose a foreign city for this operation.' };
+  const target = state.civs.find((entry) => entry.id === city.owner);
+  if (!target?.alive || target.isCityState || !civ.diplomacy[target.id]?.met) {
+    return { ok: false, reason: 'This operation requires a met, living major civilization.' };
+  }
+  const relation = civ.diplomacy[target.id];
+  if (Object.values(relation?.alliances ?? {}).some((alliance) => alliance.turns > 0) || (relation?.allianceTurns ?? 0) > 0) {
+    return { ok: false, reason: 'Spies cannot operate in an ally’s city.' };
+  }
+  if (mission !== 'gainSources' && mission !== 'listeningPost') return { ok: false, reason: 'Unknown Spy operation.' };
+  const blocker = spyMissionBlocker(state, civ.id, spy.id, city.id, mission);
+  if (blocker) return { ok: false, reason: blocker };
+  spy.status = 'operating';
+  spy.mission = mission;
+  spy.targetCityId = city.id;
+  spy.turnsRemaining = spyMissionDuration(state, spy);
+  return { ok: true };
+}
+
+function finishMission(state: GameState, civ: Civ, spy: Spy): void {
+  const city = state.cities.find((entry) => entry.id === spy.targetCityId);
+  if (!city || city.owner === civ.id) {
+    spy.status = 'idle';
+    spy.mission = undefined;
+    spy.targetCityId = undefined;
+    spy.turnsRemaining = undefined;
+    return;
+  }
+  if (spy.mission === 'gainSources') {
+    civ.spySourceBoosts ??= {};
+    civ.spySourceBoosts[city.id] = { levelBonus: 2, turnsRemaining: scaledTurns(24, state) };
+  } else if (spy.mission === 'listeningPost') {
+    const relation = civ.diplomacy[city.owner];
+    if (relation) {
+      relation.spyVisibilityLevel = Math.max(relation.spyVisibilityLevel ?? 0, spy.level >= 3 ? 2 : 1);
+      relation.spyVisibilityTurns = scaledTurns(8, state);
+    }
+  }
+  if (civ.isHuman) state.notifications.push({
+    id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+    text: `${spy.mission === 'gainSources' ? 'Gain Sources' : 'Listening Post'} completed in ${city.name}.`,
+    type: 'diplo', q: city.q, r: city.r,
+  });
+  spy.status = 'idle';
+  spy.mission = undefined;
+  spy.targetCityId = city.id;
+  spy.turnsRemaining = undefined;
+}
+
+/** Advance agent travel, timed safe operations and their temporary effects. */
+export function processSpyTurn(state: GameState, civ: Civ): void {
+  // Tick already active effects before finishing current operations so a new
+  // 8/24-turn effect retains its full duration when first granted.
+  for (const [cityId, boost] of Object.entries(civ.spySourceBoosts ?? {})) {
+    boost.turnsRemaining -= 1;
+    if (boost.turnsRemaining <= 0) delete civ.spySourceBoosts![Number(cityId)];
+  }
+  for (const relation of Object.values(civ.diplomacy)) {
+    if ((relation.spyVisibilityTurns ?? 0) > 0) {
+      const turnsRemaining = (relation.spyVisibilityTurns ?? 0) - 1;
+      relation.spyVisibilityTurns = turnsRemaining;
+      if (turnsRemaining <= 0) {
+        relation.spyVisibilityTurns = 0;
+        relation.spyVisibilityLevel = 0;
+      }
+    }
+  }
+  for (const spy of civ.spies ?? []) {
+    if ((spy.turnsRemaining ?? 0) > 0) spy.turnsRemaining!--;
+    if (spy.status === 'traveling' && (spy.turnsRemaining ?? 0) <= 0) {
+      const destination = state.cities.find((city) => city.id === spy.targetCityId);
+      if (!destination) {
+        spy.status = 'idle';
+        spy.targetCityId = undefined;
+        spy.turnsRemaining = undefined;
+        continue;
+      }
+      spy.cityId = destination.id;
+      spy.status = 'idle';
+      spy.turnsRemaining = undefined;
+      if (civ.isHuman) state.notifications.push({
+        id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+        text: `Spy established in ${destination.name}.`, type: 'diplo', q: destination.q, r: destination.r,
+      });
+      continue;
+    }
+    if (spy.status === 'operating' && (spy.turnsRemaining ?? 0) <= 0) finishMission(state, civ, spy);
+  }
+}

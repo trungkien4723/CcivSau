@@ -1,8 +1,9 @@
-import type { Feature, GameState, ResourceDef, Terrain, Tile } from './types';
+import type { ContentPackId, Feature, GameState, ResourceDef, RulesetId, Terrain, Tile } from './types';
 import { TERRAINS, FEATURES, RESOURCES, NATURAL_WONDERS } from './data/terrain';
 import { RNG, fbm2, clamp } from './rng';
 import { HEX_DIRS, offsetToAxial } from './hex';
 import { tileKey } from './types';
+import { contentPackIncludes, rulesetIncludes } from './ruleset';
 
 export interface StartPosition {
   q: number;
@@ -14,7 +15,14 @@ export interface MapGenOptions {
   height: number;
   seed: number;
   mapType: 'continents' | 'pangaea' | 'archipelago';
+  ruleset: RulesetId;
+  enabledContentPacks?: ContentPackId[];
   startCount: number;
+  /** Start-bias terrain preferences for major civilizations, in start order. */
+  startBiases?: Terrain[][];
+  /** Whether each major civilization has a Hills start bias, in start order. */
+  startBiasHills?: boolean[];
+  naturalWonderCount?: number;
 }
 
 export interface MapGenResult {
@@ -35,6 +43,31 @@ function isWaterT(t: Terrain): boolean {
   return t === 'coast' || t === 'ocean' || t === 'lake';
 }
 
+function startBiasScore(tile: Tile, biases: Terrain[], hillsBias: boolean, map: Map<string, Tile>): number {
+  if (!biases.length && !hillsBias) return 0;
+  const nearby: { tile: Tile; distance: number }[] = [{ tile, distance: 0 }];
+  for (const first of neighborsOf(map, tile)) {
+    nearby.push({ tile: first, distance: 1 });
+    for (const second of neighborsOf(map, first)) {
+      if (mapDistance(tile, second) === 2) nearby.push({ tile: second, distance: 2 });
+    }
+  }
+  let score = 0;
+  for (const bias of biases) {
+    const distance = Math.min(...nearby.filter((entry) => entry.tile.terrain === bias).map((entry) => entry.distance), Infinity);
+    if (distance === 0) score += 12;
+    else if (distance === 1) score += 8;
+    else if (distance === 2) score += 3;
+  }
+  if (hillsBias) {
+    const distance = Math.min(...nearby.filter((entry) => entry.tile.hills).map((entry) => entry.distance), Infinity);
+    if (distance === 0) score += 12;
+    else if (distance === 1) score += 8;
+    else if (distance === 2) score += 3;
+  }
+  return score;
+}
+
 function pickTerrain(lat: number, moisture: number): Terrain {
   if (lat > 0.86) return 'snow';
   if (lat > 0.68) return moisture > 0.45 ? 'tundra' : 'snow';
@@ -50,6 +83,15 @@ function pickTerrain(lat: number, moisture: number): Terrain {
 }
 
 function resourceFits(tile: Tile, res: ResourceDef): boolean {
+  if (res.placements) {
+    return res.placements.some((placement) => {
+      if (!placement.terrain.includes(tile.terrain)) return false;
+      if (placement.hills !== undefined && tile.hills !== placement.hills) return false;
+      if (placement.featureless && tile.feature !== undefined) return false;
+      if (placement.feature && (!tile.feature || !placement.feature.includes(tile.feature))) return false;
+      return true;
+    });
+  }
   if (!res.terrain.includes(tile.terrain)) return false;
   if (res.hills && !tile.hills) return false;
   if (res.feature && (!tile.feature || !res.feature.includes(tile.feature))) return false;
@@ -59,6 +101,9 @@ function resourceFits(tile: Tile, res: ResourceDef): boolean {
 export function generateMap(opts: MapGenOptions): MapGenResult {
   const { width, height, seed, mapType, startCount } = opts;
   const rng = new RNG(seed);
+  const resourceAvailable = (resource: ResourceDef): boolean =>
+    rulesetIncludes({ ruleset: opts.ruleset }, resource.requiresRuleset) &&
+    contentPackIncludes({ enabledContentPacks: opts.enabledContentPacks }, resource.requiresContentPack);
   const tiles: Tile[] = [];
   const map = new Map<string, Tile>();
   const landThreshold = mapType === 'archipelago' ? 0.53 : mapType === 'pangaea' ? 0.44 : 0.47;
@@ -104,6 +149,8 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
         terrain,
         hills,
         river: false,
+        riverEdges: 0,
+        riverEdgeIds: [],
         freshWater: false,
         continent: 0,
         elevation,
@@ -130,23 +177,52 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
     .filter((t) => t.terrain === 'mountain' || (t.hills && t.terrain !== 'snow'))
     .sort(() => rng.next() - 0.5)
     .slice(0, 8);
+  let nextRiverId = 0;
   for (const source of riverSources) {
+    const riverId = nextRiverId++;
     let cur = source;
+    let incomingDirection: number | undefined;
     const visited = new Set<string>();
     for (let step = 0; step < 12; step++) {
-      if (cur.terrain === 'mountain' || isWaterT(cur.terrain)) break;
-      cur.river = true;
-      cur.freshWater = true;
       visited.add(tileKey(cur.q, cur.r));
       const candidates = neighborsOf(map, cur).filter((n) => !visited.has(tileKey(n.q, n.r)) && n.terrain !== 'mountain');
       if (candidates.length === 0) break;
       const water = candidates.find((n) => isWaterT(n.terrain));
-      if (water) {
-        water.freshWater = true;
-        break;
+      if (!water) candidates.sort((a, b) => a.elevation - b.elevation);
+      const next = water ?? candidates[0];
+      const direction = HEX_DIRS.findIndex((d) => cur.q + d.q === next.q && cur.r + d.r === next.r);
+      // Consecutive crossings can lie on opposite sides of a tile. Follow
+      // its perimeter between them so the river stays on connected edges.
+      const firstEdge = incomingDirection ?? direction;
+      const clockwise = (direction - firstEdge + 6) % 6;
+      const turn = clockwise <= 3 ? 1 : -1;
+      let joinedRiver = false;
+      for (let edge = incomingDirection === undefined ? firstEdge : (firstEdge + turn + 6) % 6;
+        ; edge = (edge + turn + 6) % 6) {
+        const existing = cur.riverEdgeIds?.[edge];
+        if (existing !== undefined && existing !== riverId) {
+          joinedRiver = true;
+          break;
+        }
+        const delta = HEX_DIRS[edge];
+        const bank = map.get(tileKey(cur.q + delta.q, cur.r + delta.r));
+        cur.riverEdges = (cur.riverEdges ?? 0) | (1 << edge);
+        cur.riverEdgeIds ??= [];
+        cur.riverEdgeIds[edge] = riverId;
+        cur.river = cur.freshWater = true;
+        if (bank) {
+          const opposite = (edge + 3) % 6;
+          bank.riverEdges = (bank.riverEdges ?? 0) | (1 << opposite);
+          bank.riverEdgeIds ??= [];
+          bank.riverEdgeIds[opposite] = riverId;
+          bank.freshWater = true;
+          if (!isWaterT(bank.terrain)) bank.river = true;
+        }
+        if (edge === direction) break;
       }
-      candidates.sort((a, b) => a.elevation - b.elevation);
-      cur = candidates[0];
+      if (water || joinedRiver) break;
+      incomingDirection = (direction + 3) % 6;
+      cur = next;
     }
   }
 
@@ -154,7 +230,7 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
   for (const tile of tiles) {
     const lat = Math.abs(tile.row / height * 2 - 1);
     if (isWaterT(tile.terrain)) {
-      if (tile.terrain === 'coast' && lat < 0.75 && rng.chance(0.07)) tile.feature = 'reef';
+      if (opts.ruleset !== 'base' && tile.terrain === 'coast' && lat < 0.75 && rng.chance(0.07)) tile.feature = 'reef';
       else if (lat > 0.88 && rng.chance(0.5)) tile.feature = 'ice';
       continue;
     }
@@ -164,10 +240,14 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
       if (rng.chance(0.45)) tile.feature = 'rainforest';
     } else if (moisture > 0.56 && rng.chance(0.32)) {
       tile.feature = 'forest';
+      tile.woodsOldGrowth = true;
     } else if (!tile.hills && moisture > 0.7 && rng.chance(0.1)) {
       tile.feature = 'marsh';
     }
-    if (tile.river && !tile.feature && (tile.terrain === 'desert' || tile.terrain === 'grassland' || tile.terrain === 'plains')) {
+    const hasRiverBank = (tile.riverEdges ?? 0) !== 0;
+    const floodplainTerrain = tile.terrain === 'desert' ||
+      opts.ruleset === 'gatheringStorm' && (tile.terrain === 'grassland' || tile.terrain === 'plains');
+    if (hasRiverBank && !tile.hills && !tile.feature && floodplainTerrain) {
       if (rng.chance(0.22)) tile.feature = 'floodplains';
     }
     if (tile.terrain === 'desert' && !tile.feature && !tile.river && rng.chance(0.045)) {
@@ -177,6 +257,9 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
 
   // Fresh water near rivers/lakes/oases.
   for (const tile of tiles) {
+    if (tile.naturalWonder === 'pamukkale' || neighborsOf(map, tile).some((neighbor) => neighbor.naturalWonder === 'pamukkale')) {
+      tile.freshWater = true;
+    }
     if (tile.river || tile.terrain === 'lake' || tile.feature === 'oasis') tile.freshWater = true;
     if (!tile.freshWater) {
       for (const n of neighborsOf(map, tile)) {
@@ -194,7 +277,7 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
     const water = isWaterT(tile.terrain);
     const chance = water ? 0.08 : 0.16;
     if (!rng.chance(chance)) continue;
-    const fits = RESOURCES.filter((res) => resourceFits(tile, res));
+    const fits = RESOURCES.filter((res) => resourceAvailable(res) && resourceFits(tile, res));
     if (fits.length === 0) continue;
     const weights = fits.map((r) => r.frequency ?? 3);
     const res = rng.weighted(fits, weights);
@@ -202,27 +285,80 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
   }
 
   // Natural wonders.
-  const wonderCount = Math.min(NATURAL_WONDERS.length, 4 + Math.floor(rng.next() * 3));
+  const defaultWonderCount = Math.max(2, Math.min(7, Math.round((width * height) / 907)));
+  const availableWonders = NATURAL_WONDERS.filter((wonder) =>
+    rulesetIncludes({ ruleset: opts.ruleset }, wonder.requiresRuleset) &&
+    contentPackIncludes({ enabledContentPacks: opts.enabledContentPacks }, wonder.requiresContentPack));
+  const wonderCount = Math.min(availableWonders.length, Math.max(0, opts.naturalWonderCount ?? defaultWonderCount));
   const usedWonderTiles = new Set<string>();
   const placedWonders: string[] = [];
-  const candidates = rng.shuffle(tiles.filter((t) => !t.resource && !t.feature));
-  for (const nw of rng.shuffle(NATURAL_WONDERS.slice())) {
+  const candidates = rng.shuffle(tiles.filter((t) => !t.resource && !t.naturalWonder));
+  for (const nw of rng.shuffle(availableWonders)) {
     if (placedWonders.length >= wonderCount) break;
-    const tile = candidates.find((t) => {
-      if (usedWonderTiles.has(tileKey(t.q, t.r))) return false;
-      if (!nw.terrain.includes(t.terrain)) return false;
-      if (nw.feature && t.feature !== nw.feature) return false;
-      if (nw.id === 'barrierReef' || nw.id === 'galapagos') return t.terrain === 'coast';
-      return !isWaterT(t.terrain);
-    });
-    if (!tile) continue;
-    tile.naturalWonder = nw.id;
-    tile.resource = undefined;
-    usedWonderTiles.add(tileKey(tile.q, tile.r));
+    const tileCount = Math.max(1, nw.tileCount ?? 1);
+    const validFootprintTile = (tile: Tile): boolean => {
+      if (usedWonderTiles.has(tileKey(tile.q, tile.r)) || tile.resource || tile.naturalWonder) return false;
+      if (!nw.terrain.includes(tile.terrain)) return false;
+      if (nw.feature ? tile.feature !== nw.feature : !!tile.feature) return false;
+      if (nw.id === 'barrierReef' || nw.id === 'galapagos') return tile.terrain === 'coast';
+      if (nw.id === 'craterLake' || nw.id === 'deadSea') return tile.terrain === 'lake';
+      if (nw.id === 'cliffsDover') return !isWaterT(tile.terrain) && neighborsOf(map, tile).some((neighbor) => isWaterT(neighbor.terrain));
+      return !isWaterT(tile.terrain);
+    };
+    let footprint: Tile[] | undefined;
+    if (nw.tileLayout) {
+      const rotations = rng.shuffle([0, 1, 2, 3, 4, 5]);
+      for (const candidate of candidates) {
+        if (!validFootprintTile(candidate)) continue;
+        for (const rotation of rotations) {
+          const rotated = nw.tileLayout.map((offset) => {
+            let q = offset.q;
+            let r = offset.r;
+            for (let i = 0; i < rotation; i++) [q, r] = [-r, q + r];
+            return map.get(tileKey(candidate.q + q, candidate.r + r));
+          });
+          if (rotated.length === tileCount && rotated.every((tile): tile is Tile => !!tile && validFootprintTile(tile))) {
+            footprint = rotated;
+            break;
+          }
+        }
+        if (footprint) break;
+      }
+    } else {
+      const tile = candidates.find((candidate) => validFootprintTile(candidate) &&
+        neighborsOf(map, candidate).filter(validFootprintTile).length >= tileCount - 1);
+      if (tile) {
+        footprint = [tile];
+        if (tileCount > 1) {
+          footprint.push(...rng.shuffle(neighborsOf(map, tile).filter(validFootprintTile)).slice(0, tileCount - 1));
+        }
+      }
+    }
+    if (!footprint || footprint.length !== tileCount) continue;
+    for (const wonderTile of footprint) {
+      wonderTile.naturalWonder = nw.id;
+      wonderTile.resource = undefined;
+      usedWonderTiles.add(tileKey(wonderTile.q, wonderTile.r));
+    }
     placedWonders.push(nw.id);
   }
 
-  // Continents via flood fill.
+  // Dead Sea is a lake-shaped Natural Wonder, but unlike ordinary Lakes it
+  // does not supply Fresh Water to its tiles or neighboring land.
+  const deadSeaAffected = new Set<string>();
+  for (const tile of tiles.filter((candidate) => candidate.naturalWonder === 'deadSea')) {
+    deadSeaAffected.add(tileKey(tile.q, tile.r));
+    for (const neighbor of neighborsOf(map, tile)) deadSeaAffected.add(tileKey(neighbor.q, neighbor.r));
+  }
+  for (const tile of tiles) {
+    if (!deadSeaAffected.has(tileKey(tile.q, tile.r))) continue;
+    const sources = [tile, ...neighborsOf(map, tile)];
+    tile.freshWater = sources.some((source) => source.river || source.feature === 'oasis' ||
+      (source.terrain === 'lake' && source.naturalWonder !== 'deadSea') || source.naturalWonder === 'pamukkale');
+  }
+
+  // Connected landmasses via flood fill. Settlement spacing uses the smaller
+  // inter-landmass minimum when city centers are separated by water.
   let continentId = 0;
   const continentSizes: number[] = [];
   for (const tile of tiles) {
@@ -253,6 +389,24 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
   order.forEach((id, i) => remap.set(id, i + 1));
   for (const tile of tiles) {
     if (!isWaterT(tile.terrain)) tile.continent = remap.get(tile.continent) ?? 0;
+  }
+
+  if (opts.ruleset === 'gatheringStorm') {
+    // Geothermal Fissures are Gathering Storm features. The custom map
+    // generator has no plate-boundary simulation, so it approximates their
+    // sparse mountain-foothill distribution only in that ruleset.
+    const fissureCandidates = rng.shuffle(tiles.filter((tile) => !isWaterT(tile.terrain) &&
+      tile.terrain !== 'mountain' && !tile.feature && !tile.resource && !tile.naturalWonder &&
+      neighborsOf(map, tile).some((neighbor) => neighbor.terrain === 'mountain')));
+    const landTileCount = tiles.filter((tile) => !isWaterT(tile.terrain)).length;
+    const fissureTarget = Math.max(1, Math.round(landTileCount / 230));
+    const fissures: Tile[] = [];
+    for (const candidate of fissureCandidates) {
+      if (fissures.length >= fissureTarget) break;
+      if (fissures.some((placed) => mapDistance(placed, candidate) < 3)) continue;
+      candidate.feature = 'geothermalFissure';
+      fissures.push(candidate);
+    }
   }
 
   // Starting positions: good land, separated from each other.
@@ -286,19 +440,29 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
   const sortedStarts = [...startScores.entries()].sort((a, b) => b[1] - a[1]);
   const starts: StartPosition[] = [];
   let minDist = 8;
-  while (starts.length < startCount && minDist >= 3) {
-    for (const [key, score] of sortedStarts) {
-      if (starts.length >= startCount) break;
-      const [q, r] = key.split(',').map(Number);
-      if (starts.some((s) => {
-        const dq = s.q - q;
-        const dr = s.r - r;
-        return (Math.abs(dq) + Math.abs(dr) + Math.abs(dq + dr)) / 2 < minDist;
-      })) continue;
-      starts.push({ q, r });
-      void score;
+  while (starts.length < startCount) {
+    const biases = opts.startBiases?.[starts.length] ?? [];
+    const hillsBias = opts.startBiasHills?.[starts.length] ?? false;
+    let selected: StartPosition | undefined;
+    while (minDist >= 3 && !selected) {
+      const candidates = sortedStarts.flatMap(([key, baseScore]) => {
+        const [q, r] = key.split(',').map(Number);
+        if (starts.some((start) => mapDistance(start, { q, r }) < minDist)) return [];
+        const tile = map.get(key);
+        if (!tile) return [];
+        return [{ q, r, score: baseScore + startBiasScore(tile, biases, hillsBias, map) }];
+      });
+      candidates.sort((a, b) => b.score - a.score);
+      if (candidates.length) selected = { q: candidates[0].q, r: candidates[0].r };
+      else minDist -= 1;
     }
-    if (starts.length < startCount) minDist -= 1;
+    if (!selected) {
+      const candidate = sortedStarts.find(([key]) => !starts.some((start) => tileKey(start.q, start.r) === key));
+      if (!candidate) break;
+      const [q, r] = candidate[0].split(',').map(Number);
+      selected = { q, r };
+    }
+    starts.push(selected);
   }
   // Fallback: any land tile.
   if (starts.length < startCount) {
@@ -310,15 +474,18 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
     }
   }
 
-  // Guarantee fresh water or a coastal site near each start.
+  // Keep a few affordable first moves around each capital site. The height
+  // noise still controls regional relief, but it must not roll an opening ring
+  // where nearly every direction costs extra movement on hills.
   for (const start of starts) {
-    const st = map.get(tileKey(start.q, start.r));
-    if (!st) continue;
-    const coastal = neighborsOf(map, st).some((n) => isWaterT(n.terrain));
-    if (!st.freshWater && !coastal) st.freshWater = true;
+    const firstRing = neighborsOf(map, map.get(tileKey(start.q, start.r))!)
+      .filter((tile) => !isWaterT(tile.terrain) && tile.terrain !== 'mountain' && !tile.naturalWonder);
+    const hillLimit = Math.floor(firstRing.length / 2);
+    const excess = rng.shuffle(firstRing.filter((tile) => tile.hills)).slice(hillLimit);
+    for (const tile of excess) tile.hills = false;
   }
 
-  // Guarantee strategic resources near each start.
+  // Improve start access to resources without manufacturing invalid placements.
   for (const start of starts) {
     const st = map.get(tileKey(start.q, start.r));
     if (!st) continue;
@@ -329,8 +496,13 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
       return r?.kind === 'strategic';
     });
     if (!hasStrategic) {
-      const candidate = near.find((t) => !isWaterT(t.terrain) && t.terrain !== 'mountain' && !t.resource && !t.naturalWonder && !t.feature);
-      if (candidate) candidate.resource = rng.chance(0.5) ? 'horses' : 'iron';
+      const candidates = near.filter((tile) => !tile.resource && !tile.naturalWonder &&
+        RESOURCES.some((resource) => resourceAvailable(resource) && resource.kind === 'strategic' && resourceFits(tile, resource)));
+      if (candidates.length) {
+        const tile = rng.pick(candidates);
+        const resources = RESOURCES.filter((resource) => resourceAvailable(resource) && resource.kind === 'strategic' && resourceFits(tile, resource));
+        tile.resource = rng.pick(resources).id;
+      }
     }
     // A bonus food resource as well.
     const hasBonus = near.some((t) => {
@@ -339,8 +511,15 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
       return r?.kind === 'bonus';
     });
     if (!hasBonus) {
-      const candidate = near.find((t) => !isWaterT(t.terrain) && t.terrain !== 'mountain' && !t.resource && !t.naturalWonder && !t.feature);
-      if (candidate) candidate.resource = 'wheat';
+      const candidates = near.filter((tile) => !tile.resource && !tile.naturalWonder &&
+        RESOURCES.some((resource) => resourceAvailable(resource) && resource.kind === 'bonus' &&
+          (resource.yields?.food ?? 0) > 0 && resourceFits(tile, resource)));
+      if (candidates.length) {
+        const tile = rng.pick(candidates);
+        const resources = RESOURCES.filter((resource) => resourceAvailable(resource) && resource.kind === 'bonus' &&
+          (resource.yields?.food ?? 0) > 0 && resourceFits(tile, resource));
+        tile.resource = rng.pick(resources).id;
+      }
     }
   }
 
@@ -369,6 +548,16 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
     if (t.goodyHut || t.barbCamp) continue;
     t.barbCamp = true;
     camps++;
+  }
+
+  // The procedural map has no Civ VI coastline script, so designate vulnerable
+  // flat coastal land from its generated elevation bands. Tier 1 is lowest.
+  for (const tile of tiles) {
+    if (tile.hills || tile.terrain === 'mountain' || tile.naturalWonder) continue;
+    if (!neighborsOf(map, tile).some((neighbor) => neighbor.terrain === 'coast')) continue;
+    const rise = tile.elevation - landThreshold;
+    if (rise < 0 || rise >= 0.135) continue;
+    tile.coastalLowland = rise < 0.045 ? 1 : rise < 0.09 ? 2 : 3;
   }
 
   return { tiles, starts: starts.slice(0, startCount) };

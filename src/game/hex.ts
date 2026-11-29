@@ -14,6 +14,11 @@ export const HEX_DIRS: Axial[] = [
   { q: 0, r: 1 },
 ];
 
+// Neighbor directions and rendered corners wind in opposite directions.
+export function hexCornerIndexForEdge(direction: number): number {
+  return (6 - direction) % 6;
+}
+
 export function axialToOffset(q: number, r: number): { row: number; col: number } {
   return { row: r, col: q + Math.floor(r / 2) };
 }
@@ -64,6 +69,22 @@ export function hexLine(aq: number, ar: number, bq: number, br: number): Axial[]
     out.push(hexRound(q, r));
   }
   return out;
+}
+
+/** Both ray paths for hex LOS when a line touches a vertex and is half-hidden. */
+export function hexLines(aq: number, ar: number, bq: number, br: number): Axial[][] {
+  const n = hexDistance(aq, ar, bq, br);
+  if (n === 0) return [[{ q: aq, r: ar }]];
+  const start = [aq, ar, -aq - ar];
+  const end = [bq, br, -bq - br];
+  const delta = end.map((value, index) => value - start[index]);
+  const side = [delta[1] - delta[2], delta[2] - delta[0], delta[0] - delta[1]];
+  const magnitude = Math.max(...side.map(Math.abs), 1);
+  return [1, -1].map((sign) => Array.from({ length: n + 1 }, (_, i) => {
+    const t = i / n;
+    const point = start.map((value, index) => value + delta[index] * t + sign * side[index] / magnitude * 1e-6);
+    return hexRound(point[0], point[1]);
+  }));
 }
 
 export function hexRound(q: number, r: number): Axial {

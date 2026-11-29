@@ -1,9 +1,10 @@
-import type { City, Civ, GameState, Mods, ProductionItem } from '../game/types';
+import type { AllianceAgreement, AllianceType, City, Civ, GameState, GovernorId, Mods, ProductionItem } from '../game/types';
 import type { GameApp, PanelKind } from './app';
 import { GREAT_PERSON_CLASSES, YIELD_KEYS, tileKey } from '../game/types';
+import { hexDistance, hexSpiral } from '../game/hex';
 import { TECHS, TECH_BY_ID } from '../game/data/techs';
 import { CIVICS, CIVIC_BY_ID } from '../game/data/civics';
-import { UNITS, UNIT_BY_ID } from '../game/data/units';
+import { UNITS, UNIT_BY_ID, PROMOTION_BY_ID } from '../game/data/units';
 import { BUILDING_BY_ID } from '../game/data/buildings';
 import { DISTRICT_BY_ID } from '../game/data/districts';
 import { WONDER_BY_ID, WONDERS } from '../game/data/wonders';
@@ -11,41 +12,53 @@ import { PROJECT_BY_ID } from '../game/data/projects';
 import { GOVERNMENTS, GOVERNMENT_BY_ID, POLICIES, POLICY_BY_ID } from '../game/data/governments';
 import { BELIEFS, BELIEF_BY_ID, RELIGION_NAMES } from '../game/data/religions';
 import { CITY_STATE_BY_ID, DIFFICULTY_BY_ID } from '../game/data/cityStates';
+import { effectiveEnvoyCount, hasGovernorPromotion } from '../game/governors';
 import { CIV_BY_ID } from '../game/data/civs';
 import { GREAT_PERSON_BY_ID } from '../game/data/greatPeople';
-import { RESOURCE_BY_ID, IMPROVEMENT_BY_ID, NATURAL_WONDER_BY_ID } from '../game/data/terrain';
+import { IMPROVEMENT_BY_ID, NATURAL_WONDER_BY_ID } from '../game/data/terrain';
 import {
   availableBuildingsForCity, availableDistrictsForCity, availableProjectsForCity, availableUnitsForCiv,
-  districtCountForCity, maxDistricts, productionCost, productionPerTurn, queueItem, purchaseCostGold,
-  purchaseCostFaith, itemName, productionQueueBlockerReason, cityIsBesieged,
+  districtCountForCity, districtPlacementValid, faithDistrictPurchaseAvailable, goldDistrictPurchaseAvailable, maxDistricts, productionCost, productionPerTurn, queueItem, purchaseCostGold,
+  purchaseCostFaith, itemName, productionBlockerReason, productionQueueBlockerReason, cityIsBesieged, unitBuildBlocker,
+  faithBuildingPurchaseAvailable, faithUnitPurchaseAvailable, apostlePromotionOptions,
 } from '../game/cities';
-import { cityStats, cityBuildings, civYields, cityDefenseStrength } from '../game/yields';
+import { cityStats, cityBuildings, civYields, cityDefenseStrength, tileCanBeWorkedByCiv } from '../game/yields';
+import { findUnitSpawnTile } from '../game/spawn';
+import { formationProductionBlocker } from '../game/formations';
 import {
-  availableCivics, availableTechs, civicCost, civicPercent, researchPercent, techCost,
-} from '../game/research';
-import {
-  availablePantheons, availableBeliefs, availableReligionNames, canFoundPantheon, canFoundReligion,
-  religionById, cityPressureSummary,
+  availablePantheons, beliefDescription, canFoundPantheon, pantheonFaithCost,
+  religionById, cityPressureSummary, cityFollowers,
 } from '../game/religion';
-import { allGreatPersonProgress, canRecruit } from '../game/greatPeople';
-import { currentGovernment, policySlots, availableGovernments, unlockedPolicies } from '../game/politics';
-import { attitudeLabel, canDeclareWar, canMakePeace, relationshipSummary, suzerainOf } from '../game/diplomacy';
+import { allGreatPersonProgress, canActivateGreatPerson, canRecruit, greatPersonPatronageCost } from '../game/greatPeople';
+import { currentGreatPersonOffer } from '../game/greatPersonOffers';
+import { canMoveGreatWorkToCity, moveGreatWorkToCity } from '../game/greatWorks';
+import { currentGovernment, assignedPolicySlots, availableGovernments, unlockedPolicies } from '../game/politics';
+import { governmentInherentText } from '../game/government';
+import { attitudeLabel, canDeclareFormalWar, canDeclareGoldenAgeWar, canDeclareProtectorateWar, canDeclareWar, canMakePeace, canLevyCityState, cityStateLevyCost, diplomaticVisibilityLevel, diplomaticVisibilityName, relationshipSummary, suzerainOf, previewEnvoyAssignment } from '../game/diplomacy';
+import { allianceAgreements, hasActiveAlliance } from '../game/alliances';
 import { scoreCiv, victoryProgress, victoryName } from '../game/victory';
 import { tradeRouteCapacity, tradeRouteTargets, tradeSummary, routeYields } from '../game/trade';
+import { sendSpyToCity, selectSpyPromotion, spyCapacity, spyMissionBlocker, spyMissionDuration, spyRankName, startSpyMission } from '../game/espionage';
+import { SPY_PROMOTION_BY_ID } from '../game/data/spyPromotions';
 import { civMods, getSuzerain } from '../game/mods';
 import { getCiv, getTile, getCity, tileDistance } from '../game/map';
-import { eraIndex } from '../game/types';
+import { gameHasExpansion, rulesetIncludes } from '../game/ruleset';
+import { DistrictType, eraIndex } from '../game/types';
+import { citySpecialistYields } from '../game/yields';
+import { availableGovernorPromotions, GOVERNORS } from '../game/governors';
 import {
-  buyGoldAction, buyFaithAction, denounceAction, declareFriendshipAction, declareWarAction,
-  giftGoldAction, greetAction, makePeaceAction, openBordersAction, sendEnvoyAction,
-  tradeAgreementAction, setCivicAction, setResearchAction,
-  adoptGovernmentAction, togglePolicyAction, foundPantheonAction, foundReligionAction,
+  buyGoldAction, buyFaithAction, buyFaithDistrictAction, buyGoldDistrictAction, denounceAction, declareFriendshipAction, declareWarAction,
+  formAllianceAction, giftGoldAction, greetAction, levyCityStateAction, makePeaceAction, openBordersAction, confirmEnvoyAssignmentsAction,
+  recruitGovernorAction, promoteGovernorAction, assignGovernorAction,
+  tradeAgreementAction,
+  adoptGovernmentAction, togglePolicyAction, foundPantheonAction,
   recruitGreatPersonAction, setCityProductionAction, cancelProductionAction, moveProductionAction,
-  setCityFocusAction,
+  passGreatPersonAction,
+  setCityFocusAction, setCityTileLockAction, setCitySpecialistsAction,
 } from '../game/actions';
 import {
   DISTRICT_ICON, ERA_ICON, GREAT_PERSON_ICON, POLICY_SLOT_ICON, YIELD_COLOR, YIELD_ICON,
-  buildingIcon, improvementIcon, projectIcon, resourceIcon, unitIcon, wonderIcon, eraLabel,
+  buildingIcon, improvementIcon, projectIcon, resourceIcon, iconGlyph, unitIcon, wonderIcon, eraLabel,
 } from './icons';
 import { bar, button, clear, confirmDialog, div, el, fmt, icon, modal, progressLine, section, signed, span, toast } from './dom';
 import { saveGame, downloadSave, uploadSave, autosave } from '../game/save';
@@ -85,7 +98,7 @@ export function modsText(mods?: Mods): string {
     greatPeoplePct: 'Great People %', tourismPct: 'Tourism %', movement: 'Movement', sight: 'Sight',
     builderCharges: 'Builder Charges', borderGrowthPct: 'Border Growth %', growthPct: 'Growth %',
     maintenance: 'Maintenance', unitCostPct: 'Unit Cost %', eurekaPct: 'Eureka %',
-    inspirationPct: 'Inspiration %', eraScore: 'Era Score', warWeariness: 'War Weariness',
+    inspirationPct: 'Inspiration %', eraScore: 'Era Score',
     goldPurchaseDiscount: 'Gold Purchase Discount %', faithPurchaseDiscount: 'Faith Purchase Discount %',
     vsCity: 'vs Cities', vsBarbarians: 'vs Barbarians', heal: 'Healing', extraWildcard: 'Wildcard Slot',
     extraMilitary: 'Military Slot', extraEconomic: 'Economic Slot', extraDiplomatic: 'Diplomatic Slot',
@@ -136,17 +149,33 @@ export function openCityPanel(app: GameApp, cityId: number): void {
   if (!city) return;
   const m = modal(city.name, { wide: true, className: 'city-modal' });
   let tab: 'units' | 'buildings' | 'districts' | 'wonders' | 'projects' | 'queue' = 'units';
-  let buyMode: 'gold' | 'faith' = 'gold';
+  let showUnavailableUnits = false;
 
   const render = () => {
     const live = getCity(state, cityId);
     if (!live) { m.close(); return; }
     const civ = getCiv(state, live.owner);
     if (!civ) { m.close(); return; }
-    const st = cityStats(state, live);
+    const pageScroll = m.body.scrollTop;
+    const detailsScroll = m.body.querySelector('.city-overview')?.scrollTop ?? 0;
+    const productionScroll = m.body.querySelector(`[data-city-tab="${tab}"]`)?.scrollTop ?? 0;
     m.setTitle(`${live.name}${live.isCapital ? ' 👑' : ''}`);
     clear(m.body);
 
+    const tabs = tabBar([
+      { id: 'queue', label: `Queue (${live.production.length})`, iconText: '📋' },
+      { id: 'units', label: 'Units', iconText: '⚔️' },
+      { id: 'buildings', label: 'Buildings', iconText: '🏢' },
+      { id: 'districts', label: 'Districts', iconText: '🏙️' },
+      { id: 'wonders', label: 'Wonders', iconText: '🏛️' },
+      { id: 'projects', label: 'Projects', iconText: '🛠️' },
+    ], tab, (id) => { tab = id as typeof tab; render(); });
+
+    const overview = el('aside', { className: 'city-overview', attrs: { 'aria-label': 'City details' } });
+    const production = el('section', { className: 'city-production', attrs: { 'aria-label': 'City production' } }, tabs);
+    m.body.append(el('div', { className: 'city-layout' }, overview, production));
+
+    const st = cityStats(state, live);
     const head = el('div', { className: 'city-head' },
       el('div', { className: 'city-badge', style: { '--civ-color': civ.color } },
         el('span', { className: 'city-badge-icon', text: '🏙️' }),
@@ -158,7 +187,7 @@ export function openCityPanel(app: GameApp, cityId: number): void {
           span('muted', ` · founded turn ${live.foundedTurn}`),
           live.religion !== null ? el('span', { className: 'pill religion-pill', text: religionById(state, live.religion)?.name ?? 'Religion' }) : null,
         ),
-        el('div', { className: 'city-head-line small muted', text: `${live.focus} focus · ${st.workedTiles.length} worked tiles · ${st.districtCount} ${st.districtCount === 1 ? 'district' : 'districts'}` }),
+        el('div', { className: 'city-head-line small muted', text: `${live.focus} focus · ${Math.max(0, st.workedTiles.length - 1)} Citizens working tiles · ${st.districtCount} ${st.districtCount === 1 ? 'district' : 'districts'}` }),
       ),
       el('div', { className: 'city-hp' },
         el('div', { className: 'small muted', text: `HP ${Math.round(live.hp)} · Defense ${cityDefenseStrength(state, live)}${cityIsBesieged(state, live) ? ' · Besieged (no healing)' : ''}` }),
@@ -181,9 +210,19 @@ export function openCityPanel(app: GameApp, cityId: number): void {
     const statsRow = el('div', { className: 'city-stats-row' },
       statBox('Population', `${live.pop}`, `Growth in ${st.turnsToGrow > 0 ? `${st.turnsToGrow} turns` : '—'}`, bar(live.food, st.growthNeeded, 'bar bar-sm', '#9bd36a')),
       statBox('Housing', `${st.housing}`, live.pop >= st.housing ? 'Growth capped' : live.pop >= st.housing - 1 ? 'Growth slowed' : 'Comfortable', bar(live.pop, st.housing, 'bar bar-sm', '#63c6e8')),
-      statBox('Amenities', `${st.amenities}`, `Needs ${st.amenitiesNeeded}`, bar(st.amenities, Math.max(1, st.amenitiesNeeded), 'bar bar-sm', '#c98ce8')),
-      statBox('Production', `${fmt(st.yields.production, 1)}`, `${st.buildings.length} ${st.buildings.length === 1 ? 'building' : 'buildings'}`, null),
+      statBox('Amenities', `${st.amenities}`, `Needs ${st.amenitiesNeeded}${live.warWearinessAmenities ? ` · −${live.warWearinessAmenities} War Weariness` : ''}`, bar(st.amenities, Math.max(1, st.amenitiesNeeded), 'bar bar-sm', '#c98ce8')),
+      ...(gameHasExpansion(state, 'riseAndFall') ? [statBox('Loyalty', `${Math.round(st.loyalty)}`, `${signed(st.loyaltyPerTurn, 1)}/turn${live.occupiedBy !== undefined ? ' · Occupied' : ''}`, bar(st.loyalty, 100, 'bar bar-sm', '#e6b450'))] : []),
     );
+    if ((live.powerDemand ?? 0) > 0 || (live.powerSupplied ?? 0) > 0) {
+      const demand = live.powerDemand ?? 0;
+      const supply = live.powerSupplied ?? 0;
+      const sources = live.powerSources ?? { renewable: 0, cardiff: 0, fuelPlant: 0, government: 0 };
+      const burned = live.powerFuelUsed ?? { coal: 0, oil: 0, uranium: 0 };
+      const fuelText = [`Coal ${fmt(burned.coal)}`, `Oil ${fmt(burned.oil)}`, `Uranium ${fmt(burned.uranium)}`].join(', ');
+      const status = `${demand === 0 ? 'No demand' : live.powered ? 'Powered' : 'Unpowered'} · renewable ${fmt(sources.renewable)}, Cardiff ${fmt(sources.cardiff)}, government ${fmt(sources.government)}, plants ${fmt(sources.fuelPlant)} Power · burned this turn: ${fuelText}`;
+      statsRow.append(statBox('Power', `${fmt(supply)} / ${fmt(demand)}`, status,
+        bar(Math.min(supply, demand), Math.max(1, demand), 'bar bar-sm', live.powered ? '#f0d76d' : '#e58a72')));
+    }
 
     const focusRow = el('div', { className: 'focus-row' },
       span('small muted', 'Focus'),
@@ -195,92 +234,267 @@ export function openCityPanel(app: GameApp, cityId: number): void {
       ),
     );
 
-    const queueBox = el('div', { className: 'city-queue' });
-    if (live.production.length === 0) {
-      queueBox.append(el('div', { className: 'empty-state' }, icon('🏗️'), span('', 'Nothing is being produced. Choose something below.')));
-    } else {
-      live.production.forEach((item, idx) => {
-        const cost = productionCost(state, live, item);
-        const per = productionPerTurn(state, live, item);
-        const row = el('div', { className: `queue-row ${idx === 0 ? 'current' : ''}` },
-          el('div', { className: 'queue-icon', text: productionIcon(item) }),
+    const workedSet = new Set(st.workedTiles);
+    const lockSet = new Set(live.workedTileLocks ?? []);
+    const citizenTiles = hexSpiral(live.q, live.r, 3).slice(1)
+      .map(({ q, r }) => getTile(state, q, r))
+      .filter((tile) => tile !== undefined)
+      .filter((tile) => tile.owner === live.owner && tileCanBeWorkedByCiv(tile, civ))
+      .sort((a, b) => hexDistance(a.q, a.r, live.q, live.r) - hexDistance(b.q, b.r, live.q, live.r) || a.q - b.q || a.r - b.r);
+    const citizenBox = el('div', { className: 'city-queue' },
+      el('strong', { text: 'Citizen tile assignments' }),
+      el('div', { className: 'small muted', text: 'Click an eligible tile to lock or unlock its assignment. A locked tile takes priority over automatic selection.' }),
+      el('div', { className: 'focus-row' }, ...citizenTiles.map((tile) => {
+        const key = `${tile.q},${tile.r}`;
+        const locked = lockSet.has(key);
+        const worked = workedSet.has(key);
+        const label = tile.resource ?? tile.feature ?? tile.improvement ?? tile.terrain;
+        return el('button', {
+          className: `chip ${locked ? 'active' : ''}`,
+          title: `${label} at ${key}${worked ? ' · currently worked' : ''}${locked ? ' · locked' : ''}`,
+          onclick: () => {
+            const result = setCityTileLockAction(state, cityId, tile.q, tile.r, !locked);
+            if (!result.ok) toast(result.reason ?? 'Cannot change this Citizen assignment.', 'bad');
+            else { app.refresh(); render(); }
+          },
+        }, `${worked ? '👤 ' : ''}${label} ${key}${locked ? ' 🔒' : ''}`);
+      })),
+    );
+    const specialistNames: Partial<Record<DistrictType, string>> = {
+      campus: 'Scientists', holySite: 'Priests', encampment: 'Commanders', harbor: 'Captains',
+      commercialHub: 'Merchants', theaterSquare: 'Artists', industrialZone: 'Engineers',
+    };
+    const assignedSpecialists = Object.values(st.specialists).reduce((sum, value) => sum + (value ?? 0), 0);
+    const activeLockedTileCount = citizenTiles.filter((tile) => lockSet.has(`${tile.q},${tile.r}`)).length;
+    const specialistBox = el('div', { className: 'city-queue' },
+      el('strong', { text: 'District specialists' }),
+      el('div', { className: 'small muted', text: 'Each assigned specialist replaces one tile-working Citizen and consumes 2 Food per turn like any other Citizen.' }),
+      ...Object.entries(st.specialistSlots).filter(([, slots]) => (slots ?? 0) > 0).map(([district, slots]) => {
+        const type = district as DistrictType;
+        const count = st.specialists[type] ?? 0;
+        const yieldText = Object.entries(citySpecialistYields(state, live, type, 1))
+          .filter(([, value]) => value > 0)
+          .map(([yieldType, value]) => `+${fmt(value, 1)} ${yieldType}`)
+          .join(' · ');
+        const row = el('div', { className: 'queue-row' },
           el('div', { className: 'queue-main' },
-            el('div', { className: 'queue-title' },
-              el('strong', { text: itemName(item) }),
-              idx === 0 ? el('span', { className: 'pill pill-blue', text: `${per > 0 ? Math.ceil((cost - item.progress) / per) : '∞'} turns` }) : null,
-            ),
-            bar(item.progress, cost, 'bar bar-sm', '#e0a35c'),
-            el('div', { className: 'small muted', text: `${fmt(item.progress)} / ${fmt(cost)} production${item.q !== undefined ? ` · ${item.q},${item.r}` : ''}` }),
+            el('strong', { text: `${specialistNames[type] ?? type}: ${count}/${slots}` }),
+            el('div', { className: 'small muted', text: `Per specialist: ${yieldText}` }),
           ),
           el('div', { className: 'queue-actions' },
-            idx > 0 ? el('button', { className: 'icon-btn small', text: '↑', title: 'Move up', onclick: () => { moveProductionAction(state, cityId, idx, -1); app.refresh(); render(); } }) : null,
-            idx < live.production.length - 1 ? el('button', { className: 'icon-btn small', text: '↓', title: 'Move down', onclick: () => { moveProductionAction(state, cityId, idx, 1); app.refresh(); render(); } }) : null,
-            el('button', { className: 'icon-btn small danger', text: '✕', title: 'Cancel', onclick: () => { cancelProductionAction(state, cityId, idx); app.refresh(); render(); } }),
+            el('button', {
+              className: 'icon-btn small', text: '−', title: 'Remove specialist', disabled: count <= 0,
+              onclick: () => { setCitySpecialistsAction(state, cityId, type, count - 1); app.refresh(); render(); },
+            }),
+            el('button', {
+              className: 'icon-btn small', text: '+', title: 'Assign specialist',
+              disabled: count >= (slots ?? 0) || assignedSpecialists + activeLockedTileCount >= live.pop,
+              onclick: () => {
+                const result = setCitySpecialistsAction(state, cityId, type, count + 1);
+                if (!result.ok) toast(result.reason ?? 'Cannot assign specialist.', 'bad');
+                else { app.refresh(); render(); }
+              },
+            }),
           ),
         );
-        queueBox.append(row);
-      });
-    }
-
-    const tabs = tabBar([
-      { id: 'queue', label: 'Queue', iconText: '📋' },
-      { id: 'units', label: 'Units', iconText: '⚔️' },
-      { id: 'buildings', label: 'Buildings', iconText: '🏢' },
-      { id: 'districts', label: 'Districts', iconText: '🏙️' },
-      { id: 'wonders', label: 'Wonders', iconText: '🏛️' },
-      { id: 'projects', label: 'Projects', iconText: '🛠️' },
-    ], tab, (id) => { tab = id as typeof tab; render(); });
-
-    const optionsBox = el('div', { className: 'options-list' });
-    if (tab === 'queue') {
-      optionsBox.append(el('div', { className: 'queue-help' },
-        el('h3', { text: 'Production Queue' }),
-        el('p', { className: 'muted small', text: 'Add items from the other tabs. The city works on the first item, then continues down the queue.' }),
-        el('div', { className: 'quick-links' },
-          button('⚔️ Units', 'btn btn-ghost btn-sm', () => { tab = 'units'; render(); }),
-          button('🏢 Buildings', 'btn btn-ghost btn-sm', () => { tab = 'buildings'; render(); }),
-          button('🏙️ Districts', 'btn btn-ghost btn-sm', () => { tab = 'districts'; render(); }),
-          button('🏛️ Wonders', 'btn btn-ghost btn-sm', () => { tab = 'wonders'; render(); }),
-        ),
-        el('h3', { className: 'mt', text: 'City Details' }),
+        return row;
+      }),
+      Object.keys(st.specialistSlots).length === 0 ? el('div', { className: 'small muted', text: 'Build a building in a specialty district to unlock specialist slots.' }) : null,
+    );
+    const cityDistricts = state.tiles.filter((tile) => tile.cityId === live.id && tile.district);
+    const aircraftCapacity = cityDistricts.filter((tile) => tile.district?.type === 'aerodrome' &&
+      tile.district.complete && !tile.district.pillaged).reduce((sum, tile) => sum +
+        (DISTRICT_BY_ID.aerodrome?.aircraftCapacity ?? 2) + (tile.district?.buildings ?? [])
+          .filter((id) => !tile.district?.pillagedBuildings?.includes(id))
+          .reduce((buildingSlots, id) => buildingSlots + (BUILDING_BY_ID[id]?.aircraftSlots ?? 0), 0), 0);
+    const current = live.production[0];
+    const buyTiles = button('Buy Tiles on Map', 'btn btn-gold btn-sm', () => { m.close(); app.enterTilePurchase(cityId); });
+    overview.append(
+      el('div', { className: 'city-overview-summary' }, head, yieldsRow, statsRow,
+        current ? detailLine('Producing', itemName(current)) : null,
+        buyTiles,
+      ),
+      el('div', { className: 'city-management' },
         el('div', { className: 'detail-list' },
           detailLine('Buildings', st.buildings.map((b) => BUILDING_BY_ID[b]?.name ?? b).join(', ') || 'None'),
-          detailLine('Districts', state.tiles.filter((t) => t.cityId === live.id && t.district).map((t) => DISTRICT_BY_ID[t.district!.type]?.name ?? t.district!.type).join(', ') || 'None'),
+          aircraftCapacity > 0 ? detailLine('Aircraft capacity', `${aircraftCapacity} slots`) : null,
+          detailLine('Districts', cityDistricts.map((tile) => DISTRICT_BY_ID[tile.district!.type]?.name ?? tile.district!.type).join(', ') || 'None'),
           detailLine('Religion', live.religion !== null ? religionById(state, live.religion)?.name ?? '—' : 'None'),
           detailLine('Maintenance', `${fmt(st.maintenance, 1)} Gold/turn`),
           detailLine('Tourism', `${fmt(st.tourism, 1)}/turn`),
         ),
-      ));
-    } else if (tab === 'units') {
+        focusRow, citizenBox, specialistBox,
+      ),
+    );
+
+    if (tab === 'queue') {
+      const queueBox = el('div', { className: 'city-queue', dataset: { cityTab: tab } });
+      queueBox.append(el('div', { className: 'small muted queue-capacity', text: `Production queue: ${live.production.length}/8` }));
+      if (live.production.length === 0) {
+        queueBox.append(el('div', { className: 'empty-state' }, icon('🏗️'), span('', 'Nothing is being produced. Choose an item from a production tab.')));
+      } else {
+        live.production.forEach((item, idx) => {
+          const cost = productionCost(state, live, item);
+          const per = productionPerTurn(state, live, item);
+          const row = el('div', { className: `queue-row ${idx === 0 ? 'current' : ''}` },
+            el('div', { className: 'queue-icon' }, iconGlyph(productionIcon(item))),
+            el('div', { className: 'queue-main' },
+              el('div', { className: 'queue-title' },
+                el('strong', { text: itemName(item) }),
+                idx === 0 ? el('span', { className: 'pill pill-blue', text: `${per > 0 ? Math.ceil((cost - item.progress) / per) : '∞'} turns` }) : null,
+              ),
+              bar(item.progress, cost, 'bar bar-sm', '#e0a35c'),
+              el('div', { className: 'small muted', text: `${fmt(item.progress)} / ${fmt(cost)} production${item.q !== undefined ? ` · ${item.q},${item.r}` : ''}` }),
+            ),
+            el('div', { className: 'queue-actions' },
+              idx > 0 ? el('button', { className: 'icon-btn small', text: '↑', title: 'Move up', onclick: () => { moveProductionAction(state, cityId, idx, -1); app.refresh(); render(); } }) : null,
+              idx < live.production.length - 1 ? el('button', { className: 'icon-btn small', text: '↓', title: 'Move down', onclick: () => { moveProductionAction(state, cityId, idx, 1); app.refresh(); render(); } }) : null,
+              el('button', { className: 'icon-btn small danger', text: '✕', title: 'Cancel', onclick: () => { cancelProductionAction(state, cityId, idx); app.refresh(); render(); } }),
+            ),
+          );
+          queueBox.append(row);
+        });
+      }
+      production.append(queueBox);
+      queueBox.scrollTop = productionScroll;
+      overview.scrollTop = detailsScroll;
+      m.body.scrollTop = pageScroll;
+      return;
+    }
+
+    const optionsBox = el('div', { className: 'options-list', dataset: { cityTab: tab } });
+    if (tab === 'units') {
+      const unavailable = document.createDocumentFragment();
+      const addUnitOption = (option: OptionRowOpts) => {
+        const actionable = !option.disabled || option.buy?.disabled === false || option.buyExtra?.disabled === false;
+        if (actionable) optionsBox.append(optionRow(option));
+        else if (showUnavailableUnits) unavailable.append(optionRow(option));
+      };
       const units = availableUnitsForCiv(state, civ);
       for (const u of units) {
         const item: ProductionItem = { kind: 'unit', id: u.id, progress: 0 };
         const cost = productionCost(state, live, item);
         const per = productionPerTurn(state, live, item);
-        const blocker = unitBlocker(civ, live, u.id, state);
+        const blocker = unitBuildBlocker(state, civ, u, live);
+        const spawnBlocked = u.class !== 'spy' && !findUnitSpawnTile(state, civ.id, u.id, live.q, live.r);
         const queueBlocker = productionQueueBlockerReason(state, live, item, true) ?? blocker;
         const goldCost = purchaseCostGold(state, live, item);
-        optionsBox.append(optionRow({
+        const faithCost = purchaseCostFaith(state, live, item);
+        const faithAvailable = !!u.faithCost || faithUnitPurchaseAvailable(state, live, u.id);
+        const faithBuyBlocked = !!blocker || spawnBlocked;
+        const faithPurchase = faithAvailable ? {
+          label: `🕊️ ${fmt(faithCost)}`,
+          title: blocker ?? (spawnBlocked ? 'No legal tile is available to place this unit.' : 'Buy with Faith'),
+          disabled: faithBuyBlocked || civ.faith < faithCost,
+          onClick: () => {
+            const buy = (apostlePromotion?: string, bonusApostlePromotion?: string) => {
+              const result = buyFaithAction(state, cityId, u.id, apostlePromotion, bonusApostlePromotion);
+              if (!result.ok) toast(result.reason ?? 'Purchase failed.', 'bad');
+              app.refresh(); render();
+            };
+            if (u.id === 'apostle') {
+              const chooser = el('div', { className: 'queue-help' },
+                el('strong', { text: hasGovernorPromotion(state, live.id, 'moksha', 'patronSaint')
+                  ? 'Choose two Apostle promotions before purchasing:' : 'Choose an Apostle promotion before purchasing:' }));
+              const options = apostlePromotionOptions(state, civ.id);
+              for (const id of options) {
+                const promotion = PROMOTION_BY_ID[id];
+                if (!promotion) continue;
+                chooser.append(el('div', { className: 'option-row' },
+                  el('div', { className: 'option-icon', text: '✝️' }),
+                  el('div', { className: 'option-main' }, el('strong', { text: promotion.name }), el('div', { className: 'small muted', text: promotion.desc })),
+                  button(hasGovernorPromotion(state, live.id, 'moksha', 'patronSaint') ? 'Choose First' : 'Choose & Buy', 'btn btn-sm btn-primary', () => {
+                    if (!hasGovernorPromotion(state, live.id, 'moksha', 'patronSaint')) { chooser.remove(); buy(id); return; }
+                    chooser.replaceChildren(el('strong', { text: `Choose the second promotion (first: ${promotion.name}):` }));
+                    for (const secondId of apostlePromotionOptions(state, civ.id, [id])) {
+                      const second = PROMOTION_BY_ID[secondId];
+                      if (!second) continue;
+                      chooser.append(el('div', { className: 'option-row' },
+                        el('div', { className: 'option-icon', text: '✝️' }),
+                        el('div', { className: 'option-main' }, el('strong', { text: second.name }), el('div', { className: 'small muted', text: second.desc })),
+                        button('Choose & Buy', 'btn btn-sm btn-primary', () => { chooser.remove(); buy(id, secondId); }),
+                      ));
+                    }
+                  }),
+                ));
+              }
+              optionsBox.append(chooser);
+            } else buy();
+          },
+        } : undefined;
+        const goldPurchase = !u.faithCost && u.class !== 'spy' ? {
+          label: `🪙 ${fmt(goldCost)}`,
+          title: blocker ?? (spawnBlocked ? 'No legal tile is available to place this unit.' : civ.gold < goldCost ? 'Not enough Gold.' : 'Buy with Gold'),
+          disabled: !!blocker || spawnBlocked || civ.gold < goldCost,
+          onClick: () => {
+            const result = buyGoldAction(state, cityId, 'unit', u.id);
+            if (!result.ok) toast(result.reason ?? 'Purchase failed.', 'bad');
+            app.refresh(); render();
+          },
+        } : undefined;
+        addUnitOption({
           iconText: unitIcon(u.id, u.class),
           title: u.name,
-          subtitle: `${u.class} · ${u.era}${u.strength ? ` · ${u.strength} STR` : ''}${u.rangedStrength ? ` · ${u.rangedStrength} RNG` : ''}${u.movement ? ` · ${u.movement} MOV` : ''}`,
+          subtitle: `${u.class === 'missionary' ? 'religious' : u.class} · ${u.era}${u.strength ? ` · ${u.strength} STR` : ''}${u.religiousStrength ? ` · ${u.religiousStrength} Religious Strength` : ''}${u.rangedStrength ? ` · ${u.rangedStrength} RNG` : ''}${u.bombardStrength ? ` · ${u.bombardStrength} BOMB` : ''}${u.movement ? ` · ${u.movement} MOV` : ''}`,
           desc: u.desc ?? '',
           cost,
           turns: per > 0 ? Math.ceil(cost / per) : 999,
           disabled: !!queueBlocker,
           reason: queueBlocker ?? undefined,
           onQueue: () => { queueWithFeedback(app, state, cityId, item); app.refresh(); render(); },
-          buy: civ.gold >= goldCost && !blocker ? {
-            label: `🪙 ${fmt(goldCost)}`,
-            title: 'Buy with Gold',
-            onClick: () => {
-              const r = buyGoldAction(state, cityId, 'unit', u.id);
-              if (!r.ok) toast(r.reason ?? 'Purchase failed.', 'bad');
-              app.refresh(); render();
-            },
-          } : undefined,
-        }));
+          buy: u.faithCost ? faithPurchase : goldPurchase,
+          buyExtra: u.faithCost ? undefined : faithPurchase,
+        });
+        if ((u.strength || u.rangedStrength || u.bombardStrength) && u.id !== 'giantDeathRobot') {
+          for (const size of [2, 3] as const) {
+            const formationItem: ProductionItem = { kind: 'unit', id: u.id, progress: 0, formationSize: size };
+            const formationCost = productionCost(state, live, formationItem);
+            const formationBlocker = productionQueueBlockerReason(state, live, formationItem, true);
+            const formationPerTurn = productionPerTurn(state, live, formationItem);
+            const formationBuyBlocker = formationProductionBlocker(state, live, u, size) ??
+              unitBuildBlocker(state, civ, u, live, false, size);
+            const formationGoldCost = purchaseCostGold(state, live, formationItem);
+            const naval = u.domain === 'sea';
+            const formationName = size === 2 ? (naval ? 'Fleet' : 'Corps') : (naval ? 'Armada' : 'Army');
+            addUnitOption({
+              iconText: unitIcon(u.id, u.class),
+              title: `${formationName}: ${u.name}`,
+              subtitle: `${size} units · ${u.era}${u.strength ? ` · ${u.strength + (size === 2 ? 10 : 17) + (civ.civ === 'zulu' && civ.leader === 'Shaka' ? 5 : 0)} STR` : ''}`,
+              desc: `Train directly as a ${formationName}. Requires ${naval ? 'a Seaport' : civ.civ === 'zulu' && civ.leader === 'Shaka' ? 'an Ikanda or Military Academy' : 'a Military Academy'} and the matching Civic.`,
+              cost: formationCost,
+              turns: formationPerTurn > 0 ? Math.ceil(formationCost / formationPerTurn) : 999,
+              disabled: !!formationBlocker,
+              reason: formationBlocker ?? undefined,
+              onQueue: () => { queueWithFeedback(app, state, cityId, formationItem); app.refresh(); render(); },
+              buy: {
+                label: `🪙 ${fmt(formationGoldCost)}`,
+                title: formationBuyBlocker ?? (spawnBlocked ? 'No legal tile is available to place this formation.' : civ.gold < formationGoldCost ? 'Not enough Gold.' : 'Buy formation with Gold'),
+                disabled: !!formationBuyBlocker || spawnBlocked || civ.gold < formationGoldCost,
+                onClick: () => {
+                  const result = buyGoldAction(state, cityId, 'unit', u.id, size);
+                  if (!result.ok) toast(result.reason ?? 'Purchase failed.', 'bad');
+                  app.refresh(); render();
+                },
+              },
+            });
+          }
+        }
       }
+      if (!optionsBox.childElementCount && !unavailable.childElementCount) {
+        optionsBox.append(el('div', { className: 'empty-state', text: 'No units can be trained or purchased in this city right now.' }));
+      }
+      optionsBox.prepend(el('label', { className: 'checkbox-field small' },
+        el('input', {
+          attrs: { type: 'checkbox', checked: showUnavailableUnits },
+          onchange: (event) => {
+            showUnavailableUnits = (event.currentTarget as HTMLInputElement).checked;
+            render();
+            m.body.querySelector<HTMLInputElement>('.checkbox-field input')?.focus({ preventScroll: true });
+          },
+        }),
+        span('', 'Show unavailable units'),
+      ));
+      optionsBox.append(unavailable);
     } else if (tab === 'buildings') {
       const buildings = availableBuildingsForCity(state, live);
       if (buildings.length === 0) optionsBox.append(el('div', { className: 'empty-state', text: 'No buildings are available yet. Research more technologies and build districts.' }));
@@ -289,6 +503,7 @@ export function openCityPanel(app: GameApp, cityId: number): void {
         const cost = productionCost(state, live, item);
         const per = productionPerTurn(state, live, item);
         const goldCost = purchaseCostGold(state, live, item);
+        const faithCost = purchaseCostFaith(state, live, item);
         const queueBlocker = productionQueueBlockerReason(state, live, item, true);
         optionsBox.append(optionRow({
           iconText: buildingIcon(b.id),
@@ -300,7 +515,16 @@ export function openCityPanel(app: GameApp, cityId: number): void {
           disabled: !!queueBlocker,
           reason: queueBlocker ?? undefined,
           onQueue: () => { queueWithFeedback(app, state, cityId, item); app.refresh(); render(); },
-          buy: civ.gold >= goldCost ? {
+          buy: faithBuildingPurchaseAvailable(state, live, b.id) ? {
+            label: `🕊️ ${fmt(faithCost)}`,
+            title: 'Buy with Faith',
+            disabled: civ.faith < faithCost,
+            onClick: () => {
+              const r = buyFaithAction(state, cityId, b.id);
+              if (!r.ok) toast(r.reason ?? 'Purchase failed.', 'bad');
+              app.refresh(); render();
+            },
+          } : !b.faithOnlyPurchase && b.id !== 'floodBarrier' && civ.gold >= goldCost ? {
             label: `🪙 ${fmt(goldCost)}`,
             title: 'Buy with Gold',
             onClick: () => {
@@ -313,16 +537,23 @@ export function openCityPanel(app: GameApp, cityId: number): void {
       }
     } else if (tab === 'districts') {
       const types = availableDistrictsForCity(state, live);
-      const limitReached = districtCountForCity(state, live) >= maxDistricts(state, live);
-      optionsBox.append(el('div', { className: 'small muted mb', text: `Districts: ${districtCountForCity(state, live)} / ${maxDistricts(state, live)} (limit grows with population). Special districts such as Aqueducts and Neighborhoods do not count.` }));
+      optionsBox.append(el('div', { className: 'small muted mb', text: `Specialty Districts: ${districtCountForCity(state, live)} / ${maxDistricts(state, live)} (limit grows with population).` }));
       for (const type of types) {
         const d = DISTRICT_BY_ID[type];
         const item: ProductionItem = { kind: 'district', id: type, progress: 0 };
         const cost = productionCost(state, live, item);
         const per = productionPerTurn(state, live, item);
-        const special = type === 'aqueduct' || type === 'neighborhood';
-        const queueBlocker = productionQueueBlockerReason(state, live, item, true);
-        const blocked = !!queueBlocker || (limitReached && !special);
+        const queuedDistrict = live.production.find((order) => order.kind === 'district' && order.id === type);
+        const queueBlocker = productionQueueBlockerReason(state, live, queuedDistrict ?? item, true);
+        const blocked = !!queueBlocker;
+        const canBuyFaith = faithDistrictPurchaseAvailable(state, live);
+        const canBuyGold = goldDistrictPurchaseAvailable(state, live);
+        const faithCost = purchaseCostFaith(state, live, queuedDistrict ?? item);
+        const goldCost = purchaseCostGold(state, live, queuedDistrict ?? item);
+        const legalSite = queuedDistrict ? undefined : state.tiles.find((tile) => districtPlacementValid(state, live, tile, type));
+        const hasLegalSite = !!queuedDistrict || !!legalSite;
+        const buyItem = queuedDistrict ?? { ...item, ...(legalSite ? { q: legalSite.q, r: legalSite.r } : {}) };
+        const purchaseBlocker = hasLegalSite ? productionBlockerReason(state, live, buyItem) : null;
         optionsBox.append(optionRow({
           iconText: DISTRICT_ICON[type],
           title: d.name,
@@ -331,12 +562,56 @@ export function openCityPanel(app: GameApp, cityId: number): void {
           cost,
           turns: per > 0 ? Math.ceil(cost / per) : 999,
           disabled: blocked,
-          reason: queueBlocker ?? (blocked ? 'District limit reached. Grow the city to unlock more districts.' : undefined),
+          reason: queueBlocker ?? undefined,
           onQueue: () => {
             app.enterPlacement({ kind: 'district', id: type, cityId });
             m.close();
           },
           queueLabel: 'Place…',
+          buy: canBuyGold ? {
+            label: `🪙 ${fmt(goldCost)}`,
+            title: 'Purchase this District with Gold (Contractor)',
+            disabled: !hasLegalSite || !!purchaseBlocker || civ.gold < goldCost,
+            onClick: () => {
+              if (queuedDistrict) {
+                const r = buyGoldDistrictAction(state, cityId, type);
+                if (!r.ok) toast(r.reason ?? 'Purchase failed.', 'bad');
+                app.refresh(); render();
+              } else {
+                app.enterPlacement({ kind: 'district', id: type, cityId, payWithGold: true });
+                m.close();
+              }
+            },
+          } : canBuyFaith ? {
+            label: `🕊️ ${fmt(faithCost)}`,
+            title: 'Purchase this District with Faith (Divine Architect)',
+            disabled: !hasLegalSite || !!purchaseBlocker || civ.faith < faithCost,
+            onClick: () => {
+              if (queuedDistrict) {
+                const r = buyFaithDistrictAction(state, cityId, type);
+                if (!r.ok) toast(r.reason ?? 'Purchase failed.', 'bad');
+                app.refresh(); render();
+              } else {
+                app.enterPlacement({ kind: 'district', id: type, cityId, payWithFaith: true });
+                m.close();
+              }
+            },
+          } : undefined,
+          buyExtra: canBuyGold && canBuyFaith ? {
+            label: `🕊️ ${fmt(faithCost)}`,
+            title: 'Purchase this District with Faith (Divine Architect)',
+            disabled: !hasLegalSite || !!purchaseBlocker || civ.faith < faithCost,
+            onClick: () => {
+              if (queuedDistrict) {
+                const r = buyFaithDistrictAction(state, cityId, type);
+                if (!r.ok) toast(r.reason ?? 'Purchase failed.', 'bad');
+                app.refresh(); render();
+              } else {
+                app.enterPlacement({ kind: 'district', id: type, cityId, payWithFaith: true });
+                m.close();
+              }
+            },
+          } : undefined,
         }));
       }
     } else if (tab === 'wonders') {
@@ -385,7 +660,10 @@ export function openCityPanel(app: GameApp, cityId: number): void {
       }
     }
 
-    m.body.append(head, yieldsRow, statsRow, focusRow, queueBox, tabs, optionsBox);
+    production.append(optionsBox);
+    optionsBox.scrollTop = productionScroll;
+    overview.scrollTop = detailsScroll;
+    m.body.scrollTop = pageScroll;
   };
 
   render();
@@ -423,12 +701,13 @@ interface OptionRowOpts {
   reason?: string;
   onQueue?: () => void;
   queueLabel?: string;
-  buy?: { label: string; title: string; onClick: () => void };
+  buy?: { label: string; title: string; onClick: () => void; disabled?: boolean };
+  buyExtra?: { label: string; title: string; onClick: () => void; disabled?: boolean };
 }
 
 function optionRow(o: OptionRowOpts): HTMLElement {
   return el('div', { className: `option-row ${o.disabled ? 'disabled' : ''}` },
-    el('div', { className: 'option-icon', text: o.iconText }),
+    el('div', { className: 'option-icon' }, iconGlyph(o.iconText)),
     el('div', { className: 'option-main' },
       el('div', { className: 'option-title' }, el('strong', { text: o.title }), el('span', { className: 'option-cost', text: `⚙️ ${fmt(o.cost)} · ${o.turns >= 999 ? '—' : o.turns}t` })),
       el('div', { className: 'option-subtitle', text: o.subtitle }),
@@ -436,7 +715,8 @@ function optionRow(o: OptionRowOpts): HTMLElement {
       o.reason ? el('div', { className: 'option-reason small', text: o.reason }) : null,
     ),
     el('div', { className: 'option-actions' },
-      o.buy ? button(o.buy.label, 'btn btn-gold btn-sm', o.buy.onClick, { title: o.buy.title }) : null,
+      o.buy ? button(o.buy.label, 'btn btn-gold btn-sm', o.buy.onClick, { title: o.buy.title, disabled: o.buy.disabled }) : null,
+      o.buyExtra ? button(o.buyExtra.label, 'btn btn-gold btn-sm', o.buyExtra.onClick, { title: o.buyExtra.title, disabled: o.buyExtra.disabled }) : null,
       o.onQueue ? button(o.queueLabel ?? 'Queue', 'btn btn-primary btn-sm', o.onQueue, { disabled: o.disabled }) : null,
     ),
   );
@@ -532,20 +812,6 @@ function civicNameOrId(id: string): string {
   return CIVIC_BY_ID[id]?.name ?? id;
 }
 
-function unitBlocker(civ: Civ, city: City, unitId: string, state: GameState): string | null {
-  const def = UNIT_BY_ID[unitId];
-  if (!def) return 'Unknown unit.';
-  if (def.uniqueTo && def.uniqueTo !== civ.civ) return 'Unique to another civilization.';
-  if (def.resource) {
-    const has = state.tiles.some((t) => t.owner === civ.id && t.resource === def.resource && t.improvement);
-    if (!has) return `Requires improved ${RESOURCE_BY_ID[def.resource]?.name ?? def.resource}.`;
-  }
-  if (def.district && !state.tiles.some((t) => t.cityId === city.id && t.district?.complete && t.district.type === def.district)) {
-    return `Requires a ${DISTRICT_BY_ID[def.district]?.name ?? def.district}.`;
-  }
-  return null;
-}
-
 function wonderAvailableFor(state: GameState, civ: Civ, id: string): boolean {
   const w = WONDER_BY_ID[id];
   if (!w) return false;
@@ -558,121 +824,7 @@ function wonderAvailableFor(state: GameState, civ: Civ, id: string): boolean {
 // Research & civics
 // ---------------------------------------------------------------------------
 
-export function openResearchPanel(app: GameApp): void {
-  const state = app.state;
-  const civ = getCiv(state, state.humanCiv);
-  if (!civ) return;
-  const m = modal('Technology', { wide: true, className: 'tree-modal' });
-  const render = () => {
-    clear(m.body);
-    const available = new Set(availableTechs(civ));
-    const current = civ.researching ? TECH_BY_ID[civ.researching] : undefined;
-    const head = el('div', { className: 'tree-head' },
-      el('div', {},
-        el('h3', { text: current ? `Researching: ${current.name}` : 'Choose a technology' }),
-        current ? progressLine(civ.researchProgress, techCost(state, current.id), `${fmt(civ.researchProgress)} / ${fmt(techCost(state, current.id))} · ${Math.round(researchPercent(civ, current.id))}% per turn`, '#63c6e8') : el('p', { className: 'muted small', text: 'Research drives new units, buildings, districts and wonders.' }),
-      ),
-      el('div', { className: 'tree-yields' },
-        el('span', { className: 'yield-chip', style: { '--yc': '#63c6e8' } }, span('yc-icon', '🧪'), span('yc-val', fmt(civYields(state, civ).science, 1))),
-        el('span', { className: 'small muted', text: 'Science / turn' }),
-      ),
-    );
-    const nodes: TreeNode[] = TECHS.map((t) => ({ id: t.id, era: t.era, prereqs: t.prereqs }));
-    const eraTotal = (era: string) => TECHS.filter((t) => t.era === era).length;
-    const eraKnown = (era: string) => TECHS.filter((t) => t.era === era && civ.techs.includes(t.id)).length;
-    treeBody(m.body, nodes, (n) => {
-      const t = TECH_BY_ID[n.id];
-      const researched = civ.techs.includes(t.id);
-      const isCurrent = civ.researching === t.id;
-      const can = available.has(t.id);
-      const boost = !!civ.boosts[t.id];
-      return el('button', {
-        className: `tech-card ${researched ? 'researched' : isCurrent ? 'current' : can ? 'available' : 'locked'}`,
-        disabled: researched,
-        onclick: () => {
-          if (researched) return;
-          const r = setResearchAction(state, t.id);
-          if (!r.ok) toast(r.reason ?? 'Cannot research that yet.', 'bad');
-          app.refresh(); render();
-        },
-      },
-        el('div', { className: 'tech-top' },
-          el('span', { className: 'tech-name', text: t.name }),
-          researched ? icon('✔️') : isCurrent ? icon('⏳') : icon(can ? '🔬' : '🔒'),
-        ),
-        el('div', { className: 'tech-meta' },
-          span('', `${fmt(techCost(state, t.id))} science`),
-          span('muted', ` · ${eraKnown(t.era)}/${eraTotal(t.era)}`),
-          t.prereqs.length ? span('muted', ` ← ${t.prereqs.map((p) => TECH_BY_ID[p]?.name ?? p).join(', ')}`) : null,
-        ),
-        t.boost ? el('div', { className: `tech-boost ${boost ? 'done' : ''}` },
-          icon(boost ? '⚡' : '💡'),
-          span('', `${boost ? 'Eureka triggered' : 'Eureka'}: ${t.boost.text}`),
-        ) : null,
-      );
-    });
-    m.body.append(head);
-  };
-  render();
-}
-
-export function openCivicsPanel(app: GameApp): void {
-  const state = app.state;
-  const civ = getCiv(state, state.humanCiv);
-  if (!civ) return;
-  const m = modal('Civics', { wide: true, className: 'tree-modal' });
-  const render = () => {
-    clear(m.body);
-    const available = new Set(availableCivics(civ));
-    const current = civ.civic ? CIVIC_BY_ID[civ.civic] : undefined;
-    const head = el('div', { className: 'tree-head' },
-      el('div', {},
-        el('h3', { text: current ? `Developing: ${current.name}` : 'Choose a civic' }),
-        current ? progressLine(civ.civicProgress, civicCost(state, current.id), `${fmt(civ.civicProgress)} / ${fmt(civicCost(state, current.id))} · ${Math.round(civicPercent(civ, current.id))}% per turn`, '#c98ce8') : el('p', { className: 'muted small', text: 'Civics unlock governments, policy cards and new districts.' }),
-      ),
-      el('div', { className: 'tree-yields' },
-        el('span', { className: 'yield-chip', style: { '--yc': '#c98ce8' } }, span('yc-icon', '🎭'), span('yc-val', fmt(civYields(state, civ).culture, 1))),
-        el('span', { className: 'small muted', text: 'Culture / turn' }),
-      ),
-    );
-    const nodes: TreeNode[] = CIVICS.map((c) => ({ id: c.id, era: c.era, prereqs: c.prereqs }));
-    const eraTotal = (era: string) => CIVICS.filter((c) => c.era === era).length;
-    const eraKnown = (era: string) => CIVICS.filter((c) => c.era === era && civ.civics.includes(c.id)).length;
-    treeBody(m.body, nodes, (n) => {
-      const c = CIVIC_BY_ID[n.id];
-      const researched = civ.civics.includes(c.id);
-      const isCurrent = civ.civic === c.id;
-      const can = available.has(c.id);
-      const boost = !!civ.inspirations[c.id];
-      return el('button', {
-        className: `tech-card civic ${researched ? 'researched' : isCurrent ? 'current' : can ? 'available' : 'locked'}`,
-        disabled: researched,
-        onclick: () => {
-          if (researched) return;
-          const r = setCivicAction(state, c.id);
-          if (!r.ok) toast(r.reason ?? 'Cannot develop that yet.', 'bad');
-          app.refresh(); render();
-        },
-      },
-        el('div', { className: 'tech-top' },
-          el('span', { className: 'tech-name', text: c.name }),
-          researched ? icon('✔️') : isCurrent ? icon('⏳') : icon(can ? '🎭' : '🔒'),
-        ),
-        el('div', { className: 'tech-meta' },
-          span('', `${fmt(civicCost(state, c.id))} culture`),
-          span('muted', ` · ${eraKnown(c.era)}/${eraTotal(c.era)}`),
-          c.prereqs.length ? span('muted', ` ← ${c.prereqs.map((p) => CIVIC_BY_ID[p]?.name ?? p).join(', ')}`) : null,
-        ),
-        c.inspiration ? el('div', { className: `tech-boost ${boost ? 'done' : ''}` },
-          icon(boost ? '⚡' : '💡'),
-          span('', `${boost ? 'Inspiration triggered' : 'Inspiration'}: ${c.inspiration.text}`),
-        ) : null,
-      );
-    });
-    m.body.append(head);
-  };
-  render();
-}
+export { openResearchPanel, openCivicsPanel } from './researchTree';
 
 // ---------------------------------------------------------------------------
 // Government & policies
@@ -686,16 +838,20 @@ export function openGovernmentPanel(app: GameApp): void {
   const render = () => {
     clear(m.body);
     const gov = currentGovernment(civ);
-    const slots = policySlots(state, civ);
-    const used = civ.policies.length;
+    const slots = assignedPolicySlots(state, civ);
+    const used = slots.filter(({ policy }) => policy).length;
     const head = el('div', { className: 'gov-head' },
       el('div', { className: 'gov-current' },
         el('div', { className: 'gov-icon', text: '🏛️' }),
         el('div', {},
           el('h3', { text: gov?.name ?? 'No Government' }),
-          el('p', { className: 'muted small', text: gov?.inherent ?? 'Develop the Political Philosophy civic to choose a government.' }),
+          el('p', { className: 'muted small', text: gov ? governmentInherentText(state, gov) : 'Develop the Political Philosophy civic to choose a government.' }),
+          civ.freePolicyChangeAvailable ? el('p', { className: 'small', text: 'A free Government or policy change is available from a recent Civic unlock.' }) : null,
           el('div', { className: 'slot-row' },
-            ...slots.map((s, i) => el('span', { className: `policy-slot ${i < used ? 'filled' : ''}`, title: s }, POLICY_SLOT_ICON[s])),
+            ...slots.map(({ slot, policy }) => el('span', {
+              className: `policy-slot ${policy ? 'filled' : ''}`,
+              title: `${slot} · ${policy?.name ?? 'Empty'}`,
+            }, POLICY_SLOT_ICON[slot])),
           ),
         ),
       ),
@@ -703,13 +859,13 @@ export function openGovernmentPanel(app: GameApp): void {
     );
 
     const govs = el('div', { className: 'gov-list' });
-    for (const g of availableGovernments(civ)) {
+    for (const g of availableGovernments(state, civ)) {
       const active = civ.government === g.id;
       govs.append(el('div', { className: `gov-card ${active ? 'active' : ''}` },
         el('div', {},
           el('strong', { text: g.name }),
           el('div', { className: 'small muted', text: `${eraLabel(g.era)} · ${g.slots.length} slots · ${g.slots.map((s) => POLICY_SLOT_ICON[s]).join(' ')}` }),
-          el('div', { className: 'small', text: g.inherent }),
+          el('div', { className: 'small', text: governmentInherentText(state, g) }),
           g.mods ? el('div', { className: 'small muted', text: modsText(g.mods) }) : null,
         ),
         active ? el('span', { className: 'pill pill-green', text: 'Current' }) : button('Adopt', 'btn btn-sm btn-primary', () => {
@@ -720,8 +876,60 @@ export function openGovernmentPanel(app: GameApp): void {
       ));
     }
 
+    const governorCards = el('div', { className: 'gov-list' });
+    const governorCities = state.cities.filter((city) => city.owner === civ.id ||
+      (getCiv(state, city.owner)?.isCityState && civ.diplomacy[city.owner]?.met));
+    for (const definition of GOVERNORS) {
+      const governor = civ.governors?.find((entry) => entry.id === definition.id);
+      if (!governor) {
+        governorCards.append(el('div', { className: 'gov-card' },
+          el('div', {}, el('strong', { text: definition.name }),
+            el('div', { className: 'small muted', text: 'Base title: ' + definition.basePromotion + ' · establishes in ' + definition.establishmentTurns + ' turns' })),
+          button('Recruit (1 Title)', 'btn btn-sm btn-primary', () => {
+            const r = recruitGovernorAction(state, definition.id);
+            if (!r.ok) toast(r.reason ?? 'Cannot recruit this Governor.', 'bad');
+            app.refresh(); render();
+          }, { disabled: civ.governorTitles < 1 }),
+        ));
+        continue;
+      }
+      const currentCity = state.cities.find((city) => city.id === governor.assignedCityId);
+      const targetCities = governorCities.filter((city) =>
+        city.owner === civ.id || (definition.id === 'amani' && getCiv(state, city.owner)?.isCityState));
+      const citySelect = el('select', { className: 'input' });
+      for (const city of targetCities) {
+        const option = el('option', { text: city.name + (city.owner === civ.id ? '' : ' (City-State)') });
+        option.value = String(city.id);
+        if (city.id === governor.assignedCityId) option.selected = true;
+        citySelect.append(option);
+      }
+      const assignedStatus = currentCity
+        ? 'Assigned to ' + currentCity.name + ((governor.establishmentTurnsRemaining ?? 0) > 0
+          ? ' · establishes in ' + governor.establishmentTurnsRemaining + ' turns' : ' · established')
+        : 'Unassigned';
+      const promotionButtons = availableGovernorPromotions(civ, definition.id).map((promotion) =>
+        button(`Promote: ${promotion.name} (1 Title)`, 'btn btn-sm btn-primary', () => {
+          const r = promoteGovernorAction(state, definition.id, promotion.id);
+          if (!r.ok) toast(r.reason ?? 'Cannot promote this Governor.', 'bad');
+          app.refresh(); render();
+        }, { title: promotion.description }));
+      governorCards.append(el('div', { className: 'gov-card' },
+        el('div', {}, el('strong', { text: definition.name }),
+          el('div', { className: 'small muted', text: assignedStatus + ' · Base title: ' + definition.basePromotion })),
+        el('div', { className: 'menu-buttons' },
+          citySelect,
+          button('Assign', 'btn btn-sm btn-primary', () => {
+            const r = assignGovernorAction(state, definition.id, Number(citySelect.value));
+            if (!r.ok) toast(r.reason ?? 'Cannot assign this Governor.', 'bad');
+            app.refresh(); render();
+          }, { disabled: targetCities.length === 0 || Number(citySelect.value) === governor.assignedCityId }),
+        ),
+        ...promotionButtons,
+      ));
+    }
+
     const policyBox = el('div', { className: 'policy-tree' });
-    const unlocked = unlockedPolicies(civ);
+    const unlocked = unlockedPolicies(state, civ);
     const nodes: TreeNode[] = unlocked.map((p) => ({ id: p.id, era: p.era, prereqs: [] }));
     if (nodes.length === 0) {
       policyBox.append(el('div', { className: 'empty-state', text: 'No policy cards unlocked yet.' }));
@@ -734,7 +942,7 @@ export function openGovernmentPanel(app: GameApp): void {
           el('div', { className: 'policy-main' },
             el('strong', { text: p.name }),
             el('div', { className: 'small', text: p.desc }),
-            el('div', { className: 'small muted', text: `${p.slot} · ${civicNameOrId(p.civic)}` }),
+            el('div', { className: 'small muted', text: `${p.slot} · ${p.darkAgeOnly ? 'Dark Age policy' : p.civic ? civicNameOrId(p.civic) : 'Special policy'}` }),
             el('div', { className: 'small muted', text: modsText(p.mods) }),
           ),
           button(active ? 'Remove' : 'Equip', `btn btn-sm ${active ? 'btn-ghost' : 'btn-primary'}`, () => {
@@ -746,7 +954,9 @@ export function openGovernmentPanel(app: GameApp): void {
       });
     }
 
-    m.body.append(head, section('Governments', govs), section(`Policy Cards (${used}/${slots.length} slots)`, policyBox));
+    m.body.append(head, section('Governments', govs),
+      ...(gameHasExpansion(state, 'riseAndFall') ? [section('Governors (' + civ.governorTitles + ' Titles available)', governorCards)] : []),
+      section('Policy Cards (' + used + '/' + slots.length + ' slots)', policyBox));
   };
   render();
 }
@@ -767,7 +977,7 @@ export function openReligionPanel(app: GameApp): void {
       el('div', { className: 'religion-faith' }, span('big-ico', '🕊️'), el('div', {}, el('div', { className: 'big-num', text: fmt(civ.faith, 1) }), el('div', { className: 'small muted', text: 'Faith' }))),
       el('div', {},
         el('h3', { text: religion ? religion.name : civ.pantheon ? 'Pantheon founded' : 'No religion yet' }),
-        el('p', { className: 'muted small', text: religion ? `Founded in ${getCity(state, religion.holyCity)?.name ?? 'your holy city'}.` : civ.pantheon ? `Pantheon: ${BELIEF_BY_ID[civ.pantheon]?.name ?? civ.pantheon}. Found a religion with 200 Faith.` : 'Earn Faith, found a Pantheon, then found a Religion with 200 Faith.' }),
+        el('p', { className: 'muted small', text: religion ? `Founded in ${getCity(state, religion.holyCity)?.name ?? 'your holy city'}.` : civ.pantheon ? `Pantheon: ${BELIEF_BY_ID[civ.pantheon]?.name ?? civ.pantheon}. Recruit and activate a Great Prophet.` : 'Earn Faith, found a Pantheon, then activate it at a Holy Site or Stonehenge.' }),
       ),
     );
 
@@ -775,12 +985,12 @@ export function openReligionPanel(app: GameApp): void {
     if (!civ.pantheon && !civ.religion) {
       const pantheons = availablePantheons(state);
       const can = canFoundPantheon(state, civ);
-      content.push(section('Found a Pantheon (25 Faith)', el('div', { className: 'belief-grid' },
+      content.push(section(`Found a Pantheon (${pantheonFaithCost(state)} Faith)`, el('div', { className: 'belief-grid' },
         ...pantheons.map((id) => {
           const b = BELIEF_BY_ID[id];
           return el('div', { className: 'belief-card' },
             el('strong', { text: b.name }),
-            el('div', { className: 'small muted', text: b.desc }),
+            el('div', { className: 'small muted', text: beliefDescription(state, id) }),
             button('Found', `btn btn-sm ${can ? 'btn-primary' : ''}`, () => {
               const r = foundPantheonAction(state, id);
               if (!r.ok) toast(r.reason ?? 'Cannot found pantheon.', 'bad');
@@ -792,49 +1002,17 @@ export function openReligionPanel(app: GameApp): void {
     }
 
     if (!civ.religion) {
-      const check = canFoundReligion(state, civ);
-      const names = availableReligionNames(state);
-      const founder = availableBeliefs(state, 'founder');
-      const follower = availableBeliefs(state, 'follower');
-      const worship = availableBeliefs(state, 'worship');
-      let chosenName = names[0] ?? '';
-      let chosenFounder = founder[0] ?? '';
-      let chosenFollower = follower[0] ?? '';
-      let chosenWorship = worship[0] ?? '';
-      const form = el('div', { className: 'religion-form' });
-      const addBeliefSelect = (label: string, ids: string[], value: string, onChange: (v: string) => void) => {
-        const sel = el('select', { className: 'select', onchange: (ev) => onChange((ev.target as HTMLSelectElement).value) });
-        for (const id of ids) {
-          const b = BELIEF_BY_ID[id];
-          const o = el('option', { text: `${b.name} — ${b.desc}`, attrs: { value: id } });
-          if (id === value) o.selected = true;
-          sel.append(o);
-        }
-        form.append(el('label', { className: 'field' }, span('', label), sel));
-      };
-      const nameSel = el('select', { className: 'select', onchange: (ev) => { chosenName = (ev.target as HTMLSelectElement).value; } });
-      for (const n of names) nameSel.append(el('option', { text: n, attrs: { value: n } }));
-      form.append(el('label', { className: 'field' }, span('', 'Religion name'), nameSel));
-      if (founder.length) addBeliefSelect('Founder belief', founder, chosenFounder, (v) => { chosenFounder = v; });
-      if (follower.length) addBeliefSelect('Follower belief', follower, chosenFollower, (v) => { chosenFollower = v; });
-      if (worship.length) addBeliefSelect('Worship belief', worship, chosenWorship, (v) => { chosenWorship = v; });
-      form.append(
-        check.ok
-          ? button('Found Religion (200 Faith)', 'btn btn-primary', () => {
-            const r = foundReligionAction(state, chosenName, [chosenFounder, chosenFollower, chosenWorship].filter(Boolean));
-            if (!r.ok) toast(r.reason ?? 'Cannot found religion.', 'bad');
-            app.refresh(); render();
-          })
-          : el('div', { className: 'locked-note' }, icon('🔒'), span('', check.reason ?? 'Cannot found a religion yet.')),
-      );
-      content.push(section('Found a Religion', form));
+      const prophets = state.units.filter((unit) => unit.owner === civ.id && unit.type === 'greatProphet').length;
+      content.push(section('Found a Religion', el('div', { className: 'locked-note' }, icon('🕊️'),
+        span('', prophets ? `You have ${prophets} Great Prophet${prophets === 1 ? '' : 's'}. Move one onto a completed Holy Site or Stonehenge and use Found Religion.` :
+          'Recruit a Great Prophet through Great People, then activate it on a completed Holy Site or Stonehenge.'))));
     }
 
     if (religion) {
       content.push(section('Your Religion', el('div', { className: 'belief-grid' },
         ...religion.beliefs.map((id) => {
           const b = BELIEF_BY_ID[id];
-          return el('div', { className: 'belief-card' }, el('strong', { text: b?.name ?? id }), el('div', { className: 'small muted', text: b?.desc ?? '' }));
+          return el('div', { className: 'belief-card' }, el('strong', { text: b?.name ?? id }), el('div', { className: 'small muted', text: beliefDescription(state, id) }));
         }),
       )));
     }
@@ -857,10 +1035,16 @@ export function openReligionPanel(app: GameApp): void {
     const cityList = el('div', { className: 'pressure-list' });
     for (const city of state.cities.filter((c) => c.owner === civ.id)) {
       const pressure = cityPressureSummary(state, city);
+      const followers = cityFollowers(state, city);
       cityList.append(el('div', { className: 'pressure-row' },
         el('strong', { text: city.name }),
         el('div', { className: 'small muted', text: city.religion !== null ? religionById(state, city.religion)?.name ?? '—' : 'No majority religion' }),
-        el('div', { className: 'small', text: pressure.map((p) => `${p.religion?.name ?? '—'} ${Math.round(p.pressure)}`).join(' · ') || 'No pressure' }),
+        el('div', { className: 'small', text: pressure.map((p) => {
+          const count = followers.find((entry) => entry.religion?.id === p.religion?.id)?.followers ?? 0;
+          return `${p.religion?.name ?? '—'}: ${Math.round(p.pressure)} pressure, ${count} followers`;
+        }).concat((followers.find((entry) => entry.religion === null)?.followers ?? 0) > 0
+          ? [`Atheism: ${followers.find((entry) => entry.religion === null)?.followers ?? 0} followers`]
+          : []).join(' · ') || 'No pressure' }),
       ));
     }
     content.push(section('Religious Pressure in Your Cities', cityList));
@@ -878,6 +1062,8 @@ export function openGreatPeoplePanel(app: GameApp): void {
   const civ = getCiv(state, state.humanCiv);
   if (!civ) return;
   const m = modal('Great People', { wide: true });
+  const ownedCities = state.cities.filter((city) => city.owner === civ.id);
+  let activationCityId = ownedCities.find((city) => city.isCapital)?.id ?? ownedCities[0]?.id;
   const render = () => {
     clear(m.body);
     const progress = allGreatPersonProgress(state, civ);
@@ -885,6 +1071,9 @@ export function openGreatPeoplePanel(app: GameApp): void {
     for (const cls of GREAT_PERSON_CLASSES) {
       const p = progress[cls];
       const check = p.def ? canRecruit(state, civ, p.def) : null;
+      const globalOffer = currentGreatPersonOffer(state, cls);
+      const waitingOnPassedOffer = !!globalOffer && civ.greatPeoplePassed.includes(globalOffer.id);
+      const activationEligible = !!p.def && canActivateGreatPerson(state, civ, p.def, activationCityId);
       const card = el('div', { className: `gp-card ${check?.ok ? 'ready' : ''}` },
         el('div', { className: 'gp-icon', text: GREAT_PERSON_ICON[cls] ?? '⭐' }),
         el('div', { className: 'gp-main' },
@@ -894,13 +1083,31 @@ export function openGreatPeoplePanel(app: GameApp): void {
           ),
           p.def ? el('div', { className: 'small muted', text: `${p.def.era} · ${p.def.effect}` }) : null,
           p.def ? progressLine(p.points, p.cost, `${Math.floor(p.points)} / ${p.cost} points`, '#f0c94a') : null,
+          !p.def ? el('div', { className: 'small muted', text: waitingOnPassedOffer
+            ? `Passed on ${globalOffer!.name}; ${Math.floor(p.points)} points retained until another civilization recruits it.`
+            : `${Math.floor(p.points)} points retained. No Great Person is currently available in this class.` }) : null,
           p.def?.desc ? el('div', { className: 'small', text: p.def.desc }) : null,
           el('div', { className: 'gp-actions' },
             p.def ? button(check?.ok ? `Recruit (${p.cost} GP)` : `${Math.floor(p.points)}/${p.cost}`, `btn btn-sm ${check?.ok ? 'btn-primary' : ''}`, () => {
-              const r = recruitGreatPersonAction(state, p.def!.id);
+              const r = recruitGreatPersonAction(state, p.def!.id, activationCityId);
               if (!r.ok) toast(r.reason ?? 'Cannot recruit yet.', 'bad');
               app.refresh(); render();
-            }, { disabled: !check?.ok }) : null,
+            }, { disabled: !check?.ok || !activationEligible, title: activationEligible ? undefined : p.def?.activationUnitType ? 'Select an owned city with a legal tile for this Great Person unit.' : `Select a city with a completed ${p.def?.activationDistrict ?? 'required'} district.` }) : null,
+            p.def ? button('Pass', 'btn btn-sm', () => {
+              const result = passGreatPersonAction(state, p.def!.id);
+              if (!result.ok) toast(result.reason ?? 'Cannot pass this Great Person.', 'bad');
+              app.refresh(); render();
+            }, { disabled: !check?.ok, title: 'Pass on this Great Person: spend 20% of its current Great Person point cost; other civilizations can recruit it for 20% fewer points. Your remaining points carry forward after someone claims it.' }) : null,
+            p.def ? button(`Patronage (${greatPersonPatronageCost(state, civ, p.def, 'gold')} Gold)`, 'btn btn-sm', () => {
+              const r = recruitGreatPersonAction(state, p.def!.id, activationCityId, 'gold');
+              if (!r.ok) toast(r.reason ?? 'Cannot patronize this Great Person.', 'bad');
+              app.refresh(); render();
+            }, { disabled: !p.def || !activationEligible || civ.gold < greatPersonPatronageCost(state, civ, p.def, 'gold'), title: activationEligible ? undefined : p.def?.activationUnitType ? 'Select an owned city with a legal tile for this Great Person unit.' : `Select a city with a completed ${p.def?.activationDistrict ?? 'required'} district.` }) : null,
+            p.def ? button(`Patronage (${greatPersonPatronageCost(state, civ, p.def, 'faith')} Faith)`, 'btn btn-sm', () => {
+              const r = recruitGreatPersonAction(state, p.def!.id, activationCityId, 'faith');
+              if (!r.ok) toast(r.reason ?? 'Cannot patronize this Great Person.', 'bad');
+              app.refresh(); render();
+            }, { disabled: !p.def || !activationEligible || civ.faith < greatPersonPatronageCost(state, civ, p.def, 'faith'), title: activationEligible ? undefined : p.def?.activationUnitType ? 'Select an owned city with a legal tile for this Great Person unit.' : `Select a city with a completed ${p.def?.activationDistrict ?? 'required'} district.` }) : null,
           ),
         ),
       );
@@ -916,10 +1123,49 @@ export function openGreatPeoplePanel(app: GameApp): void {
         el('div', {}, el('strong', { text: def?.name ?? id }), el('div', { className: 'small muted', text: def?.effect ?? cls })),
       ));
     }
+    const worksPanel = el('div', { className: 'gp-recruited' });
+    const works = (state.greatWorks ?? []).filter((work) => work.ownerId === civ.id);
+    if (!works.length) worksPanel.append(el('div', { className: 'empty-state', text: 'No Great Works.' }));
+    for (const work of works) {
+      const creator = GREAT_PERSON_BY_ID[work.creatorId]?.name ?? work.creatorId;
+      const location = state.cities.find((city) => city.id === work.cityId)?.name ?? 'Unplaced';
+      const select = el('select', { className: 'input' });
+      for (const city of ownedCities) {
+        const option = el('option', { text: city.name });
+        option.value = String(city.id);
+        option.disabled = !canMoveGreatWorkToCity(state, civ, work.id, city.id);
+        if (city.id === work.cityId) option.selected = true;
+        select.append(option);
+      }
+      const row = el('div', { className: 'gp-recruited-row' },
+        el('div', {}, el('strong', { text: `${work.title ? `${work.title} · ` : ''}${work.type[0].toUpperCase()}${work.type.slice(1)}${work.subtype ? ` (${work.subtype})` : ''} · ${creator}` }),
+          el('div', { className: 'small muted', text: `Located in ${location}` })),
+        select,
+        button('Move', 'btn btn-sm', () => {
+          if (!moveGreatWorkToCity(state, civ, work.id, Number(select.value))) toast('No compatible free Great Work slot in that city.', 'bad');
+          app.refresh(); render();
+        }, { disabled: !ownedCities.some((city) => canMoveGreatWorkToCity(state, civ, work.id, city.id)) }),
+      );
+      worksPanel.append(row);
+    }
+    const activation = el('label', { className: 'small muted' },
+      document.createTextNode('Great Person activation city '),
+    );
+    const citySelect = el('select', { className: 'input' });
+    for (const city of ownedCities) {
+      const option = el('option', { text: city.name });
+      option.value = String(city.id);
+      if (city.id === activationCityId) option.selected = true;
+      citySelect.append(option);
+    }
+    citySelect.onchange = () => { activationCityId = Number(citySelect.value); };
+    activation.append(citySelect);
     m.body.append(
       el('p', { className: 'muted', text: 'Great People are earned with Great Person points from districts and buildings. Recruiting one grants a powerful one-time effect.' }),
+      activation,
       grid,
       section('Recruited', recruited),
+      section('Great Works', worksPanel),
     );
   };
   render();
@@ -934,7 +1180,10 @@ export function openDiplomacyPanel(app: GameApp): void {
   const civ = getCiv(state, state.humanCiv);
   if (!civ) return;
   const m = modal('Diplomacy', { wide: true });
+  const assignments = new Map<number, number>();
   const render = () => {
+    const scroll = m.body.scrollTop;
+    const allocated = [...assignments.values()].reduce((sum, count) => sum + count, 0);
     clear(m.body);
     const majors = state.civs.filter((c) => !c.isCityState && c.id !== civ.id);
     const cityStates = state.civs.filter((c) => c.isCityState && c.alive && civ.diplomacy[c.id]?.met);
@@ -945,9 +1194,21 @@ export function openDiplomacyPanel(app: GameApp): void {
     for (const other of known) {
       const d = civ.diplomacy[other.id];
       if (!d) continue;
+      const otherRelation = other.diplomacy[civ.id];
       const status = relationshipSummary(state, civ, other.id);
+      const ourVisibility = diplomaticVisibilityLevel(state, civ, other.id);
+      const theirVisibility = diplomaticVisibilityLevel(state, other, civ.id);
+      const grievance = d.grievanceBalance ?? 0;
+      const grievanceLabel = grievance > 0
+        ? `You hold ${Math.round(grievance)} grievance${grievance === 1 ? '' : 's'}`
+        : grievance < 0
+          ? `${Math.round(-grievance)} grievance${grievance === -1 ? '' : 's'} against you`
+          : 'No outstanding grievances';
       const war = d.war;
       const checkWar = canDeclareWar(state, civ.id, other.id);
+      const checkFormalWar = canDeclareFormalWar(state, civ.id, other.id);
+      const checkGoldenAgeWar = canDeclareGoldenAgeWar(state, civ.id, other.id);
+      const checkProtectorateWar = canDeclareProtectorateWar(state, civ.id, other.id);
       const canPeace = canMakePeace(state, civ.id, other.id);
       const actions = el('div', { className: 'diplo-actions' });
       if (war) {
@@ -964,7 +1225,28 @@ export function openDiplomacyPanel(app: GameApp): void {
               if (!r.ok) toast(r.reason ?? 'Cannot declare war.', 'bad');
               app.refresh(); render();
             }, 'Declare War');
-          }, { disabled: !checkWar.ok, title: checkWar.reason ?? '' }),
+          }, { disabled: !checkWar.ok, title: checkWar.reason ?? 'Declares a Surprise War.' }),
+          button('Formal War', 'btn btn-sm btn-danger', () => {
+            confirmDialog(`Declare a Formal War on ${civLeader(other)} of ${civName(other)}?`, () => {
+              const r = declareWarAction(state, other.id, 'formal');
+              if (!r.ok) toast(r.reason ?? 'Cannot declare Formal War.', 'bad');
+              app.refresh(); render();
+            }, 'Formal War');
+          }, { disabled: !checkFormalWar.ok, title: checkFormalWar.reason ?? 'Uses the Formal War Casus Belli.' }),
+          button('Golden Age War', 'btn btn-sm btn-danger', () => {
+            confirmDialog(`Declare a Golden Age War on ${civLeader(other)} of ${civName(other)}?`, () => {
+              const r = declareWarAction(state, other.id, 'goldenAge');
+              if (!r.ok) toast(r.reason ?? 'Cannot declare Golden Age War.', 'bad');
+              app.refresh(); render();
+            }, 'Golden Age War');
+          }, { disabled: !checkGoldenAgeWar.ok, title: checkGoldenAgeWar.reason ?? 'Uses the To Arms! Casus Belli; 75% fewer grievances than Formal War.' }),
+          button('Protectorate War', 'btn btn-sm btn-danger', () => {
+            confirmDialog(`Declare a Protectorate War on ${civLeader(other)} of ${civName(other)} to defend your City-State?`, () => {
+              const r = declareWarAction(state, other.id, 'protectorate');
+              if (!r.ok) toast(r.reason ?? 'Cannot declare Protectorate War.', 'bad');
+              app.refresh(); render();
+            }, 'Protectorate War');
+          }, { disabled: !checkProtectorateWar.ok, title: checkProtectorateWar.reason ?? 'Uses the Protectorate War Casus Belli.' }),
           button('Friendship', 'btn btn-sm btn-ghost', () => {
             const r = declareFriendshipAction(state, other.id);
             if (!r.ok) toast(r.reason ?? 'Cannot declare friendship.', 'bad');
@@ -976,6 +1258,30 @@ export function openDiplomacyPanel(app: GameApp): void {
             app.refresh(); render();
           }, { disabled: d.denounced }),
         );
+      }
+      if (!war && !other.isCityState) {
+        const allianceTypes: AllianceType[] = ['research', 'cultural', 'military', 'religious', 'economic'];
+        for (const [type, alliance] of Object.entries(allianceAgreements(d)) as Array<[AllianceType, AllianceAgreement]>) {
+          actions.append(el('span', {
+            className: alliance.turns > 0 ? 'pill pill-green' : 'pill',
+            text: alliance.turns > 0 ? `${type} Alliance · Level ${alliance.level} · ${alliance.turns} turns` : `${type} Alliance expired · Level ${alliance.level}`,
+          }));
+        }
+        for (const type of allianceTypes) {
+          const activeWithPartner = hasActiveAlliance(d, type);
+          const typeInUse = Object.entries(civ.diplomacy).some(([allyId, agreement]) =>
+            Number(allyId) !== other.id && hasActiveAlliance(agreement, type));
+          actions.append(button(`${type[0].toUpperCase()}${type.slice(1)} Alliance`, 'btn btn-sm btn-ghost', () => {
+            const r = formAllianceAction(state, other.id, type);
+            if (!r.ok) toast(r.reason ?? 'Cannot form this Alliance.', 'bad');
+            app.refresh(); render();
+          }, {
+            disabled: activeWithPartner || typeInUse || !d.friendship || !civ.civics.includes('civilService') || !other.civics.includes('civilService'),
+            title: typeInUse ? `You already have a ${type} Alliance with another civilization.` : activeWithPartner
+              ? `A ${type} Alliance is already active with this civilization.`
+              : 'Requires mutual friendship and Civil Service for both civilizations.',
+          }));
+        }
       }
       actions.append(
         button('Gift 50 🪙', 'btn btn-sm btn-gold', () => {
@@ -1002,11 +1308,18 @@ export function openDiplomacyPanel(app: GameApp): void {
             if (!r.ok) toast(r.reason ?? 'Cannot trade.', 'bad');
             app.refresh(); render();
           }, { disabled: d.attitude < -10 }),
-          button(d.openBorders ? 'Open Borders ✓' : 'Open Borders', 'btn btn-sm btn-ghost', () => {
+          button(d.openBorders ? `Access their lands (${d.openBordersTurns ?? '—'}t)` : 'Access their lands', 'btn btn-sm btn-ghost', () => {
             const r = openBordersAction(state, other.id);
             if (!r.ok) toast(r.reason ?? 'Cannot open borders.', 'bad');
             app.refresh(); render();
-          }, { disabled: d.attitude < 0 }),
+          }, { disabled: (otherRelation?.attitude ?? 0) < 0 || !civ.civics.includes('earlyEmpire') || !other.civics.includes('earlyEmpire') }),
+          button(otherRelation?.openBorders
+            ? `Grant access (${otherRelation.openBordersTurns ?? '—'}t)`
+            : 'Grant access', 'btn btn-sm btn-ghost', () => {
+            const r = openBordersAction(state, other.id, true);
+            if (!r.ok) toast(r.reason ?? 'Cannot grant access.', 'bad');
+            app.refresh(); render();
+          }, { disabled: !civ.civics.includes('earlyEmpire') || !other.civics.includes('earlyEmpire') }),
         );
       }
       majorList.append(el('div', { className: `diplo-card ${war ? 'at-war' : ''}` },
@@ -1014,7 +1327,7 @@ export function openDiplomacyPanel(app: GameApp): void {
           civDot(other, 14),
           el('div', { className: 'diplo-name' },
             el('strong', { text: `${civLeader(other)} of ${civName(other)}` }),
-            el('div', { className: 'small muted', text: `${CIV_BY_ID[other.civ]?.abilityName ?? ''} · ${status} · attitude ${Math.round(d.attitude)}` }),
+            el('div', { className: 'small muted', text: `${CIV_BY_ID[other.civ]?.abilityName ?? ''} · ${status} · Visibility ${diplomaticVisibilityName(ourVisibility)} (${ourVisibility}) vs ${diplomaticVisibilityName(theirVisibility)} (${theirVisibility}) · attitude ${Math.round(d.attitude)} · ${grievanceLabel}` }),
           ),
           war ? el('span', { className: 'pill pill-red', text: 'AT WAR' }) : d.friendship ? el('span', { className: 'pill pill-green', text: 'FRIENDS' }) : el('span', { className: 'pill', text: attitudeLabel(d.attitude).toUpperCase() }),
         ),
@@ -1028,24 +1341,81 @@ export function openDiplomacyPanel(app: GameApp): void {
       const d = civ.diplomacy[cs.id];
       const def = CITY_STATE_BY_ID[cs.civ];
       const envoys = civ.envoysSent[cs.id] ?? 0;
+      const effectiveEnvoys = effectiveEnvoyCount(state, civ.id, cs.id);
+      const staged = assignments.get(cs.id) ?? 0;
+      const preview = staged ? previewEnvoyAssignment(state, civ.id, cs.id, staged) : undefined;
+      const next = previewEnvoyAssignment(state, civ.id, cs.id, staged + 1);
+      const projected = effectiveEnvoyCount(state, civ.id, cs.id, preview?.total);
+      const rivalLead = state.civs.reduce((highest, other) => other.alive && !other.isCityState && other.id !== civ.id
+        ? Math.max(highest, effectiveEnvoyCount(state, other.id, cs.id)) : highest, 0);
+      const neededForSuzerain = Math.max(3, rivalLead + 1);
+      const name = def?.name ?? cs.civ;
+      const adjust = (count: number) => {
+        if (count > 0) assignments.set(cs.id, count);
+        else assignments.delete(cs.id);
+        render();
+        m.body.querySelector<HTMLButtonElement>(`[data-envoy-control="${cs.id}:${count > staged ? 'add' : 'remove'}"]`)?.focus({ preventScroll: true });
+      };
+      const quest = d?.cityStateQuest;
+      const targetName = quest?.target
+        ? quest.type === 'triggerTechBoost' ? TECH_BY_ID[quest.target]?.name ?? quest.target
+          : quest.type === 'triggerCivicBoost' ? CIVIC_BY_ID[quest.target]?.name ?? quest.target
+            : quest.type === 'trainUnit' ? UNIT_BY_ID[quest.target]?.name ?? quest.target
+              : quest.type === 'constructDistrict' ? DISTRICT_BY_ID[quest.target as keyof typeof DISTRICT_BY_ID]?.name ?? quest.target
+                : quest.type === 'recruitGreatPerson' ? quest.target.charAt(0).toUpperCase() + quest.target.slice(1)
+                  : quest.type === 'clearBarbarianCamp' ? undefined
+                    : quest.target
+        : undefined;
+      const questTitle = quest ? ({
+        clearBarbarianCamp: 'Destroy a Barbarian Outpost within 5 tiles',
+        sendTradeRoute: 'Send a Trade Route here',
+        triggerTechBoost: `Trigger a Eureka${targetName ? ` for ${targetName}` : ''}`,
+        triggerCivicBoost: `Trigger an Inspiration${targetName ? ` for ${targetName}` : ''}`,
+        trainUnit: `Train ${targetName ?? 'the requested military unit'}`,
+        constructDistrict: `Construct ${targetName ?? 'the requested district'}`,
+        recruitGreatPerson: `Recruit a ${targetName ?? 'Great Person'}`,
+        convertCityStateReligion: 'Convert this City-State to your Religion',
+      }[quest.type]) : null;
       const suzerain = getSuzerain(state, cs.id);
       const isSuzerain = suzerain === civ.id;
+      const levyCheck = canLevyCityState(state, civ.id, cs.id);
+      const levyCost = cityStateLevyCost(state, cs.id, civ.id);
       csList.append(el('div', { className: 'diplo-card cs-card' },
         el('div', { className: 'diplo-head' },
           civDot(cs, 12),
           el('div', { className: 'diplo-name' },
             el('strong', { text: def?.name ?? cs.civ }),
-            el('div', { className: 'small muted', text: `${def?.type ?? 'city-state'} · ${envoys} envoys · ${isSuzerain ? 'You are Suzerain' : suzerain !== null ? `Suzerain: ${civLeader(state.civs[suzerain])}` : 'No Suzerain'}` }),
+            el('div', { className: 'small muted', text: `${def?.type ?? 'city-state'} · ${effectiveEnvoys} envoys${effectiveEnvoys !== envoys ? ` (${envoys} sent; Amani counts as 2)` : ''} · ${isSuzerain ? 'You are Suzerain' : suzerain !== null ? `Suzerain: ${civLeader(state.civs[suzerain])}` : 'No Suzerain'}` }),
           ),
           d?.war ? el('span', { className: 'pill pill-red', text: 'WAR' }) : null,
         ),
-        el('div', { className: 'small', text: `${def?.bonus1 ?? ''} ${def?.bonus3 ?? ''} ${def?.bonus6 ?? ''}` }),
+        el('div', { className: 'envoy-tiers' }, ...([1, 3, 6] as const).map((tier) =>
+          el('div', { className: `envoy-tier ${effectiveEnvoys >= tier && !d?.war ? 'earned' : projected >= tier && staged && !d?.war ? 'projected' : ''}` },
+            el('strong', { text: `${tier} Envoy${tier === 1 ? '' : 's'}` }),
+            el('span', { text: def?.[`bonus${tier}`] ?? '' }),
+          ),
+        )),
+        def?.suzerainBonus ? el('div', { className: 'small muted', text: `Suzerain · ${def.suzerainBonus}` }) : null,
+        staged > 0 && preview?.ok ? el('div', { className: 'small', text: projected >= neededForSuzerain
+          ? 'Projected Suzerain' : `${projected}/${neededForSuzerain} Envoys for Suzerain` }) : null,
+        questTitle ? el('div', { className: `small ${quest?.completed ? 'text-success' : 'muted'}`, text: `Quest: ${questTitle}${quest?.completed ? ' — complete (+1 Envoy)' : quest?.failed ? ' — failed; refreshes next World Era' : ''}` }) : null,
         el('div', { className: 'diplo-actions' },
-          button(`Send Envoy (${civ.envoys})`, 'btn btn-sm btn-primary', () => {
-            const r = sendEnvoyAction(state, cs.id);
-            if (!r.ok) toast(r.reason ?? 'Cannot send envoy.', 'bad');
+          civ.envoys > 0 ? el('div', { className: 'envoy-adjust' },
+            button('−', 'btn btn-sm', () => adjust(staged - 1), {
+              disabled: staged === 0, dataset: { envoyControl: `${cs.id}:remove` }, attrs: { 'aria-label': `Remove Envoy from ${name} allocation` },
+            }),
+            el('span', { className: 'small', text: staged ? `${effectiveEnvoys} → ${projected}` : String(effectiveEnvoys) }),
+            button('+', 'btn btn-sm', () => adjust(staged + 1), {
+              disabled: !next.ok || allocated >= civ.envoys, title: next.reason,
+              dataset: { envoyControl: `${cs.id}:add` }, attrs: { 'aria-label': `Allocate Envoy to ${name}` },
+            }),
+          ) : el('span', { className: 'small muted', text: 'No unassigned Envoys' }),
+          button(`Levy Army (${levyCost} 🪙)`, 'btn btn-sm btn-gold', () => {
+            const r = levyCityStateAction(state, cs.id);
+            if (!r.ok) toast(r.reason ?? 'Cannot levy this army.', 'bad');
+            else toast(`Levy paid ${levyCost} Gold. The City-State army is under your control for 30 turns.`, 'good');
             app.refresh(); render();
-          }, { disabled: civ.envoys <= 0 || !!d?.war }),
+          }, { disabled: !levyCheck.ok, title: levyCheck.reason ?? '' }),
           d?.war ? button('Make Peace', 'btn btn-sm btn-ghost', () => {
             const r = makePeaceAction(state, cs.id);
             if (!r.ok) toast(r.reason ?? 'Cannot make peace.', 'bad');
@@ -1060,11 +1430,100 @@ export function openDiplomacyPanel(app: GameApp): void {
     }
     if (cityStates.length === 0) csList.append(el('div', { className: 'empty-state', text: 'No city-states met yet.' }));
 
-    m.body.append(
-      el('p', { className: 'muted', text: `You have ${civ.envoys} unassigned Envoys. Send them to city-states to earn bonuses and become Suzerain.` }),
-      section(`Known Civilizations (${known.length})`, majorList),
+    const spyList = el('div', { className: 'diplo-list' });
+    const spies = civ.spies ?? [];
+    if (spies.length === 0) {
+      spyList.append(el('div', { className: 'empty-state', text: 'No Spies recruited. Spies unlock at Diplomatic Service.' }));
+    }
+    for (const spy of spies) {
+      const stationedCity = spy.cityId === null ? undefined : state.cities.find((city) => city.id === spy.cityId);
+      const destinationCities = state.cities.filter((city) => {
+        if (city.id === spy.cityId) return false;
+        if (!civ.explored[tileKey(city.q, city.r)]) return false;
+        if (city.owner === civ.id) return true;
+        const owner = state.civs.find((entry) => entry.id === city.owner);
+        return !!owner?.alive && !civ.isCityState && !!civ.diplomacy[city.owner]?.met &&
+          !owner.isCityState &&
+          !Object.values(civ.diplomacy[city.owner]?.alliances ?? {}).some((alliance) => alliance.turns > 0) &&
+          !(civ.diplomacy[city.owner]?.allianceTurns ?? 0);
+      });
+      const currentStatus = spy.status === 'traveling'
+        ? `Traveling · ${spy.turnsRemaining ?? 0} turn${spy.turnsRemaining === 1 ? '' : 's'} left`
+        : spy.status === 'operating'
+          ? `${spy.mission === 'gainSources' ? 'Gain Sources' : 'Listening Post'} · ${spy.turnsRemaining ?? 0} turn${spy.turnsRemaining === 1 ? '' : 's'} left`
+          : stationedCity ? `Established in ${stationedCity.name}` : 'Awaiting assignment';
+      const actions = el('div', { className: 'diplo-actions' });
+      if (spy.status === 'idle') {
+        const select = el('select', { className: 'select' });
+        for (const city of destinationCities) {
+          const owner = state.civs.find((entry) => entry.id === city.owner);
+          const option = el('option', {
+            text: `${city.name} — ${owner ? civName(owner) : 'Unknown'}`,
+            attrs: { value: city.id },
+          });
+          select.append(option);
+        }
+        actions.append(select, button('Send Spy (3-turn base travel)', 'btn btn-sm btn-primary', () => {
+          const selected = Number(select.value);
+          const result = sendSpyToCity(state, civ.id, spy.id, selected);
+          if (!result.ok) toast(result.reason ?? 'Cannot send Spy.', 'bad');
+          app.refresh(); render();
+        }, { disabled: destinationCities.length === 0 }));
+        if (stationedCity && stationedCity.owner !== civ.id) {
+          const gainSourcesBlocker = spyMissionBlocker(state, civ.id, spy.id, stationedCity.id, 'gainSources');
+          const listeningPostBlocker = spyMissionBlocker(state, civ.id, spy.id, stationedCity.id, 'listeningPost');
+          actions.append(
+          button(`Gain Sources (${spyMissionDuration(state, spy)} turns)`, 'btn btn-sm btn-ghost', () => {
+              const result = startSpyMission(state, civ.id, spy.id, 'gainSources');
+              if (!result.ok) toast(result.reason ?? 'Cannot start mission.', 'bad');
+              app.refresh(); render();
+            }, { disabled: !!gainSourcesBlocker, title: gainSourcesBlocker ?? undefined }),
+          button(`Listening Post (${spyMissionDuration(state, spy)} turns)`, 'btn btn-sm btn-ghost', () => {
+              const result = startSpyMission(state, civ.id, spy.id, 'listeningPost');
+              if (!result.ok) toast(result.reason ?? 'Cannot start mission.', 'bad');
+              app.refresh(); render();
+            }, { disabled: !!listeningPostBlocker, title: listeningPostBlocker ?? undefined }),
+          );
+        }
+      }
+      if (spy.status === 'idle' && spy.promotionChoices?.length) {
+        actions.append(el('span', { className: 'small muted', text: 'Choose a free Spy promotion:' }));
+        for (const promotionId of spy.promotionChoices) {
+          const promotion = SPY_PROMOTION_BY_ID[promotionId];
+          if (!promotion) continue;
+          actions.append(button(`Promote: ${promotion.name}`, 'btn btn-sm btn-primary', () => {
+            if (!selectSpyPromotion(civ, spy.id, promotionId)) toast('That Spy promotion is no longer available.', 'bad');
+            app.refresh(); render();
+          }, { title: promotion.desc }));
+        }
+      }
+      spyList.append(el('div', { className: 'diplo-card' },
+        el('div', { className: 'diplo-head' },
+          el('div', { className: 'option-icon', text: '🕵️' }),
+          el('div', { className: 'diplo-name' },
+            el('strong', { text: `Spy ${spy.id} · ${spyRankName(spy.level)}` }),
+            el('div', { className: 'small muted', text: currentStatus }),
+          ),
+        ),
+        actions,
+      ));
+    }
+
+    if (civ.envoys > 0) m.body.append(
+      el('div', { className: 'envoy-confirm' },
+        el('span', { text: `${civ.envoys - allocated} in reserve${allocated ? ` · ${allocated} allocated` : ''}` }),
+        button(allocated ? `Confirm ${allocated} Envoy${allocated === 1 ? '' : 's'}` : 'Confirm Envoys', 'btn btn-sm btn-primary', () => {
+          const result = confirmEnvoyAssignmentsAction(state, assignments);
+          if (!result.ok) toast(result.reason ?? 'Cannot send Envoys.', 'bad');
+          else { assignments.clear(); app.refresh(); }
+          render();
+        }, { disabled: allocated === 0 }),
+      ),
       section(`City-States (${cityStates.length})`, csList),
+      section(`Known Civilizations (${known.length})`, majorList),
+      section(`Espionage (${spies.length}/${spyCapacity(civ)} Spies)`, spyList),
     );
+    m.body.scrollTop = scroll;
   };
   render();
 }
@@ -1099,12 +1558,14 @@ export function openRankingsPanel(app: GameApp): void {
 
     const p = victoryProgress(state, civ);
     const victoryBox = el('div', { className: 'victory-grid' });
-    const rowsData: { key: keyof typeof p; label: string; iconText: string; desc: string; color: string }[] = [
+    const rowsData = ([
       { key: 'domination', label: 'Domination', iconText: '⚔️', desc: 'Capture every original capital.', color: '#e46b5f' },
       { key: 'science', label: 'Science', iconText: '🚀', desc: 'Launch a satellite, land on the Moon and colonize Mars.', color: '#63c6e8' },
       { key: 'culture', label: 'Culture', iconText: '🎭', desc: 'Attract enough tourists from every civilization.', color: '#c98ce8' },
       { key: 'religion', label: 'Religion', iconText: '🕊️', desc: 'Convert 60% of the world’s cities to your religion.', color: '#f0e6c8' },
-    ];
+      { key: 'diplomatic', label: 'Diplomatic', iconText: '🕊️', desc: `${civ.diplomaticVictoryPoints} / 20 Diplomatic Victory Points. World Congress is not yet implemented.`, color: '#76c7a3' },
+    ] satisfies { key: keyof typeof p; label: string; iconText: string; desc: string; color: string }[])
+      .filter((row) => row.key !== 'diplomatic' || gameHasExpansion(state, 'gatheringStorm'));
     for (const r of rowsData) {
       const val = p[r.key] as number;
       victoryBox.append(el('div', { className: 'victory-card' },

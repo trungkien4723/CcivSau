@@ -1,4 +1,5 @@
 import type { DistrictType, Feature, Terrain, UnitClass, YieldKey } from '../game/types';
+import { el } from './dom';
 
 export const YIELD_ICON: Record<YieldKey, string> = {
   food: '🌾',
@@ -50,37 +51,69 @@ export const FEATURE_ICON: Record<Feature, string> = {
   oasis: '🏝️',
   reef: '🪸',
   ice: '🧊',
+  volcanicSoil: '🌋',
+  geothermalFissure: '♨️',
 };
 
 export const DISTRICT_ICON: Record<DistrictType, string> = {
   cityCenter: '🏛️',
   campus: '🔬',
   holySite: '⛪',
+  lavra: '⛪',
+  acropolis: '🏛️',
   encampment: '🛡️',
+  ikanda: '🛡️',
+  thanh: '🏯',
+  streetCarnival: '🎭',
+  copacabana: '🏖️',
+  governmentPlaza: '🏛️',
+  bath: '♨️',
   harbor: '⚓',
+  royalDockyard: '⚓',
   commercialHub: '💰',
   theaterSquare: '🎭',
   industrialZone: '⚙️',
+  hansa: '🏭',
   aqueduct: '💧',
+  canal: '🌉',
+  dam: '🌊',
+  aerodrome: '🛫',
+  preserve: '🌿',
   entertainmentComplex: '🎪',
+  waterPark: '🏖️',
   neighborhood: '🏘️',
+  mbanza: '🏘️',
   spaceport: '🚀',
+  diplomaticQuarter: '🏛️',
+  seowon: '🔬',
 };
+
+export const SPEAR_ICON = '➶';
+export const SLINGER_ICON = '⦿';
+export const CATAPULT_ICON = '⛟';
+
+export function iconGlyph(glyph: string): string | HTMLElement {
+  if (glyph === SPEAR_ICON) return el('span', { className: 'spear-icon', attrs: { 'aria-hidden': 'true' } });
+  if (glyph === SLINGER_ICON) return el('span', { className: 'slinger-icon', attrs: { 'aria-hidden': 'true' } });
+  if (glyph === CATAPULT_ICON) return el('span', { className: 'catapult-icon', attrs: { 'aria-hidden': 'true' } });
+  return glyph;
+}
 
 const UNIT_ICON_BY_ID: Record<string, string> = {
   settler: '🚩',
   builder: '🔨',
   trader: '🐫',
   missionary: '⛪',
+  drone: '🛸',
   scout: '🧭',
   warrior: '⚔️',
-  slinger: '🪨',
+  slinger: SLINGER_ICON,
   archer: '🏹',
-  spearman: '🔱',
+  spearman: SPEAR_ICON,
   heavyChariot: '🛞',
-  horseman: '🐎',
+  horseman: '♞',
   swordsman: '🗡️',
-  catapult: '🪨',
+  catapult: CATAPULT_ICON,
   galley: '⛵',
   quadrireme: '🚣',
   crossbowman: '🏹',
@@ -91,7 +124,7 @@ const UNIT_ICON_BY_ID: Record<string, string> = {
   musketman: '🔫',
   frigate: '⛵',
   infantry: '🪖',
-  cavalry: '🐎',
+  cavalry: '♞',
   artillery: '💥',
   ironclad: '🚢',
   tank: '🛡️',
@@ -102,20 +135,20 @@ const UNIT_ICON_BY_ID: Record<string, string> = {
   rocketArtillery: '🚀',
   giantDeathRobot: '🤖',
   legion: '🛡️',
-  maryannu: '🐎',
+  maryannu: '♞',
   hoplite: '🔱',
   crouchingTiger: '🐯',
   samurai: '🗡️',
-  roughRider: '🐎',
+  roughRider: '♞',
   redcoat: '🔫',
   gardeImperiale: '🪖',
   uBoat: '🚢',
-  cossack: '🐎',
+  cossack: '♞',
   varu: '🐘',
   eagleWarrior: '🦅',
   keshig: '🏹',
   minasGeraes: '🛳️',
-  mamluk: '🐎',
+  mamluk: '♞',
   berserker: '🪓',
   sakaHorseArcher: '🏹',
   sabumKibittum: '🛡️',
@@ -127,15 +160,20 @@ const UNIT_ICON_BY_CLASS: Record<UnitClass, string> = {
   melee: '⚔️',
   ranged: '🏹',
   antiCavalry: '🔱',
-  cavalry: '🐎',
+  cavalry: '♞',
   siege: '💣',
+  support: '🛸',
   navalMelee: '⛵',
   navalRanged: '🚢',
+  navalRaider: '🛥️',
   scout: '🧭',
   settler: '🚩',
   builder: '🔨',
   trader: '🐫',
   missionary: '⛪',
+  naturalist: '🌲',
+  spy: '🕵️',
+  greatPerson: '🕊️',
 };
 
 export function unitIcon(id: string, cls?: UnitClass): string {
@@ -153,12 +191,15 @@ const IMPROVEMENT_ICON: Record<string, string> = {
   lumberMill: '🪵',
   oilWell: '🛢️',
   offshoreOilRig: '🛢️',
+  fort: '🛡️',
+  airstrip: '🛬',
   sphinx: '🐈',
   greatWall: '🧱',
   chateau: '🏰',
   stepwell: '🪜',
   kurgan: '🏺',
   pairidaeza: '🌳',
+  mahavihara: '🛕',
 };
 
 export function improvementIcon(id: string): string {
@@ -231,7 +272,11 @@ const WONDER_ICON: Record<string, string> = {
   amundsenScott: '🧊',
   sydneyOperaHouse: '🎼',
   maracana: '🏟️',
-  hubble: '🔭',
+  uluru: '🏜️',
+  galapagos: '🐢',
+  cliffsDover: '🌊',
+  delicateArch: '⛰️',
+  tsingy: '🌋',
 };
 
 export function wonderIcon(id: string): string {
@@ -274,16 +319,23 @@ const RESOURCE_ICON: Record<string, string> = {
   tobacco: '🍂',
   sugar: '🍬',
   cotton: '☁️',
+  citrus: '🍊',
+  diamonds: '💎',
+  gypsum: '🧴',
+  honey: '🍯',
+  olives: '🫒',
+  turtles: '🐢',
+  whales: '🐋',
   wine: '🍷',
   furs: '🦊',
   ivory: '🐘',
-  marble: '🏛️',
+  marble: '🪨',
   pearls: '🦪',
-  gems: '💎',
+  gems: '💠',
   gold: '🪙',
   silver: '🥈',
   salt: '🧂',
-  amber: '🟠',
+  amber: '🟡',
   dyes: '🎨',
   incense: '🕯️',
   jade: '🟢',
@@ -321,6 +373,7 @@ export const ERA_ICON: Record<string, string> = {
 
 export const AGE_ICON: Record<string, string> = {
   golden: '🌞',
+  heroic: '✨',
   normal: '🌤️',
   dark: '🌑',
 };

@@ -1,0 +1,19 @@
+import type { Civ, GameState, GreatPersonClass } from './types';
+import { religionCapacity } from './religion';
+import { gameHasExpansion } from './ruleset';
+
+/** Adds Great Person points; only Gathering Storm converts unusable points to Faith. */
+export function addGreatPersonPoints(state: GameState, civ: Civ, cls: GreatPersonClass, amount: number, cityYieldAlreadyModified = false): void {
+  if (!cityYieldAlreadyModified && civ.policies.includes('collectivism')) amount *= 0.5;
+  if (amount <= 0) return;
+  const claimed = (personClass: GreatPersonClass) => state.civs.reduce((count, player) =>
+    count + player.greatPeopleRecruited.filter((entry) => entry.startsWith(`${personClass}:`)).length, 0);
+  const prophetUnavailable = cls === 'prophet' && (
+    civ.greatPeopleRecruited.some((entry) => entry.startsWith('prophet:')) || claimed('prophet') >= religionCapacity(state)
+  );
+  if (prophetUnavailable) {
+    if (gameHasExpansion(state, 'gatheringStorm')) civ.faith += amount;
+    return;
+  }
+  civ.greatPeoplePoints[cls] += amount;
+}
