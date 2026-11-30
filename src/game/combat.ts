@@ -30,7 +30,7 @@ import { addEraScore } from './moments';
 import { formationCombatBonus } from './formations';
 import { receivesFounderBelief } from './beliefAccess';
 import { gameHasExpansion } from './ruleset';
-import { clearUnitFortification } from './units';
+import { clearBarbarianCamp, clearUnitFortification } from './units';
 
 export interface CombatResult {
   ok: boolean;
@@ -1328,12 +1328,13 @@ export function resolveUnitCombat(state: GameState, attacker: Unit, defender: Un
     if (!ranged) {
       const tile = getTile(state, defender.q, defender.r);
       const occupied = unitsAt(state, defender.q, defender.r).some((u) => u.owner !== attacker.owner);
-      if (tile && !occupied && !state.cities.some((c) => c.q === tile.q && c.r === tile.r)) {
+      if (attacker.hp > 0 && tile && !occupied && !state.cities.some((c) => c.q === tile.q && c.r === tile.r)) {
         const def = UNIT_BY_ID[attacker.type];
         if (def?.domain === 'sea' ? isWater(tile) : !isWater(tile)) {
           attacker.q = tile.q;
           attacker.r = tile.r;
           attacker.hasMovedThisTurn = true;
+          if (tile.barbCamp) clearBarbarianCamp(state, attacker, tile);
         }
       }
     }
