@@ -167,7 +167,7 @@ export function adoptGovernment(state: GameState, civ: Civ, governmentId: string
   // The Civ VI AI may auto-fill because it has no interactive selection flow.
   if (civ.isHuman) civ.policies = [];
   else assignPolicies(state, civ);
-  scanBoosts(state);
+  scanBoosts(state, civ.id);
   if (civ.isHuman) {
     state.notifications.push({
       id: state.nextNotificationId++, turn: state.turn, civ: civ.id,

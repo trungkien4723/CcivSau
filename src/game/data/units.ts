@@ -9,7 +9,7 @@ export const UNITS: UnitDef[] = [
   },
   {
     id: 'builder', name: 'Builder', class: 'builder', domain: 'land', era: 'ancient', cost: 50, maintenance: 0,
-    movement: 2, sight: 2, charges: 3, tech: 'pottery', desc: 'Builds improvements and harvests features. Has 3 charges.',
+    movement: 2, sight: 2, charges: 3, desc: 'Builds improvements and harvests features. Has 3 charges.',
     icon: '🔨',
   },
   {

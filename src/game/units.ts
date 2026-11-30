@@ -15,7 +15,7 @@ import { cityBuildings, cityStats, districtAdjacencyYields, tileYields } from '.
 import { triggerBoost, scanBoosts, grantVillageBoost, triggerForeignContinentAerodromeBoost } from './boosts';
 import {
   canEnterTile, canShareMilitaryReligiousTile, cityAt, embarkedDefenseStrength, findPath, getCiv, getCity, getTile, hasCivic, hasTech, isAtWar, isWater, nearestFreeTile, riverBetween, unitOccupiesTile,
-  isInEnemyZoneOfControl, isImpassable, embarkConsumesAllMovement, movementCostForTurnStep, reachableTiles, tileDistance, tileMovementCost, tileNeighbors, unitsAt,
+  isInEnemyZoneOfControl, isImpassable, embarkConsumesAllMovement, movementCostForTurnStep, reachableTiles, tileDistance, tileMovementCost, tileNeighbors, unitsAt, usesQhapaqNanPortal,
 } from './map';
 import { foundCity, canFoundCity, applyHarvestProduction, completeProductionItem, cultureBombAroundTile, harvestProductionOrderMultiplier, hasDistrict, hasResource, productionBlockerReason, productionCost, unitUnlocked } from './cities';
 import { removeUnit, spawnUnit } from './spawn';
@@ -546,6 +546,10 @@ export function moveAlongPath(state: GameState, unit: Unit, path: Tile[]): boole
     const hostile = occupants.some((other) => !canShareMilitaryReligiousTile(unit, other) &&
       other.owner !== unit.owner && isAtWar(state, unit.owner, other.owner));
     if (hostile || unitOccupiesTile(state, unit, next)) break;
+    // Revalidate the edge at execution time. Paths may have been created
+    // before borders, occupants, or portal access changed, and must never
+    // turn into a free jump over the intervening tile.
+    if (hexDistance(cur.q, cur.r, next.q, next.r) !== 1 && !usesQhapaqNanPortal(state, cur, next)) break;
     const myDef = UNIT_BY_ID[unit.type];
     if (!myDef || !canEnterTile(state, unit, next, true)) break;
     const step = movementCostForTurnStep(unit, tileMovementCost(state, unit, cur, next));
@@ -567,7 +571,11 @@ export function moveAlongPath(state: GameState, unit: Unit, path: Tile[]): boole
     if (next.barbCamp && !unitIsCivilian(unit)) clearBarbarianCamp(state, unit, next);
     if (unit.moves <= 0) break;
   }
-  if (moved) scanBoosts(state);
+  // AI turn processing performs one complete state-based boost scan after
+  // all of that civilization's units have acted. Scanning every civilization
+  // after each AI unit's movement made late-game turns quadratic in units.
+  // Keep immediate feedback for human-controlled movement.
+  if (moved && getCiv(state, unit.owner)?.isHuman) scanBoosts(state, unit.owner);
   return moved;
 }
 
@@ -608,7 +616,7 @@ export function paradropUnit(state: GameState, unit: Unit, target: Tile): boolea
   clearUnitFortification(unit);
   delete unit.destination;
   delete unit.automation;
-  scanBoosts(state);
+  scanBoosts(state, unit.owner);
   return true;
 }
 
@@ -1227,7 +1235,7 @@ export function buildImprovement(state: GameState, unit: Unit, impId: string, ta
     });
   }
   if (unit.charges <= 0) removeUnit(state, unit);
-  scanBoosts(state);
+  scanBoosts(state, unit.owner);
   return { ok: true };
 }
 
@@ -1519,7 +1527,7 @@ export function useRoyalSociety(state: GameState, unit: Unit): { ok: boolean; re
     text: `Royal Society Builders added ${contribution} Production to ${order.id} in ${city.name}.`,
     type: 'city', q: tile.q, r: tile.r,
   });
-  if (order.progress !== oldProgress) scanBoosts(state);
+  if (order.progress !== oldProgress) scanBoosts(state, civ.id);
   return { ok: true };
 }
 

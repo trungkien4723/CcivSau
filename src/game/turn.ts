@@ -75,7 +75,7 @@ export function processCivEconomy(state: GameState, civ: Civ): void {
     }
     civ.anarchyTurnsRemaining = Math.max(0, (civ.anarchyTurnsRemaining ?? 0) - 1);
     civ.score = scoreCiv(state, civ);
-    scanBoosts(state);
+    scanBoosts(state, civ.id);
     return;
   }
   if (!gameHasExpansion(state, 'riseAndFall') && civ.government) {
@@ -187,7 +187,7 @@ export function processCivEconomy(state: GameState, civ: Civ): void {
     processCityYieldExtras(state, city);
   }
   civ.score = scoreCiv(state, civ);
-  scanBoosts(state);
+  scanBoosts(state, civ.id);
   decayWarWeariness(state, civ);
 }
 

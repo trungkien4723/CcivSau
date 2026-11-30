@@ -426,6 +426,11 @@ export class MapRenderer {
       const units = unitsAt(state, v.tile.q, v.tile.r).filter((u) => unitVisibleToCiv(state, u, human.id));
       if (units.length > 0) this.drawUnits(ctx, units, v.cx, v.cy, hexSize, zoom, human);
     }
+    // Camps start with a guardian and a scout on the same tile. Draw their
+    // marker after units so the outpost remains identifiable underneath them.
+    for (const v of visible) {
+      if (v.seen && v.tile.barbCamp) this.drawBarbarianCampMarker(ctx, v.cx, v.cy, hexSize);
+    }
 
     // Yield overlay.
     if (this.selection.showYields) {
@@ -756,9 +761,6 @@ export class MapRenderer {
     if (tile.goodyHut) {
       ctx.font = `${iconSize * 1.05}px serif`;
       ctx.fillText('🎁', cx, cy + size * 0.06);
-    } else if (tile.barbCamp) {
-      ctx.font = `${iconSize * 1.05}px serif`;
-      ctx.fillText('🏴‍☠️', cx, cy + size * 0.06);
     }
 
     if (!seen) {
@@ -793,6 +795,34 @@ export class MapRenderer {
       ctx.moveTo(x - radius * 0.58, y + radius * 0.58);
       ctx.lineTo(x + radius * 0.58, y - radius * 0.58);
       ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawBarbarianCampMarker(ctx: CanvasRenderingContext2D, x: number, y: number, size: number): void {
+    const radius = Math.max(8, Math.min(16, size * 0.25));
+    const bx = x - size * 0.31;
+    const by = y + size * 0.29;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(bx, by, radius, 0, Math.PI * 2);
+    ctx.fillStyle = '#08090b';
+    ctx.fill();
+    ctx.strokeStyle = '#ff3948';
+    ctx.lineWidth = Math.max(1.5, radius * 0.16);
+    ctx.stroke();
+    ctx.font = `${radius * 1.45}px serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ff6873';
+    ctx.fillText('⛺', bx, by + 0.5);
+    if (size >= 54) {
+      ctx.font = `700 ${Math.max(8, size * 0.15)}px system-ui, sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#fff0f0';
+      ctx.shadowColor = '#08090b';
+      ctx.shadowBlur = 4;
+      ctx.fillText('BARB CAMP', bx + radius + 3, by);
     }
     ctx.restore();
   }
@@ -1051,11 +1081,19 @@ export class MapRenderer {
       ctx.save();
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fillStyle = barbarian ? '#251b1c' : exhausted ? '#30363b' : '#1b2430';
+      // Keep national units identifiable on the map with their civilization
+      // color, while barbarians retain a distinct black-and-red treatment.
+      ctx.fillStyle = barbarian ? '#08090b' : exhausted ? '#24282c' : '#101820';
       ctx.fill();
+      if (!barbarian && civ?.color) {
+        ctx.globalAlpha = exhausted ? 0.28 : 0.48;
+        ctx.fillStyle = civ.color;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
       ctx.lineWidth = selected ? 3 : barbarian ? 2.8 : 2;
       ctx.strokeStyle = selected ? '#ffffff' : (civ?.color ?? '#aa3333');
-      if (barbarian) ctx.strokeStyle = '#f5a623';
+      if (barbarian) ctx.strokeStyle = '#ff3948';
       ctx.stroke();
       if (selected) {
         ctx.beginPath();
@@ -1076,8 +1114,8 @@ export class MapRenderer {
         const badgeY = y - r * 0.72;
         ctx.beginPath(); ctx.arc(badgeX, badgeY, badgeR, 0, Math.PI * 2);
         ctx.fillStyle = '#19191b'; ctx.fill();
-        ctx.strokeStyle = '#f5a623'; ctx.lineWidth = 1; ctx.stroke();
-        ctx.font = `${badgeR * 1.4}px serif`; ctx.fillStyle = '#f5a623';
+        ctx.strokeStyle = '#ff3948'; ctx.lineWidth = 1; ctx.stroke();
+        ctx.font = `${badgeR * 1.4}px serif`; ctx.fillStyle = '#ff5965';
         ctx.fillText('☠', badgeX, badgeY + 0.5);
       }
       // HP bar.

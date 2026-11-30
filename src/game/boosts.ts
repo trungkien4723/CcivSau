@@ -265,8 +265,9 @@ export function grantDifficultyEraBoosts(state: GameState, civ: Civ): void {
 }
 
 /** Checks state-based boost conditions that don't have a single discrete event. */
-export function scanBoosts(state: GameState): void {
+export function scanBoosts(state: GameState, civId?: number): void {
   for (const civ of state.civs) {
+    if (civId !== undefined && civ.id !== civId) continue;
     if (!civ.alive) continue;
     const allianceLevels = Object.values(civ.diplomacy).flatMap((relation) => activeAllianceAgreements(relation).map(([, agreement]) => agreement.level));
     if (allianceLevels.length) triggerBoost(state, civ.id, 'alliance');

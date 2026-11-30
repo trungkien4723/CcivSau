@@ -70,8 +70,12 @@ export function canFoundCity(state: GameState, ownerId: number, q: number, r: nu
   for (const c of state.cities) {
     const t = getTile(state, c.q, c.r);
     if (!t) continue;
+    const distance = tileDistance(tile, t);
+    // City-spacing rules can only reject a city less than four hexes away.
+    // Avoid building/checking landmass connectivity for distant cities.
+    if (distance >= 4) continue;
     const minimumDistance = sameLandmass(state, tile, t) ? 4 : 3;
-    if (tileDistance(tile, t) < minimumDistance) {
+    if (distance < minimumDistance) {
       return { ok: false, reason: `Cities must be at least ${minimumDistance} tiles apart.` };
     }
   }
@@ -79,22 +83,34 @@ export function canFoundCity(state: GameState, ownerId: number, q: number, r: nu
 }
 
 /** Civ VI relaxes city spacing only when the two centers are on separate landmasses. */
+const landmassCache = new WeakMap<GameState, { turn: number; tiles: Tile[]; components: Map<string, number> }>();
+
 function sameLandmass(state: GameState, start: Tile, target: Tile): boolean {
   if (isWater(start) || isWater(target)) return false;
-  const targetKey = tileKey(target.q, target.r);
-  const seen = new Set<string>([tileKey(start.q, start.r)]);
-  const queue = [start];
-  for (let index = 0; index < queue.length; index++) {
-    const current = queue[index];
-    if (tileKey(current.q, current.r) === targetKey) return true;
-    for (const neighbor of tileNeighbors(state, current)) {
-      const key = tileKey(neighbor.q, neighbor.r);
-      if (isWater(neighbor) || seen.has(key)) continue;
-      seen.add(key);
-      queue.push(neighbor);
+  let cached = landmassCache.get(state);
+  if (!cached || cached.turn !== state.turn || cached.tiles !== state.tiles) {
+    const components = new Map<string, number>();
+    let component = 0;
+    for (const tile of state.tiles) {
+      const tileId = tileKey(tile.q, tile.r);
+      if (isWater(tile) || components.has(tileId)) continue;
+      component += 1;
+      components.set(tileId, component);
+      const queue = [tile];
+      for (let index = 0; index < queue.length; index++) {
+        for (const neighbor of tileNeighbors(state, queue[index])) {
+          const neighborId = tileKey(neighbor.q, neighbor.r);
+          if (isWater(neighbor) || components.has(neighborId)) continue;
+          components.set(neighborId, component);
+          queue.push(neighbor);
+        }
+      }
     }
+    cached = { turn: state.turn, tiles: state.tiles, components };
+    landmassCache.set(state, cached);
   }
-  return false;
+  return cached.components.get(tileKey(start.q, start.r)) !== undefined &&
+    cached.components.get(tileKey(start.q, start.r)) === cached.components.get(tileKey(target.q, target.r));
 }
 
 export function claimInitialCityTiles(state: GameState, city: City): void {
@@ -265,7 +281,7 @@ export function foundCity(state: GameState, unit: Unit): City | null {
       text: `${name} founded${isCapital ? ' — your capital' : ''}.`, type: 'city', q: tile.q, r: tile.r,
     });
   }
-  scanBoosts(state);
+  scanBoosts(state, civ.id);
   triggerBoost(state, civ.id, 'cities:2');
   if (tileNeighbors(state, tile).some((neighbor) => neighbor.terrain === 'coast' || neighbor.terrain === 'ocean')) {
     triggerBoost(state, civ.id, 'coastalCity');
@@ -2493,7 +2509,7 @@ export function completeProductionItem(state: GameState, city: City, item: Produ
   } else if (item.kind === 'project') {
     applyProject(state, civ, city, item.id, Math.min(item.progress, productionCost(state, city, item)));
   }
-  scanBoosts(state);
+  scanBoosts(state, city.owner);
 }
 
 function addBuilding(state: GameState, city: City, buildingId: string): void {
@@ -3184,7 +3200,7 @@ export function captureCity(state: GameState, city: City, newOwner: number, tran
   updateWarWearinessAmenities(state, newCiv);
   // Ownership-based Eurekas/Inspirations should resolve as soon as a captured
   // city and its districts/buildings transfer, rather than waiting for turn end.
-  scanBoosts(state);
+  scanBoosts(state, newCiv.id);
 }
 
 export function canLiberateCity(state: GameState, city: City, liberatorId: number): { ok: boolean; reason?: string } {
@@ -3267,7 +3283,7 @@ export function razeCity(state: GameState, city: City, razerId: number): { ok: b
   });
   updateWarWearinessAmenities(state, razer);
   checkLargestCivilizationMoment(state, razer);
-  scanBoosts(state);
+  scanBoosts(state, razer.id);
   return { ok: true };
 }
 

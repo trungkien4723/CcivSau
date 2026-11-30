@@ -1115,14 +1115,14 @@ a { color: var(--teal); }
 }
 .unit-march .icon-btn { margin-left: auto; }
 
-.research-modal { height: min(690px, 88dvh); }
+.research-modal { width: min(1500px, 96vw); height: min(820px, 92dvh); }
 .research-modal > .modal-body { flex: 1; display: flex; flex-direction: column; overflow: hidden; gap: 10px; }
 .research-status { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none; }
 .research-status > div { min-width: 0; flex: 1; }
 .research-status > span { flex: none; }
 .research-era-menu { display: flex; gap: 4px; flex: none; overflow-x: auto; scrollbar-width: thin; }
 .research-era-menu .chip { flex: none; white-space: nowrap; }
-.research-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, 28%); min-height: 0; flex: 1; gap: 12px; }
+.research-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); min-height: 0; flex: 1; gap: 12px; }
 .research-scroll { min-width: 0; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: #101b28; }
 .research-chart { position: relative; }
 .research-era { position: absolute; top: 6px; font-size: 12px; font-weight: 800; padding: 4px 6px; border-bottom: 1px solid var(--border-strong); color: var(--gold-2); background: rgba(16,27,40,0.95); z-index: 1; }
@@ -1152,8 +1152,12 @@ a { color: var(--teal); }
   .map-wrap:has(.unit-panel:not(.hidden), .city-panel:not(.hidden)) .minimap { bottom: calc(44% + 14px); }
 }
 @media (max-width: 700px) {
-  .research-modal { height: min(90dvh, 760px); }
+  .research-modal { width: 100%; height: min(90dvh, 760px); }
   .research-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1.5fr) minmax(0, 1fr); gap: 7px; }
+}
+@media (min-width: 701px) and (max-width: 1150px) {
+  .research-modal { width: 96vw; }
+  .research-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1.6fr) minmax(180px, 0.8fr); gap: 8px; }
 }
 .research-node[data-state]:not([data-state=""]) { padding-right: 24px; }
 .research-node[data-state]:not([data-state=""])::after {

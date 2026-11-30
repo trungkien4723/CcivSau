@@ -424,7 +424,7 @@ export function completeTech(state: GameState, civ: Civ, techId: string, overflo
     civ.researchGoal = null;
     if (!civ.researching) autoResearch(state, civ);
   }
-  scanBoosts(state);
+  scanBoosts(state, civ.id);
 }
 
 export function completeCivic(state: GameState, civ: Civ, civicId: string, overflow: number): void {
@@ -499,7 +499,7 @@ export function completeCivic(state: GameState, civ: Civ, civicId: string, overf
     civ.civicGoal = null;
     if (!civ.civic) autoCivic(state, civ);
   }
-  scanBoosts(state);
+  scanBoosts(state, civ.id);
 }
 
 export function processResearch(state: GameState, civ: Civ, science: number, culture: number): void {

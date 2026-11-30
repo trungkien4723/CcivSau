@@ -235,8 +235,11 @@ function openTree(app: GameApp, track: Track): void {
       const endX = position.x + CARD_WIDTH / 2 + parentFan;
       const startY = parent.y + CARD_HEIGHT;
       const endY = position.y;
-      const bend = Math.min(30, Math.max(12, (endY - startY) / 2));
-      path.setAttribute('d', `M ${startX} ${startY} C ${startX} ${startY + bend}, ${endX} ${endY - bend}, ${endX} ${endY}`);
+      // Civ VI's tree reads more clearly with square, orthogonal connectors.
+      // Route through a shared horizontal bus between the parent and child;
+      // fan offsets keep sibling links distinguishable when they share a node.
+      const busY = Math.round((startY + endY) / 2 + childFan + parentFan);
+      path.setAttribute('d', `M ${startX} ${startY} V ${busY} H ${endX} V ${endY}`);
       svg.append(path);
       links.push({ from: id, to: node.id, path });
     }

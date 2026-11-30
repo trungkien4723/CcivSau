@@ -444,6 +444,11 @@ export function tileMovementCost(
   to: Tile,
   opts: { allowEnemyCity?: boolean; allowEnemyDefensibleDistrict?: boolean; amphibiousAttack?: boolean } = {},
 ): number {
+  // Ordinary movement always crosses one hex edge. The only legal long edge
+  // is the Incan Qhapaq Ñan link between two mountain portals; rejecting
+  // everything else here keeps pathfinding and execution from skipping an
+  // expensive or restricted tile in between.
+  if (hexDistance(from.q, from.r, to.q, to.r) !== 1 && !usesQhapaqNanPortal(state, from, to)) return 999;
   const def = UNIT_BY_ID[unit.type];
   if (!def) return 999;
   const enemyCityTarget = opts.allowEnemyCity && state.cities.some((city) => city.q === to.q && city.r === to.r && city.owner !== unit.owner);
@@ -573,7 +578,40 @@ export function findPath(
 
   const portals = activeMountainPortals(state);
   const h = (t: Tile) => portals.length ? 0 : hexDistance(t.q, t.r, tq, tr);
-  const open: { tile: Tile; g: number; f: number }[] = [{ tile: start, g: 0, f: h(start) }];
+  type PathNode = { tile: Tile; g: number; f: number; order: number };
+  const open: PathNode[] = [];
+  let order = 0;
+  const before = (a: PathNode, b: PathNode) => a.f < b.f || a.f === b.f && a.order < b.order;
+  const pushOpen = (node: PathNode) => {
+    let index = open.push(node) - 1;
+    while (index > 0) {
+      const parent = Math.floor((index - 1) / 2);
+      if (before(open[parent], node)) break;
+      open[index] = open[parent];
+      index = parent;
+    }
+    open[index] = node;
+  };
+  const popOpen = (): PathNode | undefined => {
+    if (!open.length) return undefined;
+    const first = open[0];
+    const last = open.pop()!;
+    if (open.length) {
+      let index = 0;
+      while (true) {
+        const left = index * 2 + 1;
+        const right = left + 1;
+        if (left >= open.length) break;
+        const child = right < open.length && before(open[right], open[left]) ? right : left;
+        if (before(last, open[child])) break;
+        open[index] = open[child];
+        index = child;
+      }
+      open[index] = last;
+    }
+    return first;
+  };
+  pushOpen({ tile: start, g: 0, f: h(start), order: order++ });
   const cameFrom = new Map<string, string>();
   const gScore = new Map<string, number>([[tileKey(start.q, start.r), 0]]);
   const closed = new Set<string>();
@@ -581,8 +619,7 @@ export function findPath(
   let iterations = 0;
 
   while (open.length > 0 && iterations++ < 8000) {
-    open.sort((a, b) => a.f - b.f);
-    const cur = open.shift()!;
+    const cur = popOpen()!;
     const ck = tileKey(cur.tile.q, cur.tile.r);
     if (closed.has(ck)) continue;
     closed.add(ck);
@@ -601,7 +638,10 @@ export function findPath(
     for (const next of movementPathNeighbors(state, cur.tile, portals)) {
       const nk = tileKey(next.q, next.r);
       if (closed.has(nk)) continue;
-      if (next !== goal && !canEnterTile(state, unit, next, opts.ignoreUnits)) continue;
+      // Check every tile, including the destination. A path preview must not
+      // make a closed foreign border look traversable just because it is the
+      // requested endpoint.
+      if (!canEnterTile(state, unit, next, opts.ignoreUnits)) continue;
       const step = tileMovementCost(state, unit, cur.tile, next);
       if (step >= 999) continue;
       const ng = cur.g + step;
@@ -609,7 +649,7 @@ export function findPath(
       if ((gScore.get(nk) ?? Infinity) <= ng) continue;
       gScore.set(nk, ng);
       cameFrom.set(nk, ck);
-      open.push({ tile: next, g: ng, f: ng + h(next) });
+      pushOpen({ tile: next, g: ng, f: ng + h(next), order: order++ });
     }
   }
   return null;

@@ -1035,7 +1035,7 @@ export function aiTurn(state: GameState, civ: Civ): void {
   for (const unit of state.units.filter((candidate) => candidate.owner === civ.id)) {
     if (!formationBlocker(state, unit)) formMilitaryFormation(state, unit);
   }
-  scanBoosts(state);
+  scanBoosts(state, civ.id);
 }
 
 function aiCityBombard(state: GameState, civ: Civ): void {
@@ -1219,8 +1219,22 @@ export function spawnBarbarians(state: GameState): void {
   maybeSpawnBarbarianOutpost(state, rng);
   initializeBarbarianOutposts(state);
   const camps = state.tiles.filter((tile) => tile.barbCamp);
+  // Migrate pre-cap saves: older barbarian reinforcements were not tagged with
+  // their source camp and therefore escaped the new per-camp population limit.
+  for (const unit of state.units) {
+    if (unit.owner !== -1 || unit.barbarianHomeCamp || camps.length === 0) continue;
+    const here = getTile(state, unit.q, unit.r);
+    const home = here ? camps.reduce((nearest, camp) =>
+      tileDistance(here, camp) < tileDistance(here, nearest) ? camp : nearest) : undefined;
+    if (home) unit.barbarianHomeCamp = { q: home.q, r: home.r };
+  }
   if (state.turn % 3 !== 0) { state.rngState = rng.state; return; }
   for (const camp of camps) {
+    const homeUnits = state.units.filter((unit) => unit.owner === -1 &&
+      unit.barbarianHomeCamp?.q === camp.q && unit.barbarianHomeCamp?.r === camp.r).length;
+    // Keep a camp's active force bounded. Units are otherwise allowed to roam,
+    // so counting only units standing next to the camp caused endless waves.
+    if (homeUnits >= 3) continue;
     const targetCity = camp.barbarianRaidTargetCityId === undefined
       ? undefined : state.cities.find((city) => city.id === camp.barbarianRaidTargetCityId);
     if (targetCity) {
@@ -1237,18 +1251,21 @@ export function spawnBarbarians(state: GameState): void {
     if (camp.barbarianRaidTargetCityId !== undefined) delete camp.barbarianRaidTargetCityId;
     const nearby = state.units.filter((u) => {
       if (u.owner !== -1) return false;
+      if (u.barbarianHomeCamp?.q === camp.q && u.barbarianHomeCamp?.r === camp.r) return true;
       const t = getTile(state, u.q, u.r);
-      return t ? tileDistance(t, camp) <= 2 : false;
+      return t ? tileDistance(t, camp) <= 4 : false;
     }).length;
-    if (nearby >= 2) continue;
+    if (nearby >= 3) continue;
     if (!rng.chance(0.55)) continue;
     const type = barbarianSpawnUnit(state, rng);
-    spawnUnit(state, -1, type, camp.q, camp.r);
-    if (rng.chance(0.25)) {
+    const spawned = spawnUnit(state, -1, type, camp.q, camp.r);
+    if (spawned) spawned.barbarianHomeCamp = { q: camp.q, r: camp.r };
+    if (spawned && homeUnits + 1 < 3 && rng.chance(0.25)) {
       const naval = state.tiles.filter((t) => t.terrain === 'coast' && tileDistance(t, camp) <= 3);
       if (naval.length > 0) {
         const t = rng.pick(naval);
-        spawnUnit(state, -1, 'galley', t.q, t.r);
+        const ship = spawnUnit(state, -1, 'galley', t.q, t.r);
+        if (ship) ship.barbarianHomeCamp = { q: camp.q, r: camp.r };
       }
     }
   }
@@ -1264,7 +1281,7 @@ function barbarianSpawnUnit(state: GameState, rng: RNG): string {
   // could spawn Infantry in the Industrial Era or leave barbarians behind a
   // civilization's researched military technology.
   const available = majors.flatMap((civ) => availableUnitsForCiv(state, civ))
-    .filter((unit) => !unit.uniqueTo && unit.domain === 'land' &&
+    .filter((unit) => !unit.uniqueTo && !unit.faithCost && unit.domain === 'land' &&
       ['melee', 'antiCavalry', 'ranged', 'siege', 'cavalry'].includes(unit.class) &&
       ((unit.strength ?? 0) > 0 || (unit.rangedStrength ?? unit.bombardStrength ?? 0) > 0));
   const highestEra = available.reduce((highest, unit) => Math.max(highest, eraIndex(unit.era)), -1);
