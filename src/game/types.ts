@@ -1686,6 +1686,8 @@ export interface Spy {
   missionTargetOwner?: number;
   /** Gold accumulated by an active Siphon Funds operation. */
   missionGoldAccumulated?: number;
+  /** Eureka selected when a Steal Tech Boost operation begins. */
+  missionTechId?: string;
   turnsRemaining?: number;
 }
 
