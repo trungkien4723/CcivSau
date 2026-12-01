@@ -503,7 +503,7 @@ export function processSpyTurn(state: GameState, civ: Civ): void {
       const targetCity = state.cities.find((city) => city.id === spy.targetCityId);
       if (targetCity && targetCity.owner === (spy.missionTargetOwner ?? targetCity.owner) &&
           targetCity.owner !== civ.id && hasCommercialHub(state, targetCity.id)) {
-        spy.missionGoldAccumulated = (spy.missionGoldAccumulated ?? 0) + cityStats(state, targetCity!).yields.gold;
+        spy.missionGoldAccumulated = (spy.missionGoldAccumulated ?? 0) + cityStats(state, targetCity).commercialHubGold;
       }
     }
     if ((spy.turnsRemaining ?? 0) > 0) spy.turnsRemaining!--;
