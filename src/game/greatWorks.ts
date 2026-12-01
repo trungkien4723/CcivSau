@@ -160,6 +160,40 @@ export function moveGreatWorkToCity(state: GameState, civ: Civ, workId: number, 
   return true;
 }
 
+/** Eligible works housed in the active Theater Square buildings of a target city. */
+export function stealableGreatWorks(state: GameState, targetCityId: number, receiverId: number): GreatWorkRecord[] {
+  const target = state.cities.find((city) => city.id === targetCityId);
+  const receiver = state.civs.find((civ) => civ.id === receiverId);
+  if (!target || !receiver) return [];
+  const theater = state.tiles.find((tile) => tile.cityId === target.id && tile.district?.type === 'theaterSquare' &&
+    tile.district.complete && !tile.district.pillaged);
+  if (!theater?.district) return [];
+  const activeBuildings = theater.district.buildings.filter((id) =>
+    !theater.district!.pillagedBuildings?.includes(id) && !target.pillagedBuildings?.includes(id));
+  return (state.greatWorks ?? []).filter((work) => work.ownerId === target.owner && work.cityId === target.id &&
+    !!work.slotSource && activeBuildings.some((id) => work.slotSource!.startsWith(`building:${id}:`)) &&
+    state.cities.some((city) => city.owner === receiverId && !!freeSlot(state, city, work.type)));
+}
+
+/** Move one selected Great Work from a foreign Theater Square into the first compatible owned slot. */
+export function stealGreatWork(state: GameState, receiverId: number, targetCityId: number, workId: number): GreatWorkRecord | undefined {
+  const receiver = state.civs.find((civ) => civ.id === receiverId);
+  const target = state.cities.find((city) => city.id === targetCityId);
+  const work = stealableGreatWorks(state, targetCityId, receiverId).find((entry) => entry.id === workId);
+  if (!receiver || !target || !work) return undefined;
+  const destination = state.cities.find((city) => city.owner === receiverId && !!freeSlot(state, city, work.type));
+  const slot = destination && freeSlot(state, destination, work.type);
+  if (!destination || !slot) return undefined;
+  work.ownerId = receiverId;
+  work.cityId = destination.id;
+  work.slotType = slot.type;
+  work.slotSource = slot.source;
+  const previousOwner = state.civs.find((civ) => civ.id === target.owner);
+  if (previousOwner) refreshGreatWorkCounts(state, previousOwner);
+  refreshGreatWorkCounts(state, receiver);
+  return work;
+}
+
 function nextId(state: GameState): number {
   return (state.greatWorks ?? []).reduce((max, work) => Math.max(max, work.id), 0) + 1;
 }

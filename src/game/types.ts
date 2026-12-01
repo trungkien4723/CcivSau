@@ -1688,6 +1688,8 @@ export interface Spy {
   missionGoldAccumulated?: number;
   /** Eureka selected when a Steal Tech Boost operation begins. */
   missionTechId?: string;
+  /** Great Work selected when a Great Work Heist operation begins. */
+  missionGreatWorkId?: number;
   turnsRemaining?: number;
 }
 

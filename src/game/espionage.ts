@@ -10,11 +10,12 @@ import { addEraScore } from './moments';
 import { goldenAgeDedicationApplies, normalAgeDedicationApplies } from './dedications';
 import { TECHS, TECH_BY_ID } from './data/techs';
 import { grantTechBoost } from './boosts';
+import { stealableGreatWorks, stealGreatWork } from './greatWorks';
 
-export type SpyMissionId = 'gainSources' | 'listeningPost' | 'siphonFunds' | 'stealTechBoost';
+export type SpyMissionId = 'gainSources' | 'listeningPost' | 'siphonFunds' | 'stealTechBoost' | 'greatWorkHeist';
 
 const missionName = (mission: SpyMissionId | string | undefined): string => ({
-  gainSources: 'Gain Sources', listeningPost: 'Listening Post', siphonFunds: 'Siphon Funds', stealTechBoost: 'Steal Tech Boost',
+  gainSources: 'Gain Sources', listeningPost: 'Listening Post', siphonFunds: 'Siphon Funds', stealTechBoost: 'Steal Tech Boost', greatWorkHeist: 'Great Work Heist',
 })[mission as SpyMissionId] ?? 'Spy Operation';
 
 function hasCommercialHub(state: GameState, cityId: number): boolean {
@@ -141,6 +142,9 @@ export function spyMissionBlocker(state: GameState, civId: number, spyId: number
     const target = city && state.civs.find((entry) => entry.id === city.owner);
     if (!civ || !target || !stealableTechs(state, civ, target).length) return 'This civilization has no available Eureka to steal.';
   }
+  if (mission === 'greatWorkHeist' && !stealableGreatWorks(state, targetCityId, civId).length) {
+    return 'Great Work Heist requires an active Theater Square holding a work and an empty compatible slot in your empire.';
+  }
   const alreadyAssigned = state.civs.some((owner) => owner.spies?.some((other) =>
     (owner.id !== civId || other.id !== spyId) && other.status === 'operating' &&
       other.targetCityId === targetCityId && other.mission === mission,
@@ -183,6 +187,7 @@ export function sendSpyToCity(state: GameState, civId: number, spyId: number, ta
   spy.missionTargetOwner = undefined;
   spy.targetDistrict = undefined;
   spy.missionTechId = undefined;
+  spy.missionGreatWorkId = undefined;
   return { ok: true };
 }
 
@@ -201,14 +206,14 @@ export function startSpyMission(state: GameState, civId: number, spyId: number, 
   if (Object.values(relation?.alliances ?? {}).some((alliance) => alliance.turns > 0) || (relation?.allianceTurns ?? 0) > 0) {
     return { ok: false, reason: 'Spies cannot operate in an ally’s city.' };
   }
-  if (!['gainSources', 'listeningPost', 'siphonFunds', 'stealTechBoost'].includes(mission)) return { ok: false, reason: 'Unknown Spy operation.' };
+  if (!['gainSources', 'listeningPost', 'siphonFunds', 'stealTechBoost', 'greatWorkHeist'].includes(mission)) return { ok: false, reason: 'Unknown Spy operation.' };
   const blocker = spyMissionBlocker(state, civ.id, spy.id, city.id, mission);
   if (blocker) return { ok: false, reason: blocker };
   spy.status = 'operating';
   spy.mission = mission;
   spy.targetCityId = city.id;
   spy.missionTargetOwner = city.owner;
-  spy.turnsRemaining = spyMissionDuration(state, spy, mission === 'siphonFunds' || mission === 'stealTechBoost');
+  spy.turnsRemaining = spyMissionDuration(state, spy, mission === 'siphonFunds' || mission === 'stealTechBoost' || mission === 'greatWorkHeist');
   if (mission === 'siphonFunds') spy.missionGoldAccumulated = 0;
   if (mission === 'stealTechBoost') {
     const targetCiv = state.civs.find((entry) => entry.id === city.owner)!;
@@ -216,6 +221,13 @@ export function startSpyMission(state: GameState, civId: number, spyId: number, 
     spy.missionTechId = rng.pick(stealableTechs(state, civ, targetCiv));
     state.rngState = rng.state;
     spy.targetDistrict = campusTarget(state, city.id)?.type;
+  }
+  if (mission === 'greatWorkHeist') {
+    const works = stealableGreatWorks(state, city.id, civ.id);
+    const rng = new RNG(state.rngState);
+    spy.missionGreatWorkId = rng.pick(works).id;
+    state.rngState = rng.state;
+    spy.targetDistrict = 'theaterSquare';
   }
   return { ok: true };
 }
@@ -232,6 +244,7 @@ function finishMission(state: GameState, civ: Civ, spy: Spy): void {
     spy.turnsRemaining = undefined;
     spy.missionGoldAccumulated = undefined;
     spy.missionTechId = undefined;
+    spy.missionGreatWorkId = undefined;
     return;
   }
   if (spy.mission === 'siphonFunds') {
@@ -332,8 +345,59 @@ function finishMission(state: GameState, civ: Civ, spy: Spy): void {
         return;
       }
     }
+  } else if (spy.mission === 'greatWorkHeist') {
+    const works = stealableGreatWorks(state, city.id, civ.id);
+    const targetWork = works.find((work) => work.id === spy.missionGreatWorkId);
+    if (!targetWork) {
+      if (civ.isHuman) state.notifications.push({
+        id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+        text: `Great Work Heist failed in ${city.name}; the selected work or a compatible slot is no longer available.`,
+        type: 'bad', q: city.q, r: city.r,
+      });
+    } else {
+      const rng = new RNG(state.rngState);
+      const outcome = rng.int(0, 99);
+      state.rngState = rng.state;
+      const rankBonus = Math.max(0, spyOperationalLevel(civ, spy) - 1);
+      const successChance = Math.min(80, 50 + rankBonus * 10);
+      const failureCutoff = 100 - Math.max(4, 16 - rankBonus * 4);
+      if (outcome < successChance) {
+        const work = stealGreatWork(state, civ.id, city.id, targetWork.id);
+        if (!work) {
+          if (civ.isHuman) state.notifications.push({
+            id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+            text: `Great Work Heist failed in ${city.name}; no compatible slot remained.`, type: 'bad', q: city.q, r: city.r,
+          });
+        } else {
+          const yields = cityStats(state, city).yields;
+          if (civ.leaderVariantId === 'wuZetian') {
+            civ.scienceOverflow += yields.science;
+            civ.cultureOverflow += yields.culture;
+            civ.faith += yields.faith;
+          }
+          if (normalAgeDedicationApplies(civ, 'bodyguardLies')) addEraScore(state, civ, 1, 'completed a successful offensive Spy operation');
+          if (civ.isHuman) state.notifications.push({
+            id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+            text: `Great Work Heist succeeded in ${city.name}: stole “${work.title ?? 'a Great Work'}”${civ.leaderVariantId === 'wuZetian' ? `; Wu Zetian also gains ${yields.science} Science, ${yields.culture} Culture and ${yields.faith} Faith` : ''}.`,
+            type: 'good', q: city.q, r: city.r,
+          });
+        }
+      } else if (outcome < failureCutoff) {
+        if (civ.isHuman) state.notifications.push({
+          id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+          text: `Great Work Heist failed in ${city.name}; the Spy escaped detection.`, type: 'bad', q: city.q, r: city.r,
+        });
+      } else {
+        civ.spies = (civ.spies ?? []).filter((entry) => entry.id !== spy.id);
+        if (civ.isHuman) state.notifications.push({
+          id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+          text: `The Spy was caught and lost during Great Work Heist in ${city.name}.`, type: 'bad', q: city.q, r: city.r,
+        });
+        return;
+      }
+    }
   }
-  if (civ.isHuman && spy.mission !== 'siphonFunds' && spy.mission !== 'stealTechBoost') state.notifications.push({
+  if (civ.isHuman && spy.mission !== 'siphonFunds' && spy.mission !== 'stealTechBoost' && spy.mission !== 'greatWorkHeist') state.notifications.push({
     id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
     text: `${missionName(spy.mission)} completed in ${city.name}.`,
     type: 'diplo', q: city.q, r: city.r,
@@ -342,6 +406,7 @@ function finishMission(state: GameState, civ: Civ, spy: Spy): void {
   spy.mission = undefined;
   spy.missionTargetOwner = undefined;
   spy.missionTechId = undefined;
+  spy.missionGreatWorkId = undefined;
   spy.targetCityId = city.id;
   spy.turnsRemaining = undefined;
 }
