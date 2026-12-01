@@ -7,6 +7,15 @@ import { gameHasExpansion } from './ruleset';
 
 type Slot = { type: GreatWorkSlotType; source: string; q: number; r: number };
 
+export function archaeologicalMuseumCapacity(state: GameState, city: City): number {
+  const hasMuseum = city.buildings.includes('archaeologicalMuseum') && !city.pillagedBuildings?.includes('archaeologicalMuseum') ||
+    state.tiles.some((tile) => tile.cityId === city.id && tile.district?.complete && !tile.district.pillaged &&
+      tile.district.buildings.includes('archaeologicalMuseum') && !tile.district.pillagedBuildings?.includes('archaeologicalMuseum'));
+  if (!hasMuseum) return 0;
+  const owner = state.civs.find((civ) => civ.id === city.owner);
+  return owner?.civ === 'england' && !gameHasExpansion(state, 'gatheringStorm') ? 6 : 3;
+}
+
 function citySlots(state: GameState, city: City): Slot[] {
   const slots: Slot[] = [];
   const buildings = city.buildings.filter((id) => !city.pillagedBuildings?.includes(id))
@@ -21,8 +30,13 @@ function citySlots(state: GameState, city: City): Slot[] {
   for (const { id, q, r } of buildings) {
     const def = BUILDING_BY_ID[id];
     for (const [type, count] of Object.entries(def?.greatWorkSlots ?? {})) {
-      const slotCount = id === 'palace' && state.civs.find((civ) => civ.id === city.owner)?.civ === 'kongo'
-        ? 5 : count ?? 0;
+      const owner = state.civs.find((civ) => civ.id === city.owner);
+      const englandMuseum = id === 'archaeologicalMuseum' && owner?.civ === 'england' &&
+        !gameHasExpansion(state, 'gatheringStorm');
+      const sundiataMarket = id === 'market' && owner?.civ === 'mali' && owner.leaderVariantId === 'sundiataKeita' &&
+        city.originalOwner === owner.id;
+      const slotCount = id === 'palace' && owner?.civ === 'kongo' ? 5
+        : sundiataMarket ? 2 : englandMuseum ? 6 : count ?? 0;
       for (let n = 0; n < slotCount; n++) slots.push({ type: type as GreatWorkSlotType, source: `building:${id}:${n}`, q, r });
     }
   }

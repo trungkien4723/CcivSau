@@ -5,11 +5,13 @@ import { hexDistance } from './hex';
 import { spawnUnit } from './spawn';
 import { captureCity } from './cities';
 import { civMods } from './mods';
-import { governorForCity, hasGovernorPromotion } from './governors';
+import { governorForCity, hasGovernorPromotion, hasIbrahimForeignCapitalPromotion } from './governors';
 import { hasActiveAlliance } from './alliances';
 import { goldenAgeDedicationApplies } from './dedications';
 import { transferStoredRelicOwnership } from './religion';
 import { UNIT_BY_ID } from './data/units';
+import { DISTRICT_BY_ID } from './data/districts';
+import { IMPROVEMENT_BY_ID } from './data/terrain';
 import { gameHasExpansion } from './ruleset';
 
 const LOYALTY_PRESSURE_RADIUS = 9;
@@ -36,6 +38,7 @@ function citizenPressureByCivilization(state: GameState, target: City): Map<numb
   for (const source of state.cities) {
     const civ = state.civs.find((entry) => entry.id === source.owner);
     if (!civ || !civ.alive || civ.isCityState) continue;
+    if (source.owner !== target.owner && hasIbrahimForeignCapitalPromotion(state, target.owner, source.owner, 'grandVizier')) continue;
     const alliance = civ.diplomacy[target.owner];
     if (civ.id !== target.owner && hasActiveAlliance(alliance, 'cultural')) continue;
     pressure.set(civ.id, (pressure.get(civ.id) ?? 0) + citizensExertedBy(civ, source, target));
@@ -80,13 +83,32 @@ export function loyaltyPerTurn(state: GameState, city: City): number {
   const cityTile = state.tiles.find((tile) => tile.q === city.q && tile.r === city.r);
   if (capitalTile && cityTile && cityTile.continent !== capitalTile.continent &&
       goldenAgeDedicationApplies(owner, 'hicSuntDracones')) result += 2;
-  if (owner.civ === 'spain' && capitalTile && cityTile && cityTile.continent !== capitalTile.continent &&
+  if (owner.civ === 'england' && gameHasExpansion(state, 'riseAndFall') && capitalTile && cityTile &&
+      cityTile.continent !== capitalTile.continent && state.tiles.some((tile) => tile.cityId === city.id &&
+        tile.district?.type === 'royalDockyard' && tile.district.complete && !tile.district.pillaged)) result += 4;
+  if (owner.civ === 'america' && owner.leaderVariantId === 'abrahamLincoln' && gameHasExpansion(state, 'riseAndFall')) {
+    result += state.tiles.filter((tile) => tile.cityId === city.id && tile.district?.complete && !tile.district.pillaged &&
+      (tile.district.type === 'industrialZone' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'industrialZone')).length * 3;
+    result -= state.tiles.filter((tile) => tile.cityId === city.id && tile.owner === owner.id &&
+      tile.improvement === 'plantation' && !tile.improvementPillaged).length * 2;
+  }
+  const originalSpanishCapital = owner.civ === 'spain'
+    ? state.cities.find((candidate) => candidate.originalOwner === owner.id && candidate.originalCapital)
+    : undefined;
+  const originalSpanishCapitalTile = originalSpanishCapital
+    ? state.tiles.find((tile) => tile.q === originalSpanishCapital.q && tile.r === originalSpanishCapital.r)
+    : undefined;
+  if (owner.civ === 'spain' && gameHasExpansion(state, 'riseAndFall') && originalSpanishCapitalTile && cityTile &&
+      cityTile.continent !== originalSpanishCapitalTile.continent &&
       state.tiles.some((tile) => tile.improvement === 'mission' && !tile.improvementPillaged &&
         hexDistance(tile.q, tile.r, cityTile.q, cityTile.r) === 1 && tile.cityId !== undefined &&
         state.cities.find((candidate) => candidate.id === tile.cityId)?.owner === owner.id)) result += 2;
   if (state.tiles.some((tile) => tile.cityId === city.id && tile.district?.type === 'governmentPlaza' &&
       tile.district.complete && !tile.district.pillaged)) result += 8;
   if (governorForCity(state, city.id)?.civ.id === owner.id) result += 8;
+  if (owner.civ === 'mapuche' && state.cities.some((governorCity) => governorCity.owner === owner.id &&
+      governorForCity(state, governorCity.id)?.civ.id === owner.id &&
+      hexDistance(governorCity.q, governorCity.r, city.q, city.r) <= 9)) result += 4;
   const audienceChamber = state.cities.some((ownedCity) => ownedCity.owner === owner.id &&
     (ownedCity.buildings.includes('audienceChamber') && !ownedCity.pillagedBuildings?.includes('audienceChamber') ||
       state.tiles.some((tile) => tile.cityId === ownedCity.id && tile.district?.complete && !tile.district.pillaged &&
@@ -104,7 +126,10 @@ export function loyaltyPerTurn(state: GameState, city: City): number {
       (UNIT_BY_ID[unit.type]?.bombardStrength ?? 0) > 0));
   if (garrison) {
     result += civMods(state, owner).loyaltyIfGarrisoned ?? 0;
-    if (owner.civ === 'zulu') result += (garrison.formationSize ?? 1) > 1 ? 5 : 3;
+    if (owner.civ === 'zulu') {
+      const isCorpsOrArmy = UNIT_BY_ID[garrison.type]?.domain === 'land' && (garrison.formationSize ?? 1) > 1;
+      result += isCorpsOrArmy ? 5 : 3;
+    }
   }
   const ownerReligion = state.religions.find((religion) => religion.founder === owner.id);
   if (ownerReligion && city.religion !== null) result += city.religion === ownerReligion.id ? 3 : -3;
@@ -115,6 +140,19 @@ export function loyaltyPerTurn(state: GameState, city: City): number {
   if (owner.civ === 'persia' && owner.leader === 'Cyrus' && city.occupiedBy !== undefined && cityHasGarrisonedMilitaryUnit(state, city)) result += 5;
   if (owner.policies.includes('automatedWorkforce')) result -= 5;
   result += city.greatPersonLoyaltyPerTurn ?? 0;
+  if (owner.civ === 'ottomans' && city.originalOwner !== owner.id) result += 4;
+  if (owner.civ === 'netherlands') {
+    for (const route of owner.tradeRoutes) {
+      const origin = state.cities.find((candidate) => candidate.id === route.fromCity);
+      const destination = state.cities.find((candidate) => candidate.id === route.toCity);
+      if (origin?.id === city.id && destination?.owner === owner.id) result += 2;
+    }
+  }
+  if (owner.civ === 'sweden') {
+    result += state.tiles.filter((tile) => tile.cityId === city.id && tile.owner === owner.id &&
+      tile.improvement === 'openAirMuseum' && !tile.improvementPillaged)
+      .reduce((sum, tile) => sum + (IMPROVEMENT_BY_ID.openAirMuseum?.loyaltyPerTurn ?? 0), 0);
+  }
   return result;
 }
 
@@ -223,9 +261,17 @@ export function processCityLoyalty(state: GameState): void {
     if (city.occupiedBy !== undefined && !state.civs.some((civ) => civ.id === city.occupiedBy && civ.alive)) {
       delete city.occupiedBy;
     }
+    const owner = state.civs.find((civ) => civ.id === city.owner);
     const protectedByStatue = state.tiles.some((tile) => tile.owner === city.owner && tile.wonder === 'statueOfLiberty' &&
       hexDistance(tile.q, tile.r, city.q, city.r) <= 6);
-    if (protectedByStatue) {
+    const currentCapital = state.cities.find((candidate) => candidate.owner === city.owner && candidate.isCapital);
+    const capitalTile = currentCapital && state.tiles.find((tile) => tile.q === currentCapital.q && tile.r === currentCapital.r);
+    const cityTile = state.tiles.find((tile) => tile.q === city.q && tile.r === city.r);
+    const phoenicianCoastalColony = owner?.civ === 'phoenicia' && city.originalOwner === city.owner && cityTile && capitalTile &&
+      cityTile.continent === capitalTile.continent && state.tiles.some((tile) => tile.q === city.q && tile.r === city.r &&
+        (tile.terrain === 'coast' || tile.terrain === 'lake' || state.tiles.some((neighbor) =>
+          hexDistance(neighbor.q, neighbor.r, tile.q, tile.r) === 1 && ['coast', 'lake'].includes(neighbor.terrain))));
+    if (protectedByStatue || phoenicianCoastalColony) {
       city.loyalty = 100;
       city.loyaltyPerTurn = 0;
       continue;
@@ -234,7 +280,6 @@ export function processCityLoyalty(state: GameState): void {
     const delta = loyaltyPerTurn(state, city);
     city.loyaltyPerTurn = delta;
     city.loyalty = Math.max(0, Math.min(100, current + delta));
-    const owner = state.civs.find((civ) => civ.id === city.owner);
     if (current + delta <= 0 && delta < 0 && owner && !owner.isCityState) makeFreeCity(state, city, owner);
   }
 }

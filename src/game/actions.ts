@@ -8,12 +8,13 @@ import {
   productionOptions, queueItem, purchaseCityTile, canLiberateCity, liberateCity, canRazeCity, razeCity,
 } from './cities';
 import {
-  attackTargets, canAttackCity, canAttackDefensibleDistrict, canAttackUnit, canTheologicalCombat, combatPrediction, encampmentBombardTargets, resolveCityBombard, resolveCityCombat, resolveDefensibleDistrictCombat, resolveEncampmentBombard, resolveTheologicalCombat, resolveUnitCombat,
+  attackTargets, canAttackCity, canAttackDefensibleDistrict, canAttackUnit, canTheologicalCombat, combatPrediction, encampmentBombardTargets, oppidumBombardTargets, resolveAirPillage, resolveCityBombard, resolveCityCombat, resolveDefensibleDistrictCombat, resolveEncampmentBombard, resolveOppidumBombard, resolveTheologicalCombat, resolveUnitCombat, type UnitAttackMode,
 } from './combat';
 import {
-  buildImprovement, canConvertAdjacentBarbarians, canHarvestFeature, canHarvestResource, canHealReligiousUnits, canRushDistrictWithBuilder, canRushEngineeringDistrict, canUseRoyalSociety, useRoyalSociety, convertAdjacentBarbarians, canManuallyDisbandUnit, disbandUnit, establishRouteWithUnit, canFortifyUnit, fortifyUnit, foundCityWithUnit, healReligiousUnits,
-  harvestFeature, harvestResource, moveUnit, plantWoods, canPlantWoods, promoteUnit, repairPillagedImprovement, spreadReligionWithUnit, unitUpgradeInfo, upgradeUnit, validImprovementsForTile,
-  buildMilitaryRoute, canBuildMilitaryRoad, canBuildRailroad, canCondemnHeretic, canPillage, canRepairPillagedTile, condemnHeretic, pillageImprovement, rushDistrictWithBuilder, rushEngineeringDistrict, paradropUnit, canParadropTo,
+  buildImprovement, canConvertAdjacentBarbarians, canHarvestFeature, canHarvestResource, canHealReligiousUnits, canRushDistrictWithBuilder, canRushEngineeringDistrict, canRushWonderWithBuilder, canUseRoyalSociety, useRoyalSociety, convertAdjacentBarbarians, canManuallyDisbandUnit, disbandUnit, establishRouteWithUnit, canFortifyUnit, fortifyUnit, foundCityWithUnit, healReligiousUnits,
+  harvestFeature, harvestResource, moveUnit, plantWoods, canPlantWoods, promoteUnit, repairPillagedImprovement, spreadReligionWithUnit, unitUpgradeInfos, upgradeUnit, validImprovementsForTile,
+  buildMilitaryRoute, canBuildMilitaryRoad, canBuildRailroad, canCondemnHeretic, canPillage, canRepairPillagedTile, condemnHeretic, pillageImprovement, rushDistrictWithBuilder, rushEngineeringDistrict, rushWonderWithBuilder, paradropUnit, canParadropTo, formMovementEscort, releaseMovementEscort,
+  canExcavateAntiquitySite, excavateAntiquitySite, rebaseAircraftUnit, patrolAircraftUnit,
 } from './units';
 import { activateGreatWorkUnit, canActivateGreatWorkUnit } from './greatWorks';
 import {
@@ -26,7 +27,7 @@ import {
 } from './religion';
 import { activateGreatPersonUnit, canRecruit, recruitGreatPerson, availableGreatPeople, passGreatPerson, retireGreatGeneralForPromotion, retireGreatGeneralForCombatStrength, retireGreatAdmiralForPromotion, retireGreatAdmiralToCityState } from './greatPeople';
 import {
-  canDeclareFormalWar, canDeclareGoldenAgeWar, canDeclareProtectorateWar, canDeclareWar, canMakePeace, declareFriendship, declareWar, denounce, formAlliance, giftGold, greetCiv, makePeace, syncSuzerainWars,
+  canDeclareFormalWar, canDeclareGoldenAgeWar, canDeclareLiberationWar, canDeclareProtectorateWar, canDeclareTerritorialExpansionWar, canDeclareWar, canMakePeace, declareFriendship, declareWar, denounce, formAlliance, giftGold, greetCiv, makePeace, syncSuzerainWars,
   levyCityState, previewEnvoyAssignment, sendEnvoy, toggleOpenBorders, toggleTradeAgreement,
 } from './diplomacy';
 import { adoptGovernment, availableGovernments, policySlots, policySlotsBlocker, setPolicies, togglePolicy } from './politics';
@@ -43,6 +44,7 @@ import { grantTechBoost } from './boosts';
 import { formMilitaryFormation, retireGreatGeneralToFormation, retireGreatAdmiralToFleet } from './formations';
 import { applyDedicationSelectionRewards } from './dedicationRewards';
 import { gameHasExpansion } from './ruleset';
+import { createLuxuryResourceDeal } from './luxuryDeals';
 
 export interface ActionResult {
   ok: boolean;
@@ -90,6 +92,21 @@ export function formMilitaryFormationAction(state: GameState, unitId: number): A
   const unit = ownUnit(state, unitId);
   if (!unit) return { ok: false, reason: 'No such unit.' };
   const result = formMilitaryFormation(state, unit);
+  return result.ok ? { ok: true } : { ok: false, reason: result.reason };
+}
+
+export function formMovementEscortAction(state: GameState, escortId: number, passengerId: number): ActionResult {
+  const escort = ownUnit(state, escortId);
+  const passenger = ownUnit(state, passengerId);
+  if (!escort || !passenger) return { ok: false, reason: 'No such owned escort or passenger unit.' };
+  const result = formMovementEscort(state, escort, passenger);
+  return result.ok ? { ok: true } : { ok: false, reason: result.reason };
+}
+
+export function releaseMovementEscortAction(state: GameState, passengerId: number): ActionResult {
+  const passenger = ownUnit(state, passengerId);
+  if (!passenger) return { ok: false, reason: 'No such owned passenger unit.' };
+  const result = releaseMovementEscort(state, passenger);
   return result.ok ? { ok: true } : { ok: false, reason: result.reason };
 }
 
@@ -157,12 +174,28 @@ export function paradropUnitAction(state: GameState, unitId: number, q: number, 
   return { ok: true };
 }
 
-export function attackUnitAction(state: GameState, attackerId: number, defenderId: number): ActionResult {
+export function rebaseAircraftAction(state: GameState, unitId: number, q: number, r: number): ActionResult {
+  const unit = ownUnit(state, unitId);
+  const target = getTile(state, q, r);
+  if (!unit || !target) return { ok: false, reason: 'No such aircraft or destination.' };
+  if (!rebaseAircraftUnit(state, unit, target)) return { ok: false, reason: 'That airbase is not a valid Rebase destination.' };
+  return { ok: true };
+}
+
+export function patrolAircraftAction(state: GameState, unitId: number, q: number, r: number): ActionResult {
+  const unit = ownUnit(state, unitId);
+  const target = getTile(state, q, r);
+  if (!unit || !target) return { ok: false, reason: 'No such fighter or patrol location.' };
+  if (!patrolAircraftUnit(state, unit, target)) return { ok: false, reason: 'That is not a valid Patrol location.' };
+  return { ok: true };
+}
+
+export function attackUnitAction(state: GameState, attackerId: number, defenderId: number, mode?: UnitAttackMode): ActionResult {
   const attacker = ownUnit(state, attackerId);
   const defender = state.units.find((u) => u.id === defenderId);
   if (!attacker || !defender) return { ok: false, reason: 'No such unit.' };
-  if (!canAttackUnit(state, attacker, defender)) return { ok: false, reason: 'Cannot attack that unit.' };
-  const result = resolveUnitCombat(state, attacker, defender);
+  if (!canAttackUnit(state, attacker, defender, false, mode)) return { ok: false, reason: 'Cannot attack that unit.' };
+  const result = resolveUnitCombat(state, attacker, defender, mode);
   return result.ok ? { ok: true } : { ok: false, reason: result.reason };
 }
 
@@ -174,23 +207,31 @@ export function theologicalCombatAction(state: GameState, attackerId: number, de
   return result.ok ? { ok: true } : { ok: false, reason: result.reason };
 }
 
-export function attackCityAction(state: GameState, attackerId: number, cityId: number): ActionResult {
+export function attackCityAction(state: GameState, attackerId: number, cityId: number, mode?: UnitAttackMode): ActionResult {
   const attacker = ownUnit(state, attackerId);
   const city = getCity(state, cityId);
   if (!attacker || !city) return { ok: false, reason: 'No such target.' };
-  if (!canAttackCity(state, attacker, city)) return { ok: false, reason: 'Cannot attack that city.' };
-  const result = resolveCityCombat(state, attacker, city);
+  if (!canAttackCity(state, attacker, city, false, mode)) return { ok: false, reason: 'Cannot attack that city.' };
+  const result = resolveCityCombat(state, attacker, city, mode);
   return result.ok ? { ok: true } : { ok: false, reason: result.reason };
 }
 
-export function attackDefensibleDistrictAction(state: GameState, attackerId: number, q: number, r: number): ActionResult {
+export function attackDefensibleDistrictAction(state: GameState, attackerId: number, q: number, r: number, mode?: UnitAttackMode): ActionResult {
   const attacker = ownUnit(state, attackerId);
   const tile = getTile(state, q, r) as Tile | undefined;
   if (!attacker || !tile) return { ok: false, reason: 'No such unit or district.' };
-  if (!canAttackDefensibleDistrict(state, attacker, tile)) {
+  if (!canAttackDefensibleDistrict(state, attacker, tile, false, mode)) {
     return { ok: false, reason: 'Cannot attack that defensible district.' };
   }
-  const result = resolveDefensibleDistrictCombat(state, attacker, tile);
+  const result = resolveDefensibleDistrictCombat(state, attacker, tile, mode);
+  return result.ok ? { ok: true } : { ok: false, reason: result.reason };
+}
+
+export function airPillageAction(state: GameState, unitId: number, q: number, r: number): ActionResult {
+  const unit = ownUnit(state, unitId);
+  const target = getTile(state, q, r);
+  if (!unit || !target) return { ok: false, reason: 'No such aircraft or target tile.' };
+  const result = resolveAirPillage(state, unit, target);
   return result.ok ? { ok: true } : { ok: false, reason: result.reason };
 }
 
@@ -213,6 +254,17 @@ export function encampmentBombardAction(state: GameState, cityId: number, target
   return result.ok ? { ok: true } : { ok: false, reason: result.reason };
 }
 
+export function oppidumBombardAction(state: GameState, cityId: number, targetId: number): ActionResult {
+  const city = ownCity(state, cityId);
+  const target = state.units.find((unit) => unit.id === targetId);
+  if (!city || !target) return { ok: false, reason: 'No such city or target.' };
+  if (!oppidumBombardTargets(state, city).some((unit) => unit.id === target.id)) {
+    return { ok: false, reason: 'This Oppidum cannot bombard that unit.' };
+  }
+  const result = resolveOppidumBombard(state, city, target);
+  return result.ok ? { ok: true } : { ok: false, reason: result.reason };
+}
+
 export function fortifyAction(state: GameState, unitId: number, untilHealed = false): ActionResult {
   const unit = ownUnit(state, unitId);
   if (!unit) return { ok: false, reason: 'No such unit.' };
@@ -230,10 +282,10 @@ export function disbandAction(state: GameState, unitId: number): ActionResult {
   return { ok: true };
 }
 
-export function upgradeUnitAction(state: GameState, unitId: number): ActionResult {
+export function upgradeUnitAction(state: GameState, unitId: number, targetId?: string): ActionResult {
   const unit = ownUnit(state, unitId);
   if (!unit) return { ok: false, reason: 'No such unit.' };
-  return upgradeUnit(state, unit);
+  return upgradeUnit(state, unit, targetId);
 }
 
 export function repairImprovementAction(state: GameState, unitId: number): ActionResult {
@@ -278,6 +330,12 @@ export function rushDistrictAction(state: GameState, unitId: number): ActionResu
   return rushDistrictWithBuilder(state, unit);
 }
 
+export function rushWonderAction(state: GameState, unitId: number): ActionResult {
+  const unit = ownUnit(state, unitId);
+  if (!unit) return { ok: false, reason: 'No such unit.' };
+  return rushWonderWithBuilder(state, unit);
+}
+
 export function rushEngineeringDistrictAction(state: GameState, unitId: number): ActionResult {
   const unit = ownUnit(state, unitId);
   if (!unit) return { ok: false, reason: 'No such unit.' };
@@ -300,6 +358,13 @@ export function buildImprovementAction(state: GameState, unitId: number, improve
   const unit = ownUnit(state, unitId);
   if (!unit) return { ok: false, reason: 'No such unit.' };
   return buildImprovement(state, unit, improvementId, target);
+}
+
+export function excavateAntiquitySiteAction(state: GameState, unitId: number): ActionResult {
+  const unit = ownUnit(state, unitId);
+  if (!unit) return { ok: false, reason: 'No such unit.' };
+  if (!canExcavateAntiquitySite(state, unit)) return { ok: false, reason: 'This Archaeologist cannot excavate here.' };
+  return excavateAntiquitySite(state, unit);
 }
 
 export function buildMilitaryRoadAction(state: GameState, unitId: number, railroad = false): ActionResult {
@@ -613,9 +678,11 @@ export function levyCityStateAction(state: GameState, cityStateId: number): Acti
   return result.ok ? { ok: true } : { ok: false, reason: result.reason ?? 'Cannot levy this City-State army.' };
 }
 
-export function declareWarAction(state: GameState, targetId: number, type: 'surprise' | 'formal' | 'protectorate' | 'goldenAge' = 'surprise'): ActionResult {
+export function declareWarAction(state: GameState, targetId: number, type: 'surprise' | 'formal' | 'protectorate' | 'goldenAge' | 'liberation' | 'territorialExpansion' = 'surprise'): ActionResult {
   const check = type === 'formal' ? canDeclareFormalWar(state, state.humanCiv, targetId)
     : type === 'goldenAge' ? canDeclareGoldenAgeWar(state, state.humanCiv, targetId)
+      : type === 'liberation' ? canDeclareLiberationWar(state, state.humanCiv, targetId)
+        : type === 'territorialExpansion' ? canDeclareTerritorialExpansionWar(state, state.humanCiv, targetId)
       : type === 'protectorate' ? canDeclareProtectorateWar(state, state.humanCiv, targetId)
         : canDeclareWar(state, state.humanCiv, targetId);
   if (!check.ok) return { ok: false, reason: check.reason };
@@ -641,6 +708,7 @@ export function denounceAction(state: GameState, targetId: number): ActionResult
 
 export function recruitGovernorAction(state: GameState, governorId: GovernorId): ActionResult {
   if (!gameHasExpansion(state, 'riseAndFall')) return { ok: false, reason: 'Governors are not enabled in this ruleset.' };
+  if (governorId === 'ibrahim' && !gameHasExpansion(state, 'gatheringStorm')) return { ok: false, reason: 'Ibrahim is available only in Gathering Storm.' };
   const civ = getCiv(state, state.humanCiv);
   if (!civ) return { ok: false, reason: 'No civilization.' };
   return recruitGovernor(civ, governorId);
@@ -648,6 +716,7 @@ export function recruitGovernorAction(state: GameState, governorId: GovernorId):
 
 export function promoteGovernorAction(state: GameState, governorId: GovernorId, promotionId: string): ActionResult {
   if (!gameHasExpansion(state, 'riseAndFall')) return { ok: false, reason: 'Governors are not enabled in this ruleset.' };
+  if (governorId === 'ibrahim' && !gameHasExpansion(state, 'gatheringStorm')) return { ok: false, reason: 'Ibrahim is available only in Gathering Storm.' };
   const civ = getCiv(state, state.humanCiv);
   if (!civ) return { ok: false, reason: 'No civilization.' };
   return promoteGovernor(civ, governorId, promotionId);
@@ -679,6 +748,15 @@ export function tradeAgreementAction(state: GameState, targetId: number): Action
   return { ok: r.ok, reason: r.reason };
 }
 
+export function luxuryResourceDealAction(
+  state: GameState, targetId: number, resourceId: string, direction: 'sell' | 'buy',
+): ActionResult {
+  const sellerId = direction === 'sell' ? state.humanCiv : targetId;
+  const buyerId = direction === 'sell' ? targetId : state.humanCiv;
+  const result = createLuxuryResourceDeal(state, sellerId, buyerId, resourceId);
+  return { ok: result.ok, reason: result.reason };
+}
+
 export function giftGoldAction(state: GameState, targetId: number, amount: number): ActionResult {
   return giftGold(state, state.humanCiv, targetId, amount) ? { ok: true } : { ok: false, reason: 'Gift failed.' };
 }
@@ -707,23 +785,24 @@ export interface ActionView {
   canPillage: boolean;
   canCondemnHeretic: boolean;
   canRushDistrict: boolean;
+  canRushWonder: boolean;
   canRushEngineeringDistrict: boolean;
   canUseRoyalSociety: boolean;
   canActivateGreatWork: boolean;
   canBuildRoad: boolean;
   canBuildRailroad: boolean;
-  upgrade?: { targetName: string; goldCost: number; resourceCost: number; resourceName?: string; reason?: string };
+  upgrades?: Array<{ targetId: string; targetName: string; goldCost: number; resourceCost: number; resourceName?: string; reason?: string }>;
 }
 
 export function unitActionView(state: GameState, unitId: number): ActionView {
   const unit = ownUnit(state, unitId);
   if (!unit) {
-    return { canFoundCity: false, improvements: [], attackTargets: [], attackCities: [], attackDistricts: [], promotions: [], canRepairImprovement: false, canHarvestFeature: false, canPlantWoods: false, canHarvestResource: false, canSpreadReligion: false, canConvertBarbarians: false, canEvangelizeBelief: false, canLaunchInquisition: false, canRemoveHeresy: false, canHealReligiousUnits: false, canFoundReligion: false, theologicalTargets: [], canEstablishRoute: false, canPillage: false, canCondemnHeretic: false, canRushDistrict: false, canRushEngineeringDistrict: false, canUseRoyalSociety: false, canActivateGreatWork: false, canBuildRoad: false, canBuildRailroad: false };
+    return { canFoundCity: false, improvements: [], attackTargets: [], attackCities: [], attackDistricts: [], promotions: [], canRepairImprovement: false, canHarvestFeature: false, canPlantWoods: false, canHarvestResource: false, canSpreadReligion: false, canConvertBarbarians: false, canEvangelizeBelief: false, canLaunchInquisition: false, canRemoveHeresy: false, canHealReligiousUnits: false, canFoundReligion: false, theologicalTargets: [], canEstablishRoute: false, canPillage: false, canCondemnHeretic: false, canRushDistrict: false, canRushWonder: false, canRushEngineeringDistrict: false, canUseRoyalSociety: false, canActivateGreatWork: false, canBuildRoad: false, canBuildRailroad: false };
   }
   const tile = getTile(state, unit.q, unit.r);
   const check = canFoundCity(state, unit.owner, unit.q, unit.r);
   const targets = attackTargets(state, unit);
-  const upgrade = unitUpgradeInfo(state, unit);
+  const upgrades = unitUpgradeInfos(state, unit);
   return {
     canFoundCity: unit.type === 'settler' && check.ok,
     cityReason: check.reason,
@@ -748,18 +827,20 @@ export function unitActionView(state: GameState, unitId: number): ActionView {
     canPillage: canPillage(state, unit),
     canCondemnHeretic: canCondemnHeretic(state, unit),
     canRushDistrict: canRushDistrictWithBuilder(state, unit),
+    canRushWonder: canRushWonderWithBuilder(state, unit),
     canRushEngineeringDistrict: canRushEngineeringDistrict(state, unit),
     canUseRoyalSociety: canUseRoyalSociety(state, unit),
     canActivateGreatWork: canActivateGreatWorkUnit(state, unit),
     canBuildRoad: canBuildMilitaryRoad(state, unit),
     canBuildRailroad: canBuildRailroad(state, unit),
-    upgrade: upgrade ? {
+    upgrades: upgrades.length ? upgrades.map((upgrade) => ({
+      targetId: upgrade.target.id,
       targetName: upgrade.target.name,
       goldCost: upgrade.goldCost,
       resourceCost: upgrade.resourceCost,
       resourceName: upgrade.target.resource ? RESOURCE_BY_ID[upgrade.target.resource]?.name ?? upgrade.target.resource : undefined,
       reason: upgrade.reason,
-    } : undefined,
+    })) : undefined,
   };
 }
 

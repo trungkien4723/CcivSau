@@ -24,11 +24,14 @@ export interface RenderSelection {
   hoverKey: string | null;
   moveTiles: Set<string>;
   paradropTiles: Set<string>;
+  rebaseTiles: Set<string>;
+  patrolTiles: Set<string>;
   /** Tiles inside the selected unit's attack envelope. */
   rangeTiles: Set<string>;
   attackUnits: Set<number>;
   attackCities: Set<number>;
   attackDistricts: Set<string>;
+  airPillageTiles: Set<string>;
   placementTiles: Set<string>;
   placementYields: Map<string, Yields>;
   buyingTiles: boolean;
@@ -77,7 +80,7 @@ export class MapRenderer {
   camera: Camera = { x: 0, y: 0, zoom: 1 };
   selection: RenderSelection = {
     unitId: null, cityId: null, tileKey: null, hoverKey: null,
-    moveTiles: new Set(), paradropTiles: new Set(), rangeTiles: new Set(), attackUnits: new Set(), attackCities: new Set(), attackDistricts: new Set(), placementTiles: new Set(), placementYields: new Map(),
+    moveTiles: new Set(), paradropTiles: new Set(), rebaseTiles: new Set(), patrolTiles: new Set(), rangeTiles: new Set(), attackUnits: new Set(), attackCities: new Set(), attackDistricts: new Set(), airPillageTiles: new Set(), placementTiles: new Set(), placementYields: new Map(),
     buyingTiles: false, showGrid: true, showYields: false, showBorders: true,
   };
   width = 1;
@@ -356,6 +359,30 @@ export class MapRenderer {
       }
     }
 
+    if (this.selection.rebaseTiles.size > 0) {
+      for (const v of visible) {
+        if (!v.explored || !this.selection.rebaseTiles.has(tileKey(v.tile.q, v.tile.r))) continue;
+        this.hexPath(ctx, v.cx, v.cy, hexSize * 0.86);
+        ctx.fillStyle = 'rgba(80,180,255,0.22)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(120,210,255,0.95)';
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+      }
+    }
+
+    if (this.selection.patrolTiles.size > 0) {
+      for (const v of visible) {
+        if (!v.explored || !this.selection.patrolTiles.has(tileKey(v.tile.q, v.tile.r))) continue;
+        this.hexPath(ctx, v.cx, v.cy, hexSize * 0.86);
+        ctx.fillStyle = 'rgba(255,205,65,0.22)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,220,100,0.95)';
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+      }
+    }
+
     // Attack envelope for ranged units sits just above the movement overlay.
     if (this.selection.rangeTiles.size > 0) {
       for (const v of visible) {
@@ -461,12 +488,13 @@ export class MapRenderer {
       const targetCity = city && this.selection.attackCities.has(city.id);
       const targetUnit = unit && this.selection.attackUnits.has(unit.id);
       const targetDistrict = this.selection.attackDistricts.has(key);
-      if (targetCity || targetUnit || targetDistrict) {
+      const targetAirPillage = this.selection.airPillageTiles.has(key);
+      if (targetCity || targetUnit || targetDistrict || targetAirPillage) {
         this.hexPath(ctx, v.cx, v.cy, hexSize * 0.9);
-        ctx.strokeStyle = 'rgba(255,90,80,0.95)';
+        ctx.strokeStyle = targetAirPillage ? 'rgba(255,190,60,0.98)' : 'rgba(255,90,80,0.95)';
         ctx.lineWidth = 2;
         ctx.stroke();
-        ctx.fillStyle = 'rgba(255,70,60,0.14)';
+        ctx.fillStyle = targetAirPillage ? 'rgba(255,170,40,0.18)' : 'rgba(255,70,60,0.14)';
         ctx.fill();
         const selectedUnit = this.selection.unitId === null ? undefined : state.units.find((candidate) => candidate.id === this.selection.unitId);
         const selectedDef = selectedUnit ? UNIT_BY_ID[selectedUnit.type] : undefined;
@@ -761,6 +789,11 @@ export class MapRenderer {
     if (tile.goodyHut) {
       ctx.font = `${iconSize * 1.05}px serif`;
       ctx.fillText('🎁', cx, cy + size * 0.06);
+    }
+
+    if (seen && human.civics.includes('naturalHistory') && tile.antiquitySite) {
+      ctx.font = `${iconSize * 0.92}px serif`;
+      ctx.fillText('🏺', cx - size * 0.23, cy + size * 0.25);
     }
 
     if (!seen) {

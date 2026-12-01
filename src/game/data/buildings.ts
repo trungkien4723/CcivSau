@@ -25,7 +25,7 @@ export const BUILDINGS: BuildingDef[] = [
     yields: { culture: 2 }, desc: '+2 Culture.',
   },
   {
-    id: 'granary', name: 'Granary', cost: 65, maintenance: 1, district: 'cityCenter',
+    id: 'granary', name: 'Granary', cost: 65, maintenance: 1, tech: 'pottery', district: 'cityCenter',
     yields: { food: 1 }, housing: 2, desc: '+1 Food, +2 Housing.',
   },
   {
@@ -48,7 +48,7 @@ export const BUILDINGS: BuildingDef[] = [
     id: 'tsikhe', name: 'Tsikhe', cost: 260, maintenance: 0, tech: 'siegeTactics', district: 'cityCenter',
     requiresBuilding: 'medievalWalls', walls: 200, yields: { faith: 4 },
     uniqueTo: 'georgia', replaces: 'renaissanceWalls',
-    desc: 'Georgian Renaissance Walls replacement. +200 Outer Defense HP, +4 Faith, and +3 Tourism after Conservation. Faith and Tourism double during a Golden or Heroic Age.',
+    desc: 'Georgian Renaissance Walls replacement. +200 Outer Defense HP, +4 Faith, and +3 Tourism after Conservation. Faith and Tourism double during a Golden Age.',
   },
   {
     id: 'sewer', name: 'Sewer', cost: 200, maintenance: 1, tech: 'sanitation', district: 'cityCenter',
@@ -106,6 +106,15 @@ export const BUILDINGS: BuildingDef[] = [
     desc: '+3 Diplomatic Favor per turn. City-State levies cost 50% less Gold; City-State units gain +4 Combat Strength while you are their Suzerain. Awards +1 Governor Title.',
   },
   {
+    id: 'queensBibliotheque', requiresRuleset: 'riseAndFall', name: 'Queen’s Bibliotheque', cost: 217, maintenance: 2,
+    civic: 'diplomaticService', district: 'governmentPlaza', uniqueTo: 'sweden', requiredGovernmentTier: 2,
+    governmentBuildingTier: 2, requiresGovernmentBuildingTier: 1,
+    mutuallyExclusiveWith: ['foreignMinistry', 'grandMastersChapel', 'intelligenceAgency'],
+    governorTitles: 1, greatPeople: { writer: 2, artist: 2, musician: 2 },
+    greatWorkSlots: { writing: 2, art: 2, music: 2 },
+    desc: 'Unique Swedish Government Plaza building. Provides 2 Writing, 2 Art and 2 Music Great Work slots, +2 Great Writer, Artist and Musician points, and +1 Governor Title.',
+  },
+  {
     id: 'warDepartment', requiresRuleset: 'riseAndFall', name: 'War Department', cost: 440, maintenance: 3, district: 'governmentPlaza',
     requiredGovernmentTier: 3, governmentBuildingTier: 3, requiresGovernmentBuildingTier: 2,
     mutuallyExclusiveWith: ['nationalHistoryMuseum', 'royalSociety'],
@@ -140,6 +149,13 @@ export const BUILDINGS: BuildingDef[] = [
     desc: '+4 Science, +1 Housing, +1 Great Scientist point.',
   },
   {
+    id: 'navigationSchool', name: 'Navigation School', cost: 250, maintenance: 2, tech: 'education', district: 'campus',
+    requiresBuilding: 'library', replaces: 'university', yields: { science: 4 }, housing: 1, citizenSlots: 1,
+    greatPeople: { admiral: 1, scientist: 1 }, navalUnitProductionPct: 25, sciencePerTwoCoastalTiles: true,
+    tourismFromRockConcerts: 500, uniqueTo: 'portugal',
+    desc: 'Portuguese University replacement. +4 Science, +1 Housing, +1 Citizen slot, +1 Great Admiral and Scientist point, +25% Naval unit Production, and +1 Science per two Coast/Lake tiles in the city. Rock Bands gain +500 Tourism from concerts here; Rock Bands are not modeled.',
+  },
+  {
     id: 'researchLab', name: 'Research Lab', cost: 300, maintenance: 3, tech: 'chemistry', district: 'campus',
     requiresBuilding: 'university', yields: { science: 3 }, powerLoad: 3, poweredYields: { science: 5 }, greatPeople: { scientist: 1 },
     desc: '+3 Science, +1 Great Scientist point; powered Research Labs gain +5 additional Science.',
@@ -166,6 +182,11 @@ export const BUILDINGS: BuildingDef[] = [
     id: 'temple', name: 'Temple', cost: 150, maintenance: 2, civic: 'theologyCivic', district: 'holySite',
     requiresBuilding: 'shrine', yields: { faith: 3 }, greatPeople: { prophet: 1 },
     desc: '+3 Faith, +1 Great Prophet point.',
+  },
+  {
+    id: 'prasat', name: 'Prasat', cost: 120, maintenance: 2, civic: 'theologyCivic', district: 'holySite',
+    requiresBuilding: 'shrine', yields: { faith: 6 }, greatPeople: { prophet: 1 }, citizenSlots: 1, greatWorkSlots: { relic: 1 },
+    uniqueTo: 'khmer', replaces: 'temple', desc: 'Khmer Temple replacement. +6 Faith, +1 Great Prophet point, a Relic slot, and +0.5 Culture per Population. After Flight, +10 Tourism at 10 Population or +20 at 20.'
   },
   {
     id: 'cathedral', name: 'Cathedral', cost: 190, maintenance: 2, district: 'holySite', requiresBuilding: 'temple',
@@ -221,11 +242,11 @@ export const BUILDINGS: BuildingDef[] = [
     desc: '+1 Production, +1 Housing, +1 Great General point. Melee and Ranged units trained in this city gain +25% Combat Experience.',
   },
   {
-    id: 'basilikoiPaides', name: 'Basilikoi Paides', cost: 90, maintenance: 1, tech: 'ironWorking', district: 'encampment',
+    id: 'basilikoiPaides', name: 'Basilikoi Paides', cost: 90, maintenance: 1, tech: 'bronzeWorking', district: 'encampment',
     yields: { production: 1 }, housing: 1, citizenSlots: 1, greatPeople: { general: 1 },
-    mutuallyExclusiveWith: ['stable'], combatXpBonus: { melee: 25, ranged: 25 }, combatXpBonusUnitTypes: { hetairoi: 25 },
+    mutuallyExclusiveWith: ['stable'], combatXpBonus: { melee: 25, ranged: 25, antiCavalry: 25, siege: 25 }, combatXpBonusUnitTypes: { hetairoi: 25 },
     uniqueTo: 'macedon', replaces: 'barracks',
-    desc: 'Macedonian Barracks replacement. +1 Production, +1 Housing, +1 Great General point. Melee, Ranged land units, and Hetairoi trained here gain +25% Combat Experience. Gain Science equal to 25% of a non-civilian unit’s Production cost when trained here.',
+    desc: 'Macedonian Barracks replacement. +1 Production, +1 Housing, +1 Great General point. Melee, ranged, anti-cavalry and siege land units, plus Hetairoi, trained here gain +25% Combat Experience. Gain Science equal to 25% of a non-civilian unit’s Production cost when trained here. In Gathering Storm, increases Strategic Resource Stockpile capacity by 10 (Standard Speed).',
   },
   {
     id: 'armory', name: 'Armory', cost: 180, maintenance: 2, tech: 'militaryEngineering', district: 'encampment',
@@ -276,6 +297,12 @@ export const BUILDINGS: BuildingDef[] = [
     desc: '+5 Gold, +1 Great Merchant point.',
   },
   {
+    id: 'grandBazaar', name: 'Grand Bazaar', cost: 220, maintenance: 2, tech: 'banking', district: 'commercialHub',
+    requiresBuilding: 'market', yields: { gold: 5 }, greatPeople: { merchant: 1 }, citizenSlots: 1,
+    uniqueTo: 'ottomans', replaces: 'bank',
+    desc: 'Ottoman Bank replacement. Provides +1 Amenity and +1 Strategic Resource per improved Strategic Resource type in this city.',
+  },
+  {
     id: 'stockExchange', name: 'Stock Exchange', cost: 300, maintenance: 3, tech: 'economics', district: 'commercialHub',
     requiresBuilding: 'bank', yields: { gold: 8 }, powerLoad: 3, poweredYields: { gold: 7 }, greatPeople: { merchant: 2 },
     desc: '+8 Gold, +2 Great Merchant points.',
@@ -287,9 +314,20 @@ export const BUILDINGS: BuildingDef[] = [
     yields: { culture: 2 }, greatPeople: { writer: 1 }, greatWorkSlots: { writing: 2 }, desc: '+2 Culture, +1 Great Writer point; 2 Writing slots.',
   },
   {
+    id: 'marae', name: 'Marae', cost: 150, maintenance: 0, civic: 'dramaPoetry', district: 'theaterSquare',
+    uniqueTo: 'maori', replaces: 'amphitheater', citizenSlots: 1,
+    desc: 'Māori Amphitheater replacement. Each city tile with a passable Feature or Natural Wonder grants +1 Culture and Faith; after Flight it also grants +1 Tourism. No Great Work slots.'
+  },
+  {
     id: 'artMuseum', name: 'Art Museum', cost: 180, maintenance: 2, civic: 'humanism', district: 'theaterSquare',
-    requiresBuilding: 'amphitheater', yields: { culture: 3 }, greatPeople: { artist: 1 }, tourism: 2, greatWorkSlots: { art: 3 },
+    requiresBuilding: 'amphitheater', mutuallyExclusiveWith: 'archaeologicalMuseum', yields: { culture: 3 }, greatPeople: { artist: 1 }, tourism: 2, greatWorkSlots: { art: 3 },
     desc: '+3 Culture, +2 Tourism, +1 Great Artist point.',
+  },
+  {
+    id: 'archaeologicalMuseum', name: 'Archaeological Museum', cost: 290, maintenance: 2, civic: 'humanism', district: 'theaterSquare',
+    requiresBuilding: 'amphitheater', mutuallyExclusiveWith: 'artMuseum', yields: { culture: 2 }, citizenSlots: 1,
+    greatPeople: { writer: 1, artist: 2 }, greatWorkSlots: { artifact: 3 },
+    desc: '+2 Culture, +1 Citizen slot, +1 Great Writer point, +2 Great Artist points, and 3 Artifact slots. Cannot share a Theater Square with an Art Museum.',
   },
   {
     id: 'broadcastCenter', name: 'Broadcast Center', cost: 300, maintenance: 3, tech: 'radio', district: 'theaterSquare',
@@ -329,11 +367,11 @@ export const BUILDINGS: BuildingDef[] = [
     yields: { culture: 1 }, amenities: 2, desc: '+2 Amenities, +1 Culture.',
   },
   {
-    id: 'zoo', name: 'Zoo', cost: 180, maintenance: 2, civic: 'naturalHistory', district: 'entertainmentComplex',
+    id: 'zoo', name: 'Zoo', cost: 360, maintenance: 2, civic: 'naturalHistory', district: 'entertainmentComplex',
     requiresBuilding: 'arena', amenities: 1, tourism: 1, desc: '+1 Amenity, +1 Tourism.',
   },
   {
-    id: 'thermalBath', name: 'Thermal Bath', cost: 180, maintenance: 2, civic: 'naturalHistory', district: 'entertainmentComplex',
+    id: 'thermalBath', requiresRuleset: 'gatheringStorm', name: 'Thermal Bath', cost: 360, maintenance: 2, civic: 'naturalHistory', district: 'entertainmentComplex',
     requiresBuilding: 'arena', uniqueTo: 'hungary', replaces: 'zoo',
     desc: 'Hungarian Zoo replacement. City Centers within 6 tiles receive +2 Amenities and +2 Production (once per city). If this city has a Geothermal Fissure, it gains +2 Amenities and +3 Tourism.',
   },
@@ -357,41 +395,46 @@ export const BUILDINGS: BuildingDef[] = [
 
   // ---------------------------------------------------------------- Unique buildings
   {
-    id: 'electronicsFactory', name: 'Electronics Factory', cost: 180, maintenance: 2, tech: 'industrialization',
-    district: 'industrialZone', requiresBuilding: 'workshop', replaces: 'factory', yields: { production: 5 }, powerLoad: 2, poweredRegionalYields: { production: 5 }, uniqueTo: 'japan',
-    desc: 'Japanese unique building. +5 Production.',
+    id: 'electronicsFactory', name: 'Electronics Factory', cost: 330, costByRuleset: { base: 390, riseAndFall: 390, gatheringStorm: 330 }, maintenance: 2, maintenanceByRuleset: { base: 3, riseAndFall: 3, gatheringStorm: 2 }, tech: 'industrialization',
+    district: 'industrialZone', requiresBuilding: 'workshop', replaces: 'factory', citizenSlots: 1, greatPeople: { engineer: 1 },
+    poweredRegionalYields: { production: 5 }, uniqueTo: 'japan',
+    desc: 'Japanese Factory replacement. Gathering Storm: +3 Production to eligible City Centers within 6 tiles, with +5 more while powered. Base/Rise & Fall: +4 Production to City Centers within 6 tiles. +4 Culture in this city after Electricity; +1 Citizen slot and +1 Great Engineer point.',
   },
   {
-    id: 'filmStudio', name: 'Film Studio', cost: 300, maintenance: 3, tech: 'radio', district: 'theaterSquare',
-    requiresBuilding: 'artMuseum', replaces: 'broadcastCenter', yields: { culture: 2 }, powerLoad: 3, poweredYields: { culture: 4 }, tourism: 3, uniqueTo: 'america',
-    desc: 'American unique building. +2 Culture, +3 Tourism.',
+    id: 'filmStudio', name: 'Film Studio', cost: 440, costByRuleset: { base: 580, riseAndFall: 580, gatheringStorm: 440 }, maintenance: 3, tech: 'radio', district: 'theaterSquare',
+    requiresAnyBuilding: ['artMuseum', 'archaeologicalMuseum'], replaces: 'broadcastCenter', yields: { culture: 4 }, powerLoad: 3,
+    yieldsByRuleset: { gatheringStorm: { culture: 2 } }, poweredYields: { culture: 4 }, citizenSlots: 1,
+    greatPeople: { artist: 1, musician: 2 }, greatWorkSlots: { music: 1 }, uniqueTo: 'america',
+    desc: 'American Broadcast Center replacement. Base/Rise & Fall: +4 Culture. Gathering Storm: +2 Culture and +4 additional when Powered. Also +1 Citizen slot, +1 Great Artist point, +2 Great Musician points, and 1 Music Great Work slot. Doubles this city\'s Tourism pressure against civilizations that have entered the Modern Era.',
   },
   {
-    id: 'tlachtli', name: 'Tlachtli', cost: 90, maintenance: 1, civic: 'gamesRecreation', district: 'entertainmentComplex',
-    replaces: 'arena', amenities: 2, yields: { faith: 2, culture: 2 }, greatPeople: { general: 1 }, uniqueTo: 'aztec',
-    desc: 'Aztec Arena replacement. +2 Amenities, +2 Culture, +2 Faith, and +1 Great General point per turn.',
+    id: 'tlachtli', name: 'Tlachtli', cost: 135, maintenance: 1, civic: 'gamesRecreation', district: 'entertainmentComplex',
+    replaces: 'arena', amenities: 2, yields: { faith: 2, culture: 2 },
+    yieldsByRuleset: { base: { culture: 1 } }, greatPeople: { general: 1 }, uniqueTo: 'aztec',
+    desc: 'Aztec Arena replacement. +2 Amenities, +1 Culture in Base Game (+2 in Rise & Fall/Gathering Storm), +2 Faith, +1 Great General point per turn, +1 Tourism after Conservation, and +250 Tourism from Rock Band concerts (concerts are not modeled).',
   },
   {
     id: 'ordu', name: 'Ordu', cost: 120, maintenance: 1, tech: 'horsebackRiding', district: 'encampment',
     yields: { production: 1 }, housing: 1, citizenSlots: 1, greatPeople: { general: 1 },
     mutuallyExclusiveWith: 'barracks', replaces: 'stable', uniqueTo: 'mongolia',
-    combatXpBonus: { cavalry: 25, siege: 25 }, unitMovementBonus: { cavalry: 1 },
-    desc: 'Mongolian Stable replacement. +1 Production, Housing, Citizen slot and Great General point; Cavalry and Siege units gain +25% Combat Experience, and Cavalry units trained here gain +1 Movement.',
+    desc: 'Mongolian Stable replacement. +1 Production, Housing, Citizen slot and Great General point; all Cavalry-class and Siege units gain +25% Combat Experience. Light and Heavy Cavalry trained here gain +1 Movement.',
   },
   {
-    id: 'madrasa', name: 'Madrasa', cost: 180, maintenance: 2, tech: 'education', district: 'campus',
-    requiresBuilding: 'library', replaces: 'university', yields: { science: 2, faith: 2 }, uniqueTo: 'arabia',
-    desc: 'Arabian unique building. +2 Science, +2 Faith.',
+    id: 'madrasa', name: 'Madrasa', cost: 250, maintenance: 2, civic: 'theologyCivic', district: 'campus',
+    requiresBuilding: 'library', replaces: 'university', yields: { science: 5 }, housing: 1, citizenSlots: 1,
+    greatPeople: { scientist: 1 }, uniqueTo: 'arabia',
+    desc: 'Arabian University replacement. +5 Science, +1 Housing, +1 Citizen slot, +1 Great Scientist point, and Faith equal to this Campus\' Science adjacency bonus.',
   },
   {
-    id: 'staveChurch', name: 'Stave Church', cost: 150, maintenance: 2, civic: 'theologyCivic', district: 'holySite',
-    requiresBuilding: 'shrine', replaces: 'temple', yields: { faith: 3 }, uniqueTo: 'norway',
-    desc: 'Norwegian unique building. +3 Faith.',
+    id: 'staveChurch', name: 'Stave Church', cost: 120, maintenance: 2, civic: 'theologyCivic', district: 'holySite',
+    requiresBuilding: 'shrine', replaces: 'temple', yields: { faith: 4 }, housing: 1, citizenSlots: 1,
+    greatPeople: { prophet: 1 }, greatWorkSlots: { relic: 1 }, uniqueTo: 'norway',
+    desc: 'Norwegian unique Temple replacement. +4 Faith, +1 Housing, +1 Citizen slot, +1 Great Prophet point and a Relic slot. Holy Sites gain the standard Woods adjacency bonus; each Coastal Resource tile in this city gains +1 Production.',
   },
   {
-    id: 'palgum', name: 'Palgum', cost: 80, maintenance: 1, tech: 'wheel', district: 'cityCenter',
-    river: true, yields: { food: 2, production: 1 }, uniqueTo: 'babylon', replaces: 'waterMill',
-    desc: 'Babylonian unique Water Mill. +2 Food, +1 Production.',
+    id: 'palgum', name: 'Palgum', cost: 80, maintenance: 1, tech: 'irrigation', district: 'cityCenter',
+    river: true, yields: { production: 2 }, housing: 1, uniqueTo: 'babylon', replaces: 'waterMill',
+    desc: 'Babylonian Water Mill replacement unlocked at Irrigation. +2 Production, +1 Housing and +1 Food on every Freshwater tile in this city. City must be adjacent to a River.',
   },
 ];
 

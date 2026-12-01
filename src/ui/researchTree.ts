@@ -134,7 +134,7 @@ function unlockList(state: GameState, civ: Civ, track: Track, id: string): HTMLE
     celestialNavigation: ['Traders can embark.'],
     shipbuilding: ['Land units can embark.', ...(civ.civ === 'norway' ? ['Norwegian units can enter ocean tiles.'] : [])],
     cartography: ['Units can enter ocean tiles.'],
-    castles: civ.civ === 'france' && civ.leader === 'Catherine de Medici'
+    castles: civ.civ === 'france' && civ.leader === 'Catherine de Medici' && civ.leaderVariantId !== 'catherineMagnificence'
       ? ['Catherine receives a free Spy and +1 Spy capacity.'] : [],
     apprenticeship: ['Mines gain +1 Production.'],
     printing: ['Great Works of Writing gain +2 Tourism.', '+1 Diplomatic Visibility with civilizations you have met.'],

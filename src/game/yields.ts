@@ -1,4 +1,4 @@
-import type { BuildingDef, City, Civ, DistrictType, GameState, GreatPersonClass, Tile, Yields } from './types';
+import type { BuildingDef, City, Civ, DistrictType, GameState, GreatPersonClass, Terrain, Tile, Yields } from './types';
 import { addYields, emptyYields, GREAT_PERSON_CLASSES } from './types';
 import { TERRAINS, FEATURES, RESOURCE_BY_ID, IMPROVEMENT_BY_ID, NATURAL_WONDER_BY_ID, resourceImprovementForTile } from './data/terrain';
 import { DISTRICT_BY_ID } from './data/districts';
@@ -23,6 +23,7 @@ import { hasActiveGovernment, hasGovernmentEffect } from './government';
 import { formationCombatBonus, formationMaintenanceMultiplier } from './formations';
 import { cityHasGarrisonedMilitaryUnit } from './cityRules';
 import { gameHasExpansion } from './ruleset';
+import { incomingLuxuryResourceIds } from './luxuryDeals';
 
 const ERA_ORDER = ['ancient', 'classical', 'medieval', 'renaissance', 'industrial', 'modern', 'atomic', 'information', 'future'] as const;
 const SPECIALTY_DISTRICTS = new Set([
@@ -37,14 +38,26 @@ function isSpecialtyDistrict(type: DistrictType): boolean {
   return SPECIALTY_DISTRICTS.has(type) || SPECIALTY_DISTRICTS.has(DISTRICT_BY_ID[type]?.replaces ?? '');
 }
 
+const SWEDISH_OPEN_AIR_TERRAIN_TYPES = new Set(['snow', 'tundra', 'desert', 'plains', 'grassland']);
+
+/** The reference game also counts captured cities; use current Swedish city ownership. */
+function swedishCityCenterTerrainTypeCount(state: GameState, civ: Civ): number {
+  return new Set(state.cities
+    .filter((city) => city.owner === civ.id)
+    .map((city) => getTile(state, city.q, city.r)?.terrain)
+    .filter((terrain): terrain is Terrain => !!terrain && SWEDISH_OPEN_AIR_TERRAIN_TYPES.has(terrain))).size;
+}
+
 function buildingTourism(city: City, buildingId: string): number {
   if (buildingId === 'stadium') return city.pop >= 20 ? 5 : city.pop >= 10 ? 2 : 0;
   return BUILDING_BY_ID[buildingId]?.tourism ?? 0;
 }
 
-function poweredBuildingYields(civ: Civ | undefined, building: BuildingDef, powered: boolean): Partial<Yields> {
+function poweredBuildingYields(state: GameState, civ: Civ | undefined, building: BuildingDef, powered: boolean): Partial<Yields> {
+  // Electricity and its powered-building bonuses exist only in Gathering Storm.
+  if (!gameHasExpansion(state, 'gatheringStorm')) return {};
   const bonus = { ...(building.poweredYields ?? {}) };
-  if (civ?.civ === 'england') {
+  if (powered && civ?.civ === 'england' && gameHasExpansion(state, 'gatheringStorm')) {
     for (const key of Object.keys(bonus) as (keyof Yields)[]) bonus[key] = (bonus[key] ?? 0) + 4;
   }
   if (!powered) {
@@ -53,9 +66,14 @@ function poweredBuildingYields(civ: Civ | undefined, building: BuildingDef, powe
   return bonus;
 }
 
-function poweredRegionalYields(civ: Civ | undefined, building: BuildingDef, powered: boolean): Partial<Yields> {
+export function buildingBaseYields(state: GameState, building: BuildingDef): Partial<Yields> {
+  return { ...(building.yields ?? {}), ...(building.yieldsByRuleset?.[state.ruleset ?? 'gatheringStorm'] ?? {}) };
+}
+
+function poweredRegionalYields(state: GameState, civ: Civ | undefined, building: BuildingDef, powered: boolean): Partial<Yields> {
+  if (!gameHasExpansion(state, 'gatheringStorm')) return {};
   const bonus = { ...(building.poweredRegionalYields ?? {}) };
-  if (civ?.civ === 'england') {
+  if (powered && civ?.civ === 'england' && gameHasExpansion(state, 'gatheringStorm')) {
     for (const key of Object.keys(bonus) as (keyof Yields)[]) bonus[key] = (bonus[key] ?? 0) + 4;
   }
   if (!powered) {
@@ -64,14 +82,19 @@ function poweredRegionalYields(civ: Civ | undefined, building: BuildingDef, powe
   return bonus;
 }
 
-function poweredAmenityBonus(building: BuildingDef, powered: boolean): number {
+function buildingMaintenance(state: GameState, building: BuildingDef): number {
+  return building.maintenanceByRuleset?.[state.ruleset ?? 'gatheringStorm'] ?? building.maintenance;
+}
+
+function poweredAmenityBonus(state: GameState, building: BuildingDef, powered: boolean): number {
+  if (!gameHasExpansion(state, 'gatheringStorm')) return 0;
   const bonus = building.poweredAmenities ?? 0;
   return powered ? bonus : Math.floor(bonus / 3);
 }
 
 function conservationWallTourism(civ: Civ | undefined, buildingId: string): number {
   if (!civ || !hasCivic(civ, 'conservation')) return 0;
-  if (buildingId === 'tsikhe') return (civ.age === 'golden' || civ.age === 'heroic') ? 6 : 3;
+  if (buildingId === 'tsikhe') return civ.age === 'golden' ? 6 : 3;
   return buildingId === 'walls' ? 1 : buildingId === 'medievalWalls' ? 2 : buildingId === 'renaissanceWalls' ? 3 : 0;
 }
 
@@ -85,11 +108,45 @@ export function tileYields(state: GameState, tile: Tile, civ?: Civ): Yields {
   const y = emptyYields();
   const terrain = TERRAINS[tile.terrain];
   if (terrain) addYields(y, terrain.yields);
+  if (civ?.civ === 'egypt' && civ.leaderVariantId === 'cleopatraPtolemaic' &&
+      tile.feature === 'floodplains' && tile.resource) {
+    y.food += 1;
+    y.culture += 1;
+  }
+  if (civ?.civ === 'america' && civ.leaderVariantId === 'teddyBullMoose' && tile.owner === civ.id &&
+      tileAppeal(state, tile) >= 4) {
+    const adjacent = tileNeighbors(state, tile);
+    if (adjacent.some((neighbor) => !!neighbor.naturalWonder || neighbor.terrain === 'mountain')) y.science += 2;
+    if (adjacent.some((neighbor) => !!neighbor.wonder || neighbor.feature === 'forest')) y.culture += 2;
+  }
+  if (civ?.civ === 'france' && civ.leaderVariantId === 'catherineMagnificence' && tile.owner === civ.id &&
+      tile.improvement && !tile.improvementPillaged && RESOURCE_BY_ID[tile.resource ?? '']?.kind === 'luxury' &&
+      tileNeighbors(state, tile).some((neighbor) => neighbor.owner === civ.id &&
+        (neighbor.improvement === 'chateau' || neighbor.district?.complete && !neighbor.district.pillaged &&
+          (neighbor.district.type === 'theaterSquare' || DISTRICT_BY_ID[neighbor.district.type]?.replaces === 'theaterSquare')))) {
+    y.culture += 2;
+  }
+  const city = tile.cityId === undefined ? undefined : state.cities.find((entry) => entry.id === tile.cityId);
+  if (civ?.civ === 'babylon' && city?.owner === civ.id && city.buildings.includes('palgum') &&
+      !cityBuildingIsPillaged(city, 'palgum') && tile.freshWater) y.food += 1;
+  if (civ?.civ === 'norway' && city?.owner === civ.id && isWater(tile) && tile.resource &&
+      cityBuildings(state, city).includes('staveChurch')) y.production += 1;
   if (tile.disasterYields) addYields(y, tile.disasterYields);
   if (civ?.civ === 'russia' && tile.terrain === 'tundra') {
     y.faith += 1;
     y.production += 1;
   }
+  if (civ?.civ === 'canada' && tile.owner === civ.id && !tile.improvementPillaged &&
+      ['tundra', 'snow'].includes(tile.terrain)) {
+    if (tile.improvement === 'mine' || tile.improvement === 'lumberMill') y.production += 2;
+    if (tile.improvement === 'camp' || tile.improvement === 'farm') y.food += 2;
+  }
+  if (civ?.civ === 'maori' && (tile.feature === 'forest' || tile.feature === 'rainforest') &&
+      !tile.improvement && !tile.district && !tile.wonder) {
+    y.production += 1 + (hasCivic(civ, 'mercantilism') ? 1 : 0) + (hasCivic(civ, 'conservation') ? 2 : 0);
+  }
+  if (civ?.civ === 'indonesia' && state.cities.some((city) => city.owner === civ.id && city.q === tile.q && city.r === tile.r) &&
+      tileNeighbors(state, tile).some((neighbor) => neighbor.terrain === 'coast' || neighbor.terrain === 'lake')) y.faith += 2;
   if (civ && tile.owner === civ.id && (tile.terrain === 'coast' || tile.terrain === 'lake') && state.civs.some((cityState) =>
     cityState.isCityState && cityState.civ === 'auckland' && hasSuzerainBonus(state, civ.id, cityState.id))) {
     y.production += ERA_ORDER.indexOf(state.worldEra) >= ERA_ORDER.indexOf('industrial') ? 2 : 1;
@@ -107,6 +164,28 @@ export function tileYields(state: GameState, tile: Tile, civ?: Civ): Yields {
     if (ERA_ORDER.indexOf(state.worldEra) >= ERA_ORDER.indexOf('industrial')) y.production += 1;
     y.food += tileNeighbors(state, tile).filter((neighbor) => neighbor.improvement === 'terraceFarm' && !neighbor.improvementPillaged).length;
   }
+  if (civ?.civ === 'khmer' && tile.owner === civ.id && tile.improvement === 'farm' && !tile.improvementPillaged) {
+    const adjacent = tileNeighbors(state, tile).filter((neighbor) => neighbor.district?.complete && !neighbor.district.pillaged);
+    if (adjacent.some((neighbor) => neighbor.district?.type === 'aqueduct' || DISTRICT_BY_ID[neighbor.district!.type]?.replaces === 'aqueduct')) y.food += 2;
+    if (adjacent.some((neighbor) => neighbor.district?.type === 'holySite' || DISTRICT_BY_ID[neighbor.district!.type]?.replaces === 'holySite')) y.faith += 1;
+  }
+  if (civ?.civ === 'maya' && tile.owner === civ.id && tile.improvement === 'farm' && !tile.improvementPillaged) {
+    y.gold += 1;
+    y.production += tileNeighbors(state, tile).filter((neighbor) =>
+      neighbor.district?.complete && !neighbor.district.pillaged && neighbor.district.type === 'observatory').length;
+  }
+  if (civ?.civ === 'mali' && civ.id === tile.owner) {
+    if (tile.improvement === 'mine' && !tile.improvementPillaged) {
+      y.production -= 1;
+      y.gold += 4;
+    }
+    if (state.cities.some((city) => city.owner === civ.id && city.q === tile.q && city.r === tile.r)) {
+      const adjacentDesert = tileNeighbors(state, tile).filter((neighbor) => neighbor.terrain === 'desert').length;
+      y.food += adjacentDesert;
+      y.faith += adjacentDesert;
+    }
+  }
+  if (civ?.civ === 'gaul' && tile.owner === civ.id && tile.improvement === 'mine' && !tile.improvementPillaged) y.culture += 1;
   if (civ && tile.owner === civ.id) {
     const nazcaLines = tileNeighbors(state, tile).filter((neighbor) =>
       neighbor.owner === civ.id && neighbor.improvement === 'nazcaLine' && !neighbor.improvementPillaged,
@@ -164,6 +243,30 @@ export function tileYields(state: GameState, tile: Tile, civ?: Civ): Yields {
     const imp = IMPROVEMENT_BY_ID[tile.improvement];
     if (imp) addYields(y, imp.yields);
     const adjacent = tileNeighbors(state, tile);
+      if (tile.improvement === 'polder') {
+        const adjacentPolders = adjacent.filter((neighbor) => neighbor.improvement === 'polder' && !neighbor.improvementPillaged).length;
+        const replaceableParts = !!civ && hasTech(civ, 'replaceableParts');
+        y.food += adjacentPolders * (replaceableParts ? 2 : 1);
+        if (replaceableParts) y.production += adjacentPolders;
+        if (civ?.civics.includes('civilEngineering')) y.gold += 4;
+      }
+      if (tile.improvement === 'golfCourse') {
+        y.culture += adjacent.filter((neighbor) => state.cities.some((city) => city.q === neighbor.q && city.r === neighbor.r)).length;
+        y.culture += adjacent.filter((neighbor) => neighbor.district?.complete && !neighbor.district.pillaged &&
+          (neighbor.district.type === 'entertainmentComplex' || DISTRICT_BY_ID[neighbor.district.type]?.replaces === 'entertainmentComplex')).length;
+      }
+      if (tile.improvement === 'openAirMuseum' && civ?.civ === 'sweden') {
+        y.culture += swedishCityCenterTerrainTypeCount(state, civ) * 2;
+      }
+      if (tile.improvement === 'chemamull') y.culture += tileAppeal(state, tile) * 0.75;
+      if (tile.improvement === 'rockHewnChurch') {
+        y.faith += adjacent.filter((neighbor) => neighbor.terrain === 'mountain' || neighbor.hills).length;
+      }
+      if (tile.improvement === 'fishingBoats' && civ?.civ === 'maori') y.food += 1;
+    if (civ?.civ === 'indonesia' && tile.improvement === 'kampung') {
+      y.food += adjacent.filter((neighbor) => neighbor.improvement === 'fishingBoats' && !neighbor.improvementPillaged).length;
+      if (civ.civics.includes('civilEngineering')) y.production += 1;
+    }
     if (civ?.civ === 'cree' && tile.improvement === 'mekewap') {
       if (civ.civics.includes('civilService')) y.production += 1;
       const adjacentLuxuries = adjacent.filter((neighbor) => RESOURCE_BY_ID[neighbor.resource ?? '']?.kind === 'luxury').length;
@@ -182,7 +285,7 @@ export function tileYields(state: GameState, tile: Tile, civ?: Civ): Yields {
         y.food += 1;
       }
       for (const neighbor of adjacent) {
-        if (!neighbor.district) continue;
+        if (!neighbor.district || neighbor.district.pillaged) continue;
         const type = DISTRICT_BY_ID[neighbor.district.type]?.replaces ?? neighbor.district.type;
         if (type === 'campus') y.science += 1;
         else if (type === 'commercialHub' || type === 'harbor') y.gold += 1;
@@ -213,13 +316,13 @@ export function tileYields(state: GameState, tile: Tile, civ?: Civ): Yields {
       if (!adjacentAqueducts && adjacent.some((neighbor) => neighbor.freshWater)) y.production += 1;
     }
     if (civ?.civ === 'australia' && tile.improvement === 'outbackStation') {
-      y.food += adjacent.filter((neighbor) => neighbor.owner === civ.id && neighbor.improvement === 'pasture' && !neighbor.improvementPillaged).length;
-      const neighboringStations = adjacent.filter((neighbor) => neighbor.owner === civ.id && neighbor.improvement === 'outbackStation' && !neighbor.improvementPillaged).length;
+      y.food += adjacent.filter((neighbor) => neighbor.improvement === 'pasture' && !neighbor.improvementPillaged).length;
+      const neighboringStations = adjacent.filter((neighbor) => neighbor.improvement === 'outbackStation' && !neighbor.improvementPillaged).length;
       if (hasTech(civ, 'steamPower')) y.production += Math.floor(neighboringStations / 2);
       if (civ.civics.includes('rapidDeployment')) y.food += Math.floor(neighboringStations / 2);
     }
     if (civ?.civ === 'australia' && tile.improvement === 'pasture' && hasTech(civ, 'steamPower')) {
-      y.production += adjacent.filter((neighbor) => neighbor.owner === civ.id && neighbor.improvement === 'outbackStation' && !neighbor.improvementPillaged).length;
+      y.production += adjacent.filter((neighbor) => neighbor.improvement === 'outbackStation' && !neighbor.improvementPillaged).length;
     }
     if (civ && tile.improvement === 'ziggurat') {
       if (civ.civics.includes('naturalHistory')) y.culture += 1;
@@ -230,10 +333,10 @@ export function tileYields(state: GameState, tile: Tile, civ?: Civ): Yields {
     if (civ && tile.improvement === 'mission') {
       const adjacent = tileNeighbors(state, tile);
       if (civ.civics.includes('culturalHeritage')) y.science += 2;
-      y.science += adjacent.filter((neighbor) => neighbor.district?.type === 'campus' ||
-        (!!neighbor.district && DISTRICT_BY_ID[neighbor.district.type]?.replaces === 'campus')).length;
-      y.science += adjacent.filter((neighbor) => neighbor.district?.type === 'holySite' ||
-        (!!neighbor.district && DISTRICT_BY_ID[neighbor.district.type]?.replaces === 'holySite')).length;
+      y.science += adjacent.filter((neighbor) => neighbor.district && !neighbor.district.pillaged &&
+        (neighbor.district.type === 'campus' || DISTRICT_BY_ID[neighbor.district.type]?.replaces === 'campus')).length;
+      y.science += adjacent.filter((neighbor) => neighbor.district && !neighbor.district.pillaged &&
+        (neighbor.district.type === 'holySite' || DISTRICT_BY_ID[neighbor.district.type]?.replaces === 'holySite')).length;
       const originalCapital = state.cities.find((candidate) => candidate.originalOwner === civ.id && candidate.originalCapital);
       const capitalTile = originalCapital ? getTile(state, originalCapital.q, originalCapital.r) : undefined;
       if (capitalTile && tile.continent !== capitalTile.continent) {
@@ -243,15 +346,15 @@ export function tileYields(state: GameState, tile: Tile, civ?: Civ): Yields {
       }
     }
     if (civ && tile.improvement === 'sphinx') {
-      if (adjacent.some((neighbor) => neighbor.wonder || neighbor.naturalWonder)) y.faith += 2;
+      if (adjacent.some((neighbor) => neighbor.wonder)) y.faith += 2;
       if (tile.feature === 'floodplains') y.culture += 1;
       if (civ.civics.includes('naturalHistory')) y.culture += 1;
     }
     if (civ && tile.improvement === 'greatWall') {
       const wallSegments = adjacent.filter((neighbor) => neighbor.improvement === 'greatWall' && !neighbor.improvementPillaged).length;
       if (gameHasExpansion(state, 'gatheringStorm')) {
-        if (hasTech(civ, 'masonry')) y.culture += wallSegments * 2;
-        if (hasTech(civ, 'castles')) y.gold += wallSegments * 2;
+        y.gold += wallSegments * 2;
+        if (hasTech(civ, 'castles')) y.culture += wallSegments * 2;
       } else {
         if (hasTech(civ, 'masonry')) y.gold += wallSegments;
         if (hasTech(civ, 'castles')) y.culture += wallSegments;
@@ -260,11 +363,11 @@ export function tileYields(state: GameState, tile: Tile, civ?: Civ): Yields {
     if (civ && tile.improvement === 'chateau') {
       y.culture += adjacent.filter((neighbor) => neighbor.wonder).length *
         (hasTech(civ, 'flight') ? 2 : 1);
-      y.gold += adjacent.reduce((sum, neighbor) => sum + (riverBetween(tile, neighbor) ? 2 : 0), 0);
+      if (adjacent.some((neighbor) => riverBetween(tile, neighbor))) y.gold += 2;
     }
     if (civ && tile.improvement === 'stepwell') {
-      if (adjacent.some((neighbor) => neighbor.district?.type === 'holySite' ||
-        (!!neighbor.district?.type && DISTRICT_BY_ID[neighbor.district.type]?.replaces === 'holySite'))) y.faith += 1;
+      if (adjacent.some((neighbor) => neighbor.district && !neighbor.district.pillaged &&
+        (neighbor.district.type === 'holySite' || DISTRICT_BY_ID[neighbor.district.type]?.replaces === 'holySite'))) y.faith += 1;
       if (adjacent.some((neighbor) => neighbor.improvement === 'farm')) y.food += 1;
       if (civ.civics.includes('feudalism')) y.faith += 1;
       if (civ.civics.includes('professionalSports')) y.food += 1;
@@ -275,7 +378,7 @@ export function tileYields(state: GameState, tile: Tile, civ?: Civ): Yields {
     }
     if (civ && tile.improvement === 'pairidaeza') {
       const adjacentDistrictTypes = adjacent.flatMap((neighbor) => {
-        if (!neighbor.district) return [];
+        if (!neighbor.district || neighbor.district.pillaged) return [];
         const type = neighbor.district.type;
         return [DISTRICT_BY_ID[type]?.replaces ?? type];
       });
@@ -299,11 +402,13 @@ export function tileYields(state: GameState, tile: Tile, civ?: Civ): Yields {
     if (civ && tile.improvement === 'mahavihara') {
       const adjacent = tileNeighbors(state, tile);
       const adjacentCampuses = adjacent.filter((neighbor) => {
-        const type = neighbor.district?.type;
+        if (!neighbor.district || neighbor.district.pillaged) return false;
+        const type = neighbor.district.type;
         return type === 'campus' || (!!type && DISTRICT_BY_ID[type]?.replaces === 'campus');
       }).length;
       const adjacentHolySites = adjacent.filter((neighbor) => {
-        const type = neighbor.district?.type;
+        if (!neighbor.district || neighbor.district.pillaged) return false;
+        const type = neighbor.district.type;
         return type === 'holySite' || (!!type && DISTRICT_BY_ID[type]?.replaces === 'holySite');
       }).length;
       y.science += adjacentCampuses * (hasTech(civ, 'scientificTheory') ? 2 : 1);
@@ -319,17 +424,18 @@ export function tileYields(state: GameState, tile: Tile, civ?: Civ): Yields {
         const districtType = neighbor.district?.type;
         const entertainmentComplex = districtType === 'entertainmentComplex' ||
           (!!districtType && DISTRICT_BY_ID[districtType]?.replaces === 'entertainmentComplex');
-        return (neighbor.resource && RESOURCE_BY_ID[neighbor.resource]?.kind === 'bonus') || entertainmentComplex;
+        return (neighbor.resource && RESOURCE_BY_ID[neighbor.resource]?.kind === 'bonus') ||
+          (entertainmentComplex && !neighbor.district?.pillaged);
       }).length;
       y.culture += adjacency * (civ.civics.includes('exploration') ? 2 : 1);
     }
     if (civ && tile.improvement === 'cahokiaMound') {
-      const adjacentDistricts = tileNeighbors(state, tile).filter((neighbor) => neighbor.district).length;
+      const adjacentDistricts = tileNeighbors(state, tile).filter((neighbor) => neighbor.district && !neighbor.district.pillaged).length;
       if (hasTech(civ, 'replaceableParts')) y.food += adjacentDistricts;
       else if (civ.civics.includes('feudalism')) y.food += Math.floor(adjacentDistricts / 2);
     }
     if (tile.improvement === 'monastery') {
-      y.faith += Math.floor(tileNeighbors(state, tile).filter((neighbor) => neighbor.district).length / 2);
+      y.faith += Math.floor(tileNeighbors(state, tile).filter((neighbor) => neighbor.district && !neighbor.district.pillaged).length / 2);
     }
     if (tile.improvement === 'colossalHead') {
       const adjacent = tileNeighbors(state, tile);
@@ -357,7 +463,8 @@ export function tileYields(state: GameState, tile: Tile, civ?: Civ): Yields {
         y.food += 2;
         y.production += 2;
       }
-      if (adjacent.some((neighbor) => neighbor.district?.buildings.includes('stadium'))) y.culture += 4;
+      if (adjacent.some((neighbor) => neighbor.district?.complete && !neighbor.district.pillaged &&
+        neighbor.district.buildings.includes('stadium') && !neighbor.district.pillagedBuildings?.includes('stadium'))) y.culture += 4;
     }
     if (civ && tile.improvement === 'fishingBoats') {
       if (hasTech(civ, 'cartography')) y.gold += 2;
@@ -545,9 +652,26 @@ export function tileYields(state: GameState, tile: Tile, civ?: Civ): Yields {
       source.district.buildings.includes('aquarium') && !source.district.pillagedBuildings?.includes('aquarium'))) {
     y.science += 1;
   }
+  if ((tile.droughtTurns ?? 0) > 0) {
+    const droughtCity = tile.cityId === undefined ? undefined : state.cities.find((entry) =>
+      entry.id === tile.cityId && entry.owner === tile.owner);
+    const protectedFromFoodLoss = !!droughtCity && state.tiles.some((candidate) =>
+      candidate.cityId === droughtCity.id && (
+        candidate.improvement === 'stepwell' ||
+        candidate.district?.complete && !candidate.district.pillaged &&
+          ['aqueduct', 'dam', 'bath'].includes(candidate.district.type)
+      ));
+    if (!protectedFromFoodLoss) y.food -= 1;
+  }
   if (tile.district || tile.wonder) {
-    // Districts and wonders replace the tile's worked yields.
-    return emptyYields();
+    // Districts and wonders replace the terrain/improvement yields. A citizen
+    // working a completed district still receives that district's per-citizen yield.
+    const workedDistrictYields = emptyYields();
+    if (tile.district?.complete && !tile.district.pillaged) {
+      const baseDistrict = DISTRICT_BY_ID[tile.district.type]?.replaces ?? tile.district.type;
+      addYields(workedDistrictYields, DISTRICT_BY_ID[baseDistrict]?.citizenYields);
+    }
+    return workedDistrictYields;
   }
   return y;
 }
@@ -573,9 +697,12 @@ export function districtAdjacencyYields(state: GameState, city: City, tile: Tile
   let pamukkaleTiles = 0;
   let mines = 0;
   let quarries = 0;
+  let plantations = 0;
+  let farms = 0;
   let lumberMills = 0;
   let strategicResources = 0;
   let seaResources = 0;
+  let adjacentCoastOrLake = 0;
   let adjacentResources = 0;
   let adjacentCommercialHubs = 0;
   let adjacentWaterWorks = 0;
@@ -596,11 +723,15 @@ export function districtAdjacencyYields(state: GameState, city: City, tile: Tile
   }
   for (const n of adj) {
     if (n.terrain === 'mountain') mountains++;
+    if (n.terrain === 'coast' || n.terrain === 'lake') adjacentCoastOrLake++;
     if (n.feature === 'forest') forests++;
     if (n.feature === 'rainforest') rainforest++;
-    // Adjacency is tied to the district tile/type. A district keeps that role
-    // while pillaged, and a placed order already being constructed counts too.
-    const adjacentDistrictType = n.district?.type ?? plannedDistricts.get(`${n.q},${n.r}`);
+    // Completed, unpillaged districts and districts under construction count;
+    // a pillaged district supplies no adjacency, and its tile cannot hold a
+    // second queued district.
+    const adjacentDistrictType = n.district
+      ? n.district.pillaged ? undefined : n.district.type
+      : plannedDistricts.get(`${n.q},${n.r}`);
     // The City Center is a district for adjacency counting, even though it
     // does not use the ordinary `tile.district` representation.
     const adjacentCityCenter = state.cities.some((candidate) => candidate.q === n.q && candidate.r === n.r);
@@ -612,6 +743,8 @@ export function districtAdjacencyYields(state: GameState, city: City, tile: Tile
     if (n.naturalWonder === 'pamukkale') pamukkaleTiles++;
     if (n.improvement === 'mine' && !n.improvementPillaged) mines++;
     if (n.improvement === 'quarry' && !n.improvementPillaged) quarries++;
+    if (n.improvement === 'plantation' && !n.improvementPillaged) plantations++;
+    if (n.improvement === 'farm' && !n.improvementPillaged) farms++;
     if (n.improvement === 'lumberMill' && !n.improvementPillaged) lumberMills++;
     const adjacentResource = n.resource ? RESOURCE_BY_ID[n.resource] : undefined;
     const resourceRevealed = !!adjacentResource &&
@@ -633,22 +766,35 @@ export function districtAdjacencyYields(state: GameState, city: City, tile: Tile
         (adjacentDistrictType === 'harbor' || DISTRICT_BY_ID[adjacentDistrictType]?.replaces === 'harbor')) harborAdj = true;
     if (adjacentCityCenter) cityCenterAdj = true;
   }
+  // Meiji replaces the normal +0.5 per adjacent district with +1; it is not
+  // an extra +1 stacked on top of the normal adjacency.
+  const districtAdjacencyBonus = adjacencyOwner?.civ === 'gaul' ? 0 :
+    adjacencyOwner?.civ === 'japan' ? districts : Math.floor(districts / 2);
+  const holySiteDistrictAdjacency = adjacencyOwner?.civ === 'gaul' ? 0 :
+    adjacencyOwner?.civ === 'poland' && adjacencyOwner.leader === 'Jadwiga' && type === 'holySite' ? districts : districtAdjacencyBonus;
   switch (type) {
     case 'campus':
       y.science += mountains + Math.floor(rainforest / 2) + barrierReefTiles * 2 +
         (gameHasExpansion(state, 'riseAndFall') ? reefs * 2 : 0) +
         (gatheringStorm ? adj.filter((neighbor) => neighbor.feature === 'geothermalFissure').length * 2 : 0) +
-        Math.floor(districts / 2);
+        districtAdjacencyBonus;
+      break;
+    case 'observatory':
+      y.science += plantations * 2 + Math.floor(farms / 2) + districtAdjacencyBonus +
+        barrierReefTiles * 2 + adjacentGovernmentPlazas;
       break;
     case 'seowon':
       y.science -= districts;
       break;
     case 'holySite':
     case 'lavra':
-      y.faith += mountains + Math.floor(forests / 2) + naturalWonders * 2 + Math.floor(districts / 2);
+      y.faith += mountains + Math.floor(forests / 2) + naturalWonders * 2 + holySiteDistrictAdjacency;
+      if (type === 'holySite' && adjacencyOwner?.civ === 'norway' && cityBuildings(state, city).includes('staveChurch')) {
+        y.faith += Math.floor(forests / 2);
+      }
       if (type === 'holySite' && adjacencyOwner?.civ === 'poland' && adjacencyOwner.leader === 'Jadwiga') {
         // Jadwiga upgrades the normal +0.5 Faith per district to +1.
-        y.faith += Math.ceil(districts / 2);
+        // The replacement above already applies the full per-district amount.
       }
       {
         const owner = getCiv(state, city.owner);
@@ -660,37 +806,77 @@ export function districtAdjacencyYields(state: GameState, city: City, tile: Tile
     case 'commercialHub':
       y.gold += riverTiles * 2;
       if (harborAdj) y.gold += 2;
-      y.gold += Math.floor(districts / 2);
+      y.gold += districtAdjacencyBonus;
+      break;
+    case 'suguba':
+      y.gold += riverTiles * 2 + (harborAdj ? 2 : 0) + districtAdjacencyBonus +
+        adjacentGovernmentPlazas + pamukkaleTiles * 2 +
+        adj.filter((neighbor) => !!neighbor.district && (neighbor.district.type === 'holySite' ||
+          DISTRICT_BY_ID[neighbor.district.type]?.replaces === 'holySite')).length * 2;
       break;
     case 'theaterSquare': {
-      const adjacency = wonders * 2 + entertainmentDistricts * 2 + Math.floor(districts / 2);
+      const adjacency = wonders * 2 + entertainmentDistricts * 2 + districtAdjacencyBonus;
       y.culture += adjacency;
       break;
     }
     case 'acropolis':
       // The City Center is already included in `districts`; its special +1
       // stacks with the Acropolis's +1-per-adjacent-district bonus.
-      y.culture += districts + (cityCenterAdj ? 1 : 0);
+      // Acropolis also receives its named +2 adjacency from Wonders,
+      // Entertainment Complexes/Water Parks and Pamukkale.
+      y.culture += districts + (cityCenterAdj ? 1 : 0) + wonders * 2 +
+        entertainmentDistricts * 2 + pamukkaleTiles * 2;
       break;
     case 'industrialZone':
-      y.production += quarries + Math.floor(districts / 2) + (gatheringStorm
+      y.production += quarries + districtAdjacencyBonus + (gatheringStorm
         ? strategicResources + Math.floor(mines / 2) + Math.floor(lumberMills / 2) + (adjacentWaterWorks + adjacentBaths) * 2
         : mines);
       break;
     case 'hansa':
-      y.production += adjacentResources + adjacentCommercialHubs * 2 + Math.floor(districts / 2) +
+      y.production += adjacentResources + adjacentCommercialHubs * 2 + districtAdjacencyBonus +
         (gameHasExpansion(state, 'gatheringStorm') ? adjacentWaterWorks * 2 : 0);
+      break;
+    case 'oppidum':
+      y.production += (quarries + strategicResources) * 2;
       break;
     case 'thanh':
       y.culture += districts * 2;
       break;
     case 'harbor':
     case 'royalDockyard':
-      y.gold += seaResources + Math.floor(districts / 2);
+      y.gold += seaResources + districtAdjacencyBonus;
       if (cityCenterAdj) y.gold += 2;
       break;
     default:
       break;
+  }
+  // Dutch Grote Rivieren: rivers give these three districts a Major (+2)
+  // adjacency bonus. Preserve their ordinary adjacency bonuses as well.
+  if (adjacencyOwner?.civ === 'netherlands' && riverTiles > 0 &&
+      ['campus', 'theaterSquare', 'industrialZone'].includes(DISTRICT_BY_ID[type]?.replaces ?? type)) {
+    if ((DISTRICT_BY_ID[type]?.replaces ?? type) === 'campus') y.science += 2;
+    else if ((DISTRICT_BY_ID[type]?.replaces ?? type) === 'theaterSquare') y.culture += 2;
+    else y.production += 2;
+  }
+  if (adjacencyOwner?.civ === 'khmer' && (type === 'holySite' || DISTRICT_BY_ID[type]?.replaces === 'holySite')) {
+    y.faith += riverTiles * 2;
+  }
+  if (adjacencyOwner?.civ === 'indonesia' && adjacentCoastOrLake > 0) {
+    const coastalAdjacency = Math.floor(adjacentCoastOrLake / 2);
+    const baseType = DISTRICT_BY_ID[type]?.replaces ?? type;
+    if (baseType === 'campus') y.science += coastalAdjacency;
+    else if (baseType === 'holySite') y.faith += coastalAdjacency;
+    else if (baseType === 'industrialZone') y.production += coastalAdjacency;
+    else if (baseType === 'theaterSquare') y.culture += coastalAdjacency;
+  }
+  if (adjacencyOwner?.civ === 'gaul' && mines > 0) {
+    const bonus = Math.floor(mines / 2);
+    const baseType = DISTRICT_BY_ID[type]?.replaces ?? type;
+    if (baseType === 'campus') y.science += bonus;
+    else if (baseType === 'holySite') y.faith += bonus;
+    else if (baseType === 'commercialHub' || baseType === 'harbor') y.gold += bonus;
+    else if (baseType === 'theaterSquare') y.culture += bonus;
+    else if (baseType === 'industrialZone') y.production += bonus;
   }
   const adjacentPamukkaleTiles = adj.filter((neighbor) => neighbor.naturalWonder === 'pamukkale').length;
   const baseTypeForWonderBonus = DISTRICT_BY_ID[type]?.replaces ?? type;
@@ -718,13 +904,6 @@ export function districtAdjacencyYields(state: GameState, city: City, tile: Tile
     if ((DISTRICT_BY_ID[type]?.replaces ?? type) === 'commercialHub') y.gold += mountains;
     else if ((DISTRICT_BY_ID[type]?.replaces ?? type) === 'theaterSquare') y.culture += mountains;
     else y.production += mountains;
-  }
-  if (owner?.civ === 'japan') {
-    if (type === 'campus') y.science += districts;
-    else if (type === 'holySite' || type === 'lavra') y.faith += districts;
-    else if (type === 'commercialHub' || type === 'harbor') y.gold += districts;
-    else if (type === 'theaterSquare') y.culture += districts;
-    else if (type === 'industrialZone') y.production += districts;
   }
   if (owner?.civ === 'brazil' && ['campus', 'commercialHub', 'holySite', 'lavra', 'theaterSquare'].includes(type)) {
     if (type === 'campus') y.science += rainforest;
@@ -795,6 +974,47 @@ export function cityBuildings(state: GameState, city: City): string[] {
 
 export function cityBuildingIsPillaged(city: City, buildingId: string): boolean {
   return city.pillagedBuildings?.includes(buildingId) ?? false;
+}
+
+/** Tourism from housed Great Works attributed to this city (used by city-specific abilities). */
+export function cityHousedGreatWorkTourism(state: GameState, civ: Civ, city: City): number {
+  if (city.owner !== civ.id) return 0;
+  const works = (state.greatWorks ?? []).filter((work) => work.ownerId === civ.id && work.cityId === city.id);
+  const gatheringStormYields = gameHasExpansion(state, 'gatheringStorm');
+  const artTourism = gatheringStormYields ? 2 : 3;
+  let tourism = works.reduce((sum, work) => {
+    const base = work.type === 'writing' ? (gatheringStormYields ? 2 : 4)
+      : work.type === 'art' ? artTourism
+        : work.type === 'music' ? 4 : work.type === 'artifact' ? 3 : 0;
+    return sum + base + (work.tourismBonus ?? 0) +
+      (work.type === 'writing' && civ.techs.includes('printing') ? 2 : 0) +
+      (work.type === 'art' && civ.policies.includes('heritageTourism') ? 2 : 0) +
+      (work.type === 'music' && civ.policies.includes('satelliteBroadcasts') ? 8 : 0);
+  }, 0);
+  const artMuseumWorks = works.filter((work) => work.type === 'art' && work.slotSource?.startsWith('building:artMuseum:'))
+    .sort((a, b) => (a.slotSource ?? '').localeCompare(b.slotSource ?? ''));
+  const artists = new Set<string>();
+  for (const work of artMuseumWorks) {
+    if (artists.has(work.creatorId)) {
+      tourism += 1 - artTourism - (work.tourismBonus ?? 0) - (civ.policies.includes('heritageTourism') ? 2 : 0);
+    } else artists.add(work.creatorId);
+  }
+  const artThemed = artMuseumWorks.length === 3 && (civ.civ === 'sweden' ||
+    artMuseumWorks.every((work) => !!work.subtype && work.subtype === artMuseumWorks[0].subtype) &&
+    new Set(artMuseumWorks.map((work) => work.creatorId)).size === 3);
+  if (artThemed) {
+    tourism += artMuseumWorks.reduce((sum, work) => sum + artTourism + (work.tourismBonus ?? 0) +
+      (civ.policies.includes('heritageTourism') ? 2 : 0), 0);
+  }
+  const artifacts = works.filter((work) => work.type === 'artifact');
+  const englishBaseMuseumThemed = civ.civ === 'england' && !gatheringStormYields && artifacts.length === 6;
+  const archaeologicalMuseumThemed = artifacts.length === 3 &&
+    artifacts.every((work) => work.creatorEra === artifacts[0].creatorEra) &&
+    new Set(artifacts.map((work) => work.creatorCivId)).size === 3;
+  if (cityBuildings(state, city).includes('archaeologicalMuseum') && (englishBaseMuseumThemed || archaeologicalMuseumThemed)) {
+    tourism += artifacts.length * 3;
+  }
+  return tourism;
 }
 
 function isBuildingPillaged(state: GameState, city: City, buildingId: string): boolean {
@@ -929,9 +1149,21 @@ function improvementAmenities(state: GameState, city: City): number {
     .reduce((sum, tile) => sum + (IMPROVEMENT_BY_ID[tile.improvement!]?.amenities ?? 0), 0);
 }
 
+function mayaAdjacentLuxuryAmenities(state: GameState, city: City): number {
+  if (getCiv(state, city.owner)?.civ !== 'maya') return 0;
+  const center = getTile(state, city.q, city.r);
+  if (!center) return 0;
+  // Mayab grants this on settling, so adjacency does not require ownership,
+  // an improvement, or the luxury's reveal technology.
+  return tileNeighbors(state, center).filter((tile) =>
+    !!tile.resource && RESOURCE_BY_ID[tile.resource]?.kind === 'luxury',
+  ).length;
+}
+
 function baseCityAmenities(state: GameState, city: City): number {
   const civ = getCiv(state, city.owner);
   let amenities = city.isCapital ? (gameHasExpansion(state, 'gatheringStorm') ? 2 : 1) : 0;
+  amenities += mayaAdjacentLuxuryAmenities(state, city);
   amenities += pamukkaleAmenities(state, city) + templeOfArtemisAmenities(state, city);
   amenities += cityParkAmenities(state, city);
   amenities += improvementAmenities(state, city);
@@ -953,6 +1185,8 @@ function baseCityAmenities(state: GameState, city: City): number {
       if (isSpecialtyDistrict(tile.district.type)) specialtyDistricts++;
       if (!tile.district.pillaged) {
         amenities += DISTRICT_BY_ID[tile.district.type]?.amenities ?? 0;
+        if (civ?.leaderVariantId === 'abrahamLincoln' &&
+            (tile.district.type === 'industrialZone' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'industrialZone')) amenities += 2;
         amenities += tile.district.greatPersonAmenitiesBonus ?? 0;
         if (hasGovernorPromotion(state, city.id, 'liang', 'waterWorks') &&
             ['canal', 'dam'].includes(tile.district.type)) amenities += 1;
@@ -972,7 +1206,12 @@ function baseCityAmenities(state: GameState, city: City): number {
     if (isBuildingPillaged(state, city, id)) continue;
     if (isRegionalEntertainmentBuilding(id)) continue;
     const building = BUILDING_BY_ID[id];
-    if (building) amenities += (building.amenities ?? 0) + poweredAmenityBonus(building, city.powered === true);
+    if (building) amenities += (building.amenities ?? 0) + poweredAmenityBonus(state, building, city.powered === true);
+    if (id === 'grandBazaar') {
+      amenities += new Set(state.tiles.filter((tile) => tile.cityId === city.id && tile.owner === city.owner && tile.resource &&
+        tile.improvement && !tile.improvementPillaged && RESOURCE_BY_ID[tile.resource]?.kind === 'luxury' &&
+        tile.improvement === resourceImprovementForTile(RESOURCE_BY_ID[tile.resource]!, tile)).map((tile) => tile.resource!)).size;
+    }
   }
   const audienceChamber = !!civ && state.cities.some((ownedCity) => ownedCity.owner === civ.id &&
     cityBuildings(state, ownedCity).includes('audienceChamber'));
@@ -1001,7 +1240,7 @@ function baseCityAmenities(state: GameState, city: City): number {
   if (cityFollowerBeliefReligions(state, city).some((religion) => religion.beliefs.includes('zenMeditation')) && specialtyDistricts >= 2) {
     amenities += 1;
   }
-  if (civ?.civ === 'india') {
+  if (civ?.civ === 'india' && gameHasExpansion(state, 'gatheringStorm')) {
     amenities += cityFollowers(state, city).filter((entry) => entry.religion !== null).length;
   }
   amenities -= Math.max(0, city.warWearinessAmenities ?? 0);
@@ -1026,7 +1265,7 @@ function luxuryAmenitiesForCity(state: GameState, civ: Civ, target: City): numbe
     const improvedResource = !!tile.improvement && tile.improvement === resourceImprovement && !tile.improvementPillaged;
     if (!cityCenter && !improvedResource) continue;
     const countsAsLuxury = resource?.kind === 'luxury' || (bonusResourcesAsLuxuries && resource?.kind === 'bonus');
-    if (countsAsLuxury && (!resource.revealTech || hasTech(civ, resource.revealTech))) {
+    if (countsAsLuxury && (cityCenter || !resource.revealTech || hasTech(civ, resource.revealTech))) {
       // Montezuma's extra two cities apply to Luxuries in Aztec territory,
       // not to resources shared by a suzerained City-State.
       const cityCount = civ.civ === 'aztec' && ownedTile && resource?.kind === 'luxury' ? 6 : 4;
@@ -1044,6 +1283,9 @@ function luxuryAmenitiesForCity(state: GameState, civ: Civ, target: City): numbe
       const improved = tile.improvement === resourceImprovement && !tile.improvementPillaged;
       if (cityCenter || improved) luxuries.set(resource.id, Math.max(luxuries.get(resource.id) ?? 0, 4));
     }
+  }
+  for (const resourceId of incomingLuxuryResourceIds(state, civ.id)) {
+    luxuries.set(resourceId, Math.max(luxuries.get(resourceId) ?? 0, 4));
   }
   if (hasZanzibar) {
     luxuries.set('zanzibar:cinnamon', 6);
@@ -1153,7 +1395,8 @@ export function citySpecialistYields(state: GameState, city: City, type: Distric
 
 /** Civ VI citizen work eligibility shared by simulation, controls and display. */
 export function tileCanBeWorkedByCiv(tile: Tile, civ: Civ | undefined): boolean {
-  if (tile.coastalFlooded || tile.district || tile.wonder || ['nazcaLine', 'seasideResort', 'skiResort'].includes(tile.improvement ?? '')) return false;
+  if (tile.coastalFlooded || tile.district && (!tile.district.complete || tile.district.pillaged) || tile.wonder ||
+      ['nazcaLine', 'seasideResort', 'skiResort'].includes(tile.improvement ?? '')) return false;
   if (tile.feature === 'ice' || tile.naturalWonder && NATURAL_WONDER_BY_ID[tile.naturalWonder]?.impassable) return false;
   if (tile.terrain === 'mountain') return civ?.civ === 'inca';
   return true;
@@ -1267,6 +1510,7 @@ export function cityStats(state: GameState, city: City): CityStats {
   // City center yields are always worked and include the palace.
   if (center) {
     const cy = tileYields(state, center, civ);
+    if (city.centerBonusResourceYields) addYields(cy, city.centerBonusResourceYields);
     if (buildings.includes('lighthouse') && center.terrain === 'coast') cy.food += 1;
     // City centers always provide at least 2 food / 1 production.
     cy.food = Math.max(cy.food, 2);
@@ -1300,6 +1544,8 @@ export function cityStats(state: GameState, city: City): CityStats {
   const hasOracle = !!civ && state.tiles.some((tile) => tile.owner === civ.id && tile.cityId === city.id && tile.wonder === 'oracle');
   // The Palace grants +1 Amenity in Base/R&F and +2 in Gathering Storm.
   let amenities = city.isCapital ? (gameHasExpansion(state, 'gatheringStorm') ? 2 : 1) : 0;
+  if (civ?.civ === 'maori' && city.isCapital) { housing += 3; amenities += 1; }
+  amenities += mayaAdjacentLuxuryAmenities(state, city);
   amenities += pamukkaleAmenities(state, city);
   amenities += templeOfArtemisAmenities(state, city);
   amenities += cityParkAmenities(state, city);
@@ -1319,12 +1565,18 @@ export function cityStats(state: GameState, city: City): CityStats {
 
   const hasMohenjoDaroHousing = !!civ && state.civs.some((cityState) =>
     cityState.isCityState && cityState.civ === 'mohenjoDaro' && hasSuzerainBonus(state, civ.id, cityState.id));
-  const hasExistingFreshWater = !!center?.freshWater || hasMohenjoDaroHousing;
-  const coastalWithoutFreshWater = !hasExistingFreshWater && !!center &&
+  const hasExistingFreshWater = (!!center?.freshWater || hasMohenjoDaroHousing) && civ?.civ !== 'maya';
+  const coastalWithoutFreshWater = civ?.civ !== 'maya' && !hasExistingFreshWater && !!center &&
     tileNeighbors(state, center).some((neighbor) => isWater(neighbor));
   if (civ?.civ === 'australia' && center && tileNeighbors(state, center).some((neighbor) => neighbor.terrain === 'coast')) {
     housing += 3;
   }
+  if (civ?.civ === 'indonesia') {
+    amenities += state.tiles.filter((tile) => tile.cityId === city.id && tile.district?.complete && !tile.district.pillaged &&
+      (tile.district.type === 'entertainmentComplex' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'entertainmentComplex') &&
+      tileNeighbors(state, tile).some((neighbor) => neighbor.terrain === 'coast' || neighbor.terrain === 'lake')).length;
+  }
+  if (civ?.civ === 'ottomans' && city.originalOwner !== civ.id) amenities += 1;
   if (hasExistingFreshWater) housing += 3;
   else if (coastalWithoutFreshWater) housing += 1;
   const hasCompletedAqueduct = state.tiles.some((tile) =>
@@ -1337,6 +1589,10 @@ export function cityStats(state: GameState, city: City): CityStats {
     // total to 6. Palace, Granary and other Housing remain additive.
     const waterHousingBeforeAqueduct = 2 + (coastalWithoutFreshWater ? 1 : 0);
     housing += hasExistingFreshWater ? 2 : Math.max(0, 6 - waterHousingBeforeAqueduct);
+    if (civ?.civ === 'khmer') {
+      amenities += 1;
+      y.faith += city.pop;
+    }
   }
 
   // Every two Farm, Pasture, Plantation, or Camp improvements in a city's
@@ -1346,6 +1602,10 @@ export function cityStats(state: GameState, city: City): CityStats {
     ['farm', 'pasture', 'plantation', 'camp'].includes(t.improvement ?? ''),
   ).length;
   housing += Math.floor(ruralHousingImprovements / 2);
+  if (civ?.civ === 'maya') {
+    housing += state.tiles.filter((tile) => tile.cityId === city.id && tile.owner === city.owner &&
+      tile.improvement === 'farm' && !tile.improvementPillaged).length;
+  }
   housing += cahokiaMounds * (1 + (civ?.civics.includes('culturalHeritage') ? 1 : 0));
   const monasteries = state.tiles.filter((tile) => tile.cityId === city.id && tile.owner === city.owner &&
     tile.improvement === 'monastery' && !tile.improvementPillaged).length;
@@ -1353,7 +1613,9 @@ export function cityStats(state: GameState, city: City): CityStats {
   housing += state.tiles.filter((tile) => tile.cityId === city.id && tile.owner === city.owner &&
     tile.improvement === 'mahavihara' && !tile.improvementPillaged).length;
   housing += state.tiles.filter((tile) => tile.cityId === city.id && tile.owner === city.owner &&
-    !!tile.improvement && !tile.improvementPillaged).reduce((sum, tile) => sum + (IMPROVEMENT_BY_ID[tile.improvement!]?.housing ?? 0), 0);
+    !!tile.improvement && !tile.improvementPillaged).reduce((sum, tile) => sum + (IMPROVEMENT_BY_ID[tile.improvement!]?.housing ?? 0) +
+      (tile.improvement === 'kampung' && civ?.civ === 'indonesia' && hasTech(civ, 'massProduction') ? 1 : 0) +
+      (tile.improvement === 'golfCourse' && civ?.civ === 'scotland' && civ.civics.includes('professionalSports') ? 1 : 0), 0);
   housing += state.tiles.filter((tile) => tile.cityId === city.id && tile.owner === city.owner &&
     tile.improvement === 'terraceFarm' && !tile.improvementPillaged).length;
   housing += state.tiles.filter((tile) => tile.cityId === city.id && tile.owner === city.owner &&
@@ -1400,6 +1662,8 @@ export function cityStats(state: GameState, city: City): CityStats {
       if ((t.district.type === 'theaterSquare' || DISTRICT_BY_ID[t.district.type]?.replaces === 'theaterSquare') &&
           t.district.buildings.includes('amphitheater')) greatPeople.writer += 1;
     }
+    if (civ?.civ === 'byzantium' &&
+      (t.district.type === 'holySite' || DISTRICT_BY_ID[t.district.type]?.replaces === 'holySite')) greatPeople.prophet += 1;
     if (civ && state.civs.some((cityState) =>
       cityState.isCityState && cityState.civ === 'nanMadol' && hasSuzerainBonus(state, civ.id, cityState.id)) &&
       (t.terrain === 'coast' || t.terrain === 'lake' ||
@@ -1417,6 +1681,9 @@ export function cityStats(state: GameState, city: City): CityStats {
         housing += appeal >= 4 ? 3 : appeal >= 2 ? 2 : 1;
       }
       else if (t.district.type !== 'aqueduct') housing += dd.housing ?? 0;
+      if (civ?.civ === 'khmer' &&
+          (t.district.type === 'holySite' || DISTRICT_BY_ID[t.district.type]?.replaces === 'holySite') &&
+          tileNeighbors(state, t).some((neighbor) => riverBetween(t, neighbor))) housing += 2;
       housing += t.district.greatPersonHousingBonus ?? 0;
       if (hasGovernorPromotion(state, city.id, 'liang', 'waterWorks')) {
         if (t.district.type === 'neighborhood' || t.district.type === 'mbanza' || t.district.type === 'aqueduct' || DISTRICT_BY_ID[t.district.type]?.replaces === 'aqueduct') housing += 2;
@@ -1435,6 +1702,8 @@ export function cityStats(state: GameState, city: City): CityStats {
         }
       }
       amenities += dd.amenities ?? 0;
+      if (civ?.leaderVariantId === 'abrahamLincoln' &&
+          (t.district.type === 'industrialZone' || dd.replaces === 'industrialZone')) amenities += 2;
       amenities += t.district.greatPersonAmenitiesBonus ?? 0;
       if (gameHasExpansion(state, 'gatheringStorm') &&
           (t.district.type === 'aqueduct' || DISTRICT_BY_ID[t.district.type]?.replaces === 'aqueduct') &&
@@ -1452,7 +1721,12 @@ export function cityStats(state: GameState, city: City): CityStats {
       }
     }
     const districtAdjacency = districtAdjacencyYields(state, city, t);
+    const districtCultureBefore = y.culture;
     addYields(y, districtAdjacency);
+    if (civ?.civ === 'khmer' &&
+        (t.district.type === 'holySite' || DISTRICT_BY_ID[t.district.type]?.replaces === 'holySite')) {
+      y.food += districtAdjacency.faith;
+    }
     const normalizedDistrict = DISTRICT_BY_ID[t.district.type]?.replaces ?? t.district.type;
     if (civ?.policies.includes('collectivism') && normalizedDistrict === 'industrialZone') {
       addYields(y, districtAdjacency);
@@ -1470,25 +1744,27 @@ export function cityStats(state: GameState, city: City): CityStats {
     if (t.district.type === 'campus' || DISTRICT_BY_ID[t.district.type]?.replaces === 'campus') {
       campusAdjacencyScience += districtAdjacency.science;
     }
-    if (t.district.type === 'thanh' && civ && hasTech(civ, 'flight')) tourism += districtAdjacency.culture;
     for (const bid of t.district.buildings) {
       if (t.district.pillagedBuildings?.includes(bid)) continue;
       const b = BUILDING_BY_ID[bid];
       if (!b) continue;
-      const poweredYields = poweredBuildingYields(civ, b, city.powered === true);
+      const baseYields = buildingBaseYields(state, b);
+      const poweredYields = poweredBuildingYields(state, civ, b, city.powered === true);
       addYields(y, poweredYields);
+      if (bid === 'electronicsFactory' && civ?.civ === 'japan' && hasTech(civ, 'electricity')) y.culture += 4;
       if (t.district.type === 'lavra') {
         if (bid === 'shrine') greatPeople.writer += 1;
         if (bid === 'temple') greatPeople.artist += 1;
         if (b.worshipBelief) greatPeople.musician += 1;
       }
       if (bid === 'sukiennice') y.gold += gameHasExpansion(state, 'riseAndFall') ? 2 : 3;
-      else addYields(y, b.yields);
-      if (bid === 'tsikhe' && (civ?.age === 'golden' || civ?.age === 'heroic')) y.faith += 4;
+      else addYields(y, baseYields);
+      if (bid === 'tsikhe' && civ?.age === 'golden') y.faith += 4;
       if (t.district.type === 'ikanda') {
         y.gold += 2;
         y.science += 1;
       }
+      if (bid === 'madrasa') y.faith += districtAdjacency.science;
       for (const entry of civ?.greatPeopleActivated ?? []) {
         const bonus = GREAT_PERSON_BY_ID[entry.slice(entry.indexOf(':') + 1)]?.buildingYieldBonus;
         if (bonus?.buildingId === bid) addYields(y, bonus.yields);
@@ -1498,7 +1774,7 @@ export function cityStats(state: GameState, city: City): CityStats {
       y.faith += eraFaith;
       if (civ?.policies.includes('simultaneum') &&
         (t.district.type === 'holySite' || DISTRICT_BY_ID[t.district.type]?.replaces === 'holySite')) {
-        y.faith += (b.yields?.faith ?? 0) + (poweredYields.faith ?? 0) + eraFaith;
+        y.faith += (baseYields.faith ?? 0) + (poweredYields.faith ?? 0) + eraFaith;
       }
       if (civ?.policies.includes('thirdAlternative') &&
         ['researchLab', 'militaryAcademy', 'powerPlant', 'oilPowerPlant', 'nuclearPowerPlant'].includes(bid)) {
@@ -1506,14 +1782,14 @@ export function cityStats(state: GameState, city: City): CityStats {
         y.gold += 4;
       }
       if (t.district.type === 'campus' || DISTRICT_BY_ID[t.district.type]?.replaces === 'campus') {
-        campusBuildingScience += (b.yields?.science ?? 0) + (poweredBuildingYields(civ, b, city.powered === true).science ?? 0);
+        campusBuildingScience += (baseYields.science ?? 0) + (poweredBuildingYields(state, civ, b, city.powered === true).science ?? 0);
       }
       if (t.district.type === 'commercialHub' || DISTRICT_BY_ID[t.district.type]?.replaces === 'commercialHub') {
-        commercialHubBuildingGold += (bid === 'sukiennice' && gameHasExpansion(state, 'riseAndFall') ? 2 : b.yields?.gold ?? 0) +
-          (poweredBuildingYields(civ, b, city.powered === true).gold ?? 0);
+        commercialHubBuildingGold += (bid === 'sukiennice' && gameHasExpansion(state, 'riseAndFall') ? 2 : baseYields.gold ?? 0) +
+          (poweredBuildingYields(state, civ, b, city.powered === true).gold ?? 0);
       }
       if (t.district.type === 'theaterSquare' || DISTRICT_BY_ID[t.district.type]?.replaces === 'theaterSquare') {
-        theaterSquareBuildingCulture += (b.yields?.culture ?? 0) + (poweredBuildingYields(civ, b, city.powered === true).culture ?? 0);
+        theaterSquareBuildingCulture += (baseYields.culture ?? 0) + (poweredBuildingYields(state, civ, b, city.powered === true).culture ?? 0);
       }
       if (civ?.civ === 'vietnam') {
         if (t.feature === 'forest') y.culture += 1;
@@ -1523,10 +1799,11 @@ export function cityStats(state: GameState, city: City): CityStats {
       if (bid !== 'gurdwara' || gameHasExpansion(state, 'gatheringStorm')) housing += b.housing ?? 0;
       if (bid === 'pagoda' && !gameHasExpansion(state, 'gatheringStorm')) housing += 1;
       if (!isRegionalEntertainmentBuilding(bid)) amenities += (b.amenities ?? 0) +
-        poweredAmenityBonus(b, city.powered === true);
+        poweredAmenityBonus(state, b, city.powered === true);
       defense += b.defense ?? 0;
-      maintenance += b.maintenance;
+      maintenance += buildingMaintenance(state, b);
       tourism += buildingTourism(city, bid);
+      if (bid === 'tlachtli' && civ?.civ === 'aztec' && hasCivic(civ, 'conservation')) tourism += 1;
       if (bid === 'thermalBath' && thermalBathGeothermalBonus(state, city)) tourism += 3;
       tourism += conservationWallTourism(civ, bid);
       if (bid === 'aquaticsCenter') {
@@ -1534,6 +1811,13 @@ export function cityStats(state: GameState, city: City): CityStats {
           (wonderTile.terrain === 'coast' || tileNeighbors(state, wonderTile).some((neighbor) => neighbor.terrain === 'coast'))).length * 2;
       }
       for (const cls of GREAT_PERSON_CLASSES) greatPeople[cls] += b.greatPeople?.[cls] ?? 0;
+      if (civ?.civ === 'sweden') {
+        if (bid === 'factory') greatPeople.engineer += 1;
+        if (bid === 'university') greatPeople.scientist += 1;
+      }
+    }
+    if (t.district.type === 'thanh' && civ && hasTech(civ, 'flight')) {
+      tourism += y.culture - districtCultureBefore;
     }
     if (bolognaSuzerain && t.district.buildings.some((bid) => !t.district?.pillagedBuildings?.includes(bid))) {
       for (const cls of districtPointTypes) greatPeople[cls] += 1;
@@ -1543,20 +1827,41 @@ export function cityStats(state: GameState, city: City): CityStats {
     if (cityBuildingIsPillaged(city, bid)) continue;
     const b = BUILDING_BY_ID[bid];
     if (!b) continue;
+    const baseYields = buildingBaseYields(state, b);
     if (bid === 'sukiennice') y.gold += gameHasExpansion(state, 'riseAndFall') ? 2 : 3;
-    else addYields(y, b.yields);
-    if (bid === 'tsikhe' && (civ?.age === 'golden' || civ?.age === 'heroic')) y.faith += 4;
-    addYields(y, poweredBuildingYields(civ, b, city.powered === true));
+    else addYields(y, baseYields);
+    if (bid === 'tsikhe' && civ?.age === 'golden') y.faith += 4;
+    addYields(y, poweredBuildingYields(state, civ, b, city.powered === true));
     y.faith += buildingEraFaithBonus(state, city, bid);
     if (bid !== 'gurdwara' || gameHasExpansion(state, 'gatheringStorm')) housing += b.housing ?? 0;
     if (bid === 'pagoda' && !gameHasExpansion(state, 'gatheringStorm')) housing += 1;
     if (!isRegionalEntertainmentBuilding(bid)) amenities += (b.amenities ?? 0) +
-      poweredAmenityBonus(b, city.powered === true);
+      poweredAmenityBonus(state, b, city.powered === true);
     defense += b.defense ?? 0;
-    maintenance += b.maintenance;
+    maintenance += buildingMaintenance(state, b);
     tourism += buildingTourism(city, bid);
+    if (bid === 'tlachtli' && civ?.civ === 'aztec' && hasCivic(civ, 'conservation')) tourism += 1;
     tourism += conservationWallTourism(civ, bid);
     for (const cls of GREAT_PERSON_CLASSES) greatPeople[cls] += b.greatPeople?.[cls] ?? 0;
+    if (civ?.civ === 'sweden') {
+      if (bid === 'factory') greatPeople.engineer += 1;
+      if (bid === 'university') greatPeople.scientist += 1;
+    }
+  }
+  if (civ?.civ === 'khmer' && buildings.includes('prasat')) {
+    y.culture += city.pop * 0.5;
+    if (hasTech(civ, 'flight')) tourism += city.pop >= 20 ? 20 : city.pop >= 10 ? 10 : 0;
+  }
+  if (buildings.some((id) => BUILDING_BY_ID[id]?.sciencePerTwoCoastalTiles)) {
+    y.science += Math.floor(state.tiles.filter((tile) => tile.cityId === city.id &&
+      (tile.terrain === 'coast' || tile.terrain === 'lake')).length / 2);
+  }
+  if (civ?.civ === 'maori' && buildings.includes('marae')) {
+    const culturallyProductiveTiles = state.tiles.filter((tile) => tile.cityId === city.id && tile.owner === city.owner &&
+      (tile.naturalWonder || (!!tile.feature && !['ice', 'mountain'].includes(tile.feature))));
+    y.culture += culturallyProductiveTiles.length;
+    y.faith += culturallyProductiveTiles.length;
+    if (hasTech(civ, 'flight')) tourism += culturallyProductiveTiles.length;
   }
   if (civ?.policies.includes('medinaQuarter') && specialtyDistricts >= 3) housing += 2;
   if (civ?.policies.includes('militaryResearch')) {
@@ -1585,13 +1890,20 @@ export function cityStats(state: GameState, city: City): CityStats {
     const factorySources = sources.filter((source) => source.district!.buildings.some((id) =>
       !source.district?.pillagedBuildings?.includes(id) && (id === 'factory' || BUILDING_BY_ID[id]?.replaces === 'factory')));
     if (factorySources.length) y.production += verticalIntegration ? 3 * factorySources.length : 3;
+    const activeElectronicsFactories = sources.filter((source) => source.district!.buildings.includes('electronicsFactory') &&
+      !source.district?.pillagedBuildings?.includes('electronicsFactory')).length;
+    if (!gameHasExpansion(state, 'gatheringStorm') && activeElectronicsFactories) {
+      // Standard Rules electronics factories extend the regional Factory
+      // bonus from +3 to +4; Vertical Integration stacks each source.
+      y.production += verticalIntegration ? activeElectronicsFactories : 1;
+    }
     const regionalFactoryProduction = sources.map((source) => {
       const sourceCiv = getCiv(state, source.owner ?? -1);
       const sourceCity = source.cityId === undefined ? undefined : getCity(state, source.cityId);
       return source.district!.buildings.reduce((sum, id) => {
         if (source.district?.pillagedBuildings?.includes(id)) return sum;
         const def = BUILDING_BY_ID[id];
-        return sum + (def ? poweredRegionalYields(sourceCiv, def, sourceCity?.powered === true).production ?? 0 : 0);
+        return sum + (def ? poweredRegionalYields(state, sourceCiv, def, sourceCity?.powered === true).production ?? 0 : 0);
       }, 0);
     });
     y.production += verticalIntegration
@@ -1707,7 +2019,9 @@ export function cityStats(state: GameState, city: City): CityStats {
   if (civ?.policies.includes('retainers') && cityHasGarrisonedMilitaryUnit(state, city)) amenities += 1;
   if (followerBeliefReligions.some((religion) => religion.beliefs.includes('zenMeditation')) && specialtyDistricts >= 2) amenities += 1;
   if (civ?.policies.includes('liberalism') && specialtyDistricts >= 2) amenities += 1;
-  if (civ?.civ === 'india') amenities += cityFollowers(state, city).filter((entry) => entry.religion !== null).length;
+  if (civ?.civ === 'india' && gameHasExpansion(state, 'gatheringStorm')) {
+    amenities += cityFollowers(state, city).filter((entry) => entry.religion !== null).length;
+  }
 
   // Allocate each improved luxury type to the four cities that need it most.
   if (civ) {
@@ -1811,7 +2125,7 @@ export function cityStats(state: GameState, city: City): CityStats {
         }
       }
     }
-    if (civ.civ === 'egypt' && civ.leader === 'Cleopatra') {
+    if (civ.civ === 'egypt' && !civ.leaderVariantId) {
       for (const traderCiv of state.civs) {
         if (traderCiv.id === civ.id) continue;
         y.gold += traderCiv.tradeRoutes.filter((route) => route.toCity === city.id).length * 2;
@@ -1881,6 +2195,16 @@ export function cityStats(state: GameState, city: City): CityStats {
     : undefined;
   const originalCapitalTile = originalCapital ? getTile(state, originalCapital.q, originalCapital.r) : undefined;
   const cityCenterTile = getTile(state, city.q, city.r);
+  if (civ?.civ === 'kongo' && city.owner === civ.id) {
+    const nkisiWorks = (city.relicsStored ?? 0) + (state.greatWorks ?? []).filter((work) =>
+      work.ownerId === civ.id && work.cityId === city.id &&
+      (work.type === 'artifact' || work.type === 'relic' || work.type === 'art' && work.subtype === 'sculpture'),
+    ).length;
+    y.food += nkisiWorks * 2;
+    y.production += nkisiWorks * 2;
+    y.faith += nkisiWorks;
+    y.gold += nkisiWorks * 4;
+  }
   const colonialTaxesPct = civ?.policies.includes('colonialTaxes') && originalCapitalTile && cityCenterTile &&
     cityCenterTile.continent !== originalCapitalTile.continent ? 25 : 0;
   const colonialTaxesProductionPct = colonialTaxesPct ? 10 : 0;
@@ -1890,9 +2214,15 @@ export function cityStats(state: GameState, city: City): CityStats {
       ? state.tiles.filter((tile) => tile.owner === civ.id && tile.wonder)
         .reduce((sum, tile) => sum + (WONDER_BY_ID[tile.wonder!]?.governorBonusOffOriginalCapitalContinentPct ?? 0), 0)
       : 0;
+  const currentCapital = civ ? state.cities.find((candidate) => candidate.owner === civ.id && candidate.isCapital) : undefined;
+  const currentCapitalTile = currentCapital ? getTile(state, currentCapital.q, currentCapital.r) : undefined;
+  const nzingaContinentYieldPct = civ?.civ === 'kongo' && civ.leaderVariantId === 'nzingaMbande' &&
+    cityCenterTile && currentCapitalTile
+      ? cityCenterTile.continent === currentCapitalTile.continent ? 10 : -15
+      : 0;
   // Percent modifiers.
   const pct = (base: number, p: number | undefined) => base * (1 + (p ?? 0) / 100);
-  y.food = pct(y.food, mods.foodPct);
+  y.food = pct(y.food, (mods.foodPct ?? 0) + nzingaContinentYieldPct);
   const localProductionPct = state.tiles.reduce((sum, tile) => {
     if (tile.cityId !== city.id || !tile.wonder) return sum;
     return sum + (WONDER_BY_ID[tile.wonder]?.localProductionPct ?? 0);
@@ -1911,33 +2241,45 @@ export function cityStats(state: GameState, city: City): CityStats {
   if (gameHasExpansion(state, 'riseAndFall') && hasGovernmentEffect(civ, 'theocracy') && governorEstablishedHere) {
     y.faith += city.pop * 0.5;
   }
-  y.production = pct(y.production, (mods.productionPct ?? 0) + localProductionPct + governmentLocalProductionPct + colonialTaxesProductionPct + casaGovernorPct + robberBaronsProductionPct + Math.min(15, workEthicFollowers));
+  const mapucheGovernorBonus = civ?.civ === 'mapuche' && governorEstablishedHere ? (city.originalOwner === civ.id ? 5 : 15) : 0;
+  y.production = pct(y.production, (mods.productionPct ?? 0) + nzingaContinentYieldPct + mapucheGovernorBonus + localProductionPct + governmentLocalProductionPct + colonialTaxesProductionPct + casaGovernorPct + robberBaronsProductionPct + Math.min(15, workEthicFollowers));
   const merchantRepublicGovernorPct = hasGovernmentEffect(civ, 'merchantRepublic') &&
     gameHasExpansion(state, 'riseAndFall') &&
     civ && activeGovernor?.civ.id === civ.id && hasEstablishedGovernor(state, city.id) ? 10 : 0;
   const robberBaronsGoldPct = civ?.policies.includes('robberBarons') && buildings.includes('stockExchange') ? 50 : 0;
-  y.gold = pct(y.gold, (mods.goldPct ?? 0) + colonialTaxesPct + casaGovernorPct + merchantRepublicGovernorPct + robberBaronsGoldPct);
+  y.gold = pct(y.gold, (mods.goldPct ?? 0) + nzingaContinentYieldPct + colonialTaxesPct + casaGovernorPct + merchantRepublicGovernorPct + robberBaronsGoldPct);
   const pingalaLibrarianPct = hasGovernorPromotion(state, city.id, 'pingala', 'librarian') ? 15 : 0;
   const monasticismSciencePct = civ?.policies.includes('monasticism') && state.tiles.some((tile) =>
     tile.cityId === city.id && tile.district?.complete && !tile.district.pillaged &&
     (tile.district.type === 'holySite' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'holySite')) ? 75 : 0;
+  const arabiaWorshipBuildingPct = civ?.civ === 'arabia' && civ.leaderVariantId !== 'saladinSultan' && city.religion !== null &&
+    state.religions.some((religion) => religion.id === city.religion && religion.founder === civ.id &&
+      buildings.some((id) => !!BUILDING_BY_ID[id]?.worshipBelief && religion.beliefs.includes(BUILDING_BY_ID[id]!.worshipBelief!))) ? 10 : 0;
   const localSciencePct = state.tiles.reduce((sum, tile) => {
     if (tile.cityId !== city.id || !tile.wonder) return sum;
     return sum + (WONDER_BY_ID[tile.wonder]?.localSciencePct ?? 0);
   }, 0);
   const hwarangPct = civ?.civ === 'korea' && governorEstablishedHere && activeGovernor
     ? activeGovernor.governor.promotions.length * 3 : 0;
-  y.science = pct(y.science, (mods.sciencePct ?? 0) + localSciencePct + pingalaLibrarianPct + monasticismSciencePct + hwarangPct);
+  y.science = pct(y.science, (mods.sciencePct ?? 0) + nzingaContinentYieldPct + localSciencePct + pingalaLibrarianPct + monasticismSciencePct + hwarangPct + arabiaWorshipBuildingPct);
   const localCulturePct = state.tiles.reduce((sum, tile) => {
     if (tile.cityId !== city.id || !tile.wonder) return sum;
     return sum + (WONDER_BY_ID[tile.wonder]?.localCulturePct ?? 0);
   }, 0);
-  y.culture = pct(y.culture, (mods.culturePct ?? 0) + localCulturePct + pingalaLibrarianPct + hwarangPct);
+  y.culture = pct(y.culture, (mods.culturePct ?? 0) + nzingaContinentYieldPct + mapucheGovernorBonus + localCulturePct + pingalaLibrarianPct + hwarangPct + arabiaWorshipBuildingPct);
   const localFaithPct = state.tiles.reduce((sum, tile) => {
     if (tile.cityId !== city.id || !tile.wonder) return sum;
     return sum + (WONDER_BY_ID[tile.wonder]?.localFaithPct ?? 0);
   }, 0);
-  y.faith = pct(y.faith, (mods.faithPct ?? 0) + casaGovernorPct + localFaithPct);
+  y.faith = pct(y.faith, (mods.faithPct ?? 0) + nzingaContinentYieldPct + casaGovernorPct + localFaithPct + arabiaWorshipBuildingPct);
+  if (civ?.civ === 'ethiopia') {
+    y.faith += state.tiles.filter((tile) => tile.cityId === city.id && tile.owner === city.owner && tile.resource &&
+      tile.improvement && !tile.improvementPillaged && tile.improvement === resourceImprovementForTile(RESOURCE_BY_ID[tile.resource]!, tile)).length;
+  }
+  if (civ?.civ === 'ethiopia' && center?.hills) {
+    y.science += y.faith * 0.15;
+    y.culture += y.faith * 0.15;
+  }
 
   housing += mods.housing ?? 0;
   amenities += mods.amenities ?? 0;
@@ -1966,16 +2308,23 @@ export function cityStats(state: GameState, city: City): CityStats {
     ? Math.ceil(city.pop / 2)
     : Math.floor(Math.max(0, city.pop - 1) / 2);
   const amenitySurplus = amenities - amenitiesNeeded;
+  const gatheringStormAmenities = gameHasExpansion(state, 'gatheringStorm');
+  const scotlandHappyThreshold = gatheringStormAmenities ? 3 : 1;
+  const scotlandEcstaticThreshold = gatheringStormAmenities ? 5 : 3;
+  const scotlandHappinessBonus = civ?.civ === 'scotland'
+    ? amenitySurplus >= scotlandEcstaticThreshold ? 2 : amenitySurplus >= scotlandHappyThreshold ? 1 : 0
+    : 0;
   let growthMult = 1;
   let yieldMult = 1;
-  const gatheringStormAmenities = gameHasExpansion(state, 'gatheringStorm');
   // The August 2020 increase to positive thresholds is Gathering Storm-only.
   if (amenitySurplus >= (gatheringStormAmenities ? 5 : 3)) {
     growthMult = 1.2;
-    yieldMult = 1.1;
+    // December 2020 raised Gathering Storm's positive Amenity yield bonuses;
+    // Base Game and Rise & Fall retain the original 5%/10% values.
+    yieldMult = gatheringStormAmenities ? 1.2 : 1.1;
   } else if (amenitySurplus >= (gatheringStormAmenities ? 3 : 1)) {
     growthMult = 1.1;
-    yieldMult = 1.05;
+    yieldMult = gatheringStormAmenities ? 1.1 : 1.05;
   } else if (amenitySurplus <= -7) {
     // Gathering Storm changed the Revolt non-Food penalty from -60% to -40%.
     growthMult = 0;
@@ -2027,6 +2376,20 @@ export function cityStats(state: GameState, city: City): CityStats {
   for (const k of Object.keys(y) as (keyof Yields)[]) {
     if (k !== 'food') y[k] *= yieldMult;
   }
+  if (civ?.civ === 'maya' && !city.isCapital) {
+    const capital = state.cities.find((candidate) => candidate.owner === civ.id && candidate.isCapital);
+    const capitalTile = capital ? getTile(state, capital.q, capital.r) : undefined;
+    if (capitalTile) {
+      const closeToCapital = tileDistance(center ?? capitalTile, capitalTile) <= 6;
+      const multiplier = closeToCapital ? 1.1 : 0.85;
+      for (const k of Object.keys(y) as (keyof Yields)[]) y[k] *= multiplier;
+    }
+  }
+  if (scotlandHappinessBonus) {
+    const bonus = scotlandHappinessBonus * 0.05;
+    y.science *= 1 + bonus;
+    y.production *= 1 + bonus;
+  }
   y.food *= loyaltyYieldMult;
   if (activeProject?.activeProductionYield) {
     const projectYieldPct = (activeProject.activeProductionYieldPct ?? 15) *
@@ -2069,8 +2432,15 @@ export function cityStats(state: GameState, city: City): CityStats {
       ? empireBuildings.filter((id) => id === 'armory').length * 2 +
         empireBuildings.filter((id) => id === 'militaryAcademy').length * 4
       : 0;
-    let v = civ?.civ === 'kongo' && cls === 'prophet' ? 0 :
-      (greatPeople[cls] + allianceDistrictPoints + capitalPolicyPoints + militaryOrganizationPoints) *
+    const scotlandDistrictPoints = scotlandHappinessBonus &&
+      (cls === 'scientist' || cls === 'engineer')
+      ? state.tiles.filter((tile) => tile.cityId === city.id && tile.district?.complete && !tile.district.pillaged &&
+          (cls === 'scientist'
+            ? (tile.district.type === 'campus' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'campus')
+            : (tile.district.type === 'industrialZone' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'industrialZone'))).length * scotlandHappinessBonus
+      : 0;
+    let v = civ?.civ === 'kongo' && civ.leader === 'Mvemba a Nzinga' && cls === 'prophet' || civ?.civ === 'maori' && cls === 'writer' ? 0 :
+      (greatPeople[cls] + allianceDistrictPoints + capitalPolicyPoints + militaryOrganizationPoints + scotlandDistrictPoints) *
       (1 + ((mods.greatPeoplePct ?? 0) + pingalaGrantsPct) / 100);
     if (city.isCapital && cls === 'scientist') {
       v += empireBuildings.filter((id) => id === 'university').length * (mods.greatScientistPerUniversity ?? 0);
@@ -2205,6 +2575,30 @@ export function civYields(state: GameState, civ: Civ): CivYields {
     }
   }
   if (hasTech(civ, 'flight')) {
+    // These improvement Culture yields convert to Tourism after Flight, even
+    // outside a Golden Gate Bridge city; that Wonder's city bonus is separate.
+    tourism += state.tiles.filter((tile) => tile.owner === civ.id && tile.improvement === 'greatWall' && !tile.improvementPillaged)
+      .reduce((sum, tile) => sum + tileYields(state, tile, civ).culture, 0);
+    tourism += state.tiles.filter((tile) => tile.owner === civ.id && tile.improvement === 'sphinx' && !tile.improvementPillaged)
+      .reduce((sum, tile) => sum + tileYields(state, tile, civ).culture, 0);
+    tourism += state.tiles.filter((tile) => tile.owner === civ.id && tile.improvement === 'chateau' && !tile.improvementPillaged)
+      .reduce((sum, tile) => sum + tileYields(state, tile, civ).culture, 0);
+    tourism += state.tiles.filter((tile) => tile.owner === civ.id && tile.improvement === 'pairidaeza' && !tile.improvementPillaged)
+      .reduce((sum, tile) => sum + tileYields(state, tile, civ).culture, 0);
+    tourism += state.tiles.filter((tile) => tile.owner === civ.id && tile.improvement === 'chemamull' && !tile.improvementPillaged)
+      .reduce((sum, tile) => sum + tileYields(state, tile, civ).culture, 0);
+    if (civ.civ === 'gaul') {
+      tourism += state.tiles.filter((tile) => tile.owner === civ.id && tile.improvement === 'mine' && !tile.improvementPillaged)
+        .reduce((sum, tile) => sum + tileYields(state, tile, civ).culture, 0);
+    }
+    if (civ.civ === 'indonesia') {
+      tourism += state.tiles.filter((tile) => tile.owner === civ.id && tile.improvement === 'kampung' && !tile.improvementPillaged)
+        .reduce((sum, tile) => sum + tileYields(state, tile, civ).food, 0);
+    }
+    if (civ.civ === 'scotland') {
+      tourism += state.tiles.filter((tile) => tile.owner === civ.id && tile.improvement === 'golfCourse' && !tile.improvementPillaged)
+        .reduce((sum, tile) => sum + tileYields(state, tile, civ).culture, 0);
+    }
     tourism += state.tiles.filter((tile) => tile.owner === civ.id && tile.cityId !== undefined && goldenGateCities.has(tile.cityId) &&
       tile.improvement && !tile.improvementPillaged &&
       ((IMPROVEMENT_BY_ID[tile.improvement]?.yields?.culture ?? 0) > 0 || tile.improvement === 'greatWall' ||
@@ -2213,13 +2607,14 @@ export function civYields(state: GameState, civ: Civ): CivYields {
         (tile.improvement === 'seastead' && tileNeighbors(state, tile).some((neighbor) => neighbor.feature === 'reef'))))
       .reduce((sum, tile) => sum + tileYields(state, tile, civ).culture, 0);
     tourism += state.tiles.filter((tile) => tile.owner === civ.id && tile.cityId !== undefined && goldenGateCities.has(tile.cityId) &&
-      ['kurgan', 'colossalHead'].includes(tile.improvement ?? '') && !tile.improvementPillaged)
+      ['kurgan', 'colossalHead', 'rockHewnChurch'].includes(tile.improvement ?? '') && !tile.improvementPillaged)
       .reduce((sum, tile) => sum + tileYields(state, tile, civ).faith, 0);
     tourism += state.tiles.filter((tile) => tile.owner === civ.id && tile.cityId !== undefined && goldenGateCities.has(tile.cityId) &&
       tile.improvement === 'batey' && !tile.improvementPillaged)
       .reduce((sum, tile) => sum + tileYields(state, tile, civ).culture, 0);
     // These improvements convert their Faith output (rather than Culture) to Tourism after Flight.
-    tourism += state.tiles.filter((tile) => tile.owner === civ.id && ['kurgan', 'colossalHead'].includes(tile.improvement ?? '') && !tile.improvementPillaged)
+    tourism += state.tiles.filter((tile) => tile.owner === civ.id &&
+      ['kurgan', 'colossalHead', 'rockHewnChurch'].includes(tile.improvement ?? '') && !tile.improvementPillaged)
       .reduce((sum, tile) => sum + tileYields(state, tile, civ).faith, 0);
     // Caguana's Batey doubles the Tourism it receives from Culture after Flight.
     tourism += state.tiles.filter((tile) => tile.owner === civ.id && tile.improvement === 'batey' && !tile.improvementPillaged)
@@ -2230,6 +2625,10 @@ export function civYields(state: GameState, civ: Civ): CivYields {
   tourism += seasteadReefTourism + state.tiles.filter((tile) => tile.owner === civ.id && tile.cityId !== undefined &&
     goldenGateCities.has(tile.cityId) && tile.improvement === 'seastead' && !tile.improvementPillaged)
     .reduce((sum, tile) => sum + tileNeighbors(state, tile).filter((neighbor) => neighbor.feature === 'reef').length, 0);
+  if (civ.civ === 'sweden') {
+    tourism += state.tiles.filter((tile) => tile.owner === civ.id && tile.improvement === 'openAirMuseum' && !tile.improvementPillaged).length *
+      swedishCityCenterTerrainTypeCount(state, civ) * 2;
+  }
   const seasideResortTiles = state.tiles.filter((tile) => tile.owner === civ.id && tile.improvement === 'seasideResort' && !tile.improvementPillaged);
   const seasideResortTourism = seasideResortTiles.reduce((sum, tile) => sum + Math.max(0, tileAppeal(state, tile)), 0);
   const goldenGateResortTourism = seasideResortTiles.filter((tile) => tile.cityId !== undefined && goldenGateCities.has(tile.cityId))
@@ -2265,14 +2664,34 @@ export function civYields(state: GameState, civ: Civ): CivYields {
     if (!other || !other.alive || other.isCityState) continue;
     total.gold += 2;
   }
+  for (const deal of state.luxuryResourceDeals ?? []) {
+    const partnerId = deal.sellerId === civ.id ? deal.buyerId : deal.buyerId === civ.id ? deal.sellerId : undefined;
+    const partner = partnerId === undefined ? undefined : getCiv(state, partnerId);
+    if (deal.turnsRemaining <= 0 || !partner?.alive || civ.diplomacy[partner.id]?.war) continue;
+    if (deal.sellerId === civ.id) total.gold += deal.goldPerTurn;
+    if (deal.buyerId === civ.id) total.gold -= deal.goldPerTurn;
+  }
+  if (civ.civ === 'netherlands') {
+    total.culture += state.civs.flatMap((routeOwner) => routeOwner.tradeRoutes).filter((route) => {
+      const from = state.cities.find((city) => city.id === route.fromCity);
+      const to = state.cities.find((city) => city.id === route.toCity);
+      return (from?.owner === civ.id && to?.owner !== civ.id) || (to?.owner === civ.id && from?.owner !== civ.id);
+    }).length * 2;
+  }
   total.gold += mods.empireGold ?? 0;
   total.science += mods.empireScience ?? 0;
   total.culture += mods.empireCulture ?? 0;
   total.faith += mods.empireFaith ?? 0;
+  if (civ.civ === 'maori' && state.cities.every((city) => city.owner !== civ.id)) {
+    total.science += 2;
+    total.culture += 2;
+  }
   if (civ.civ === 'india' && civ.leader === 'Gandhi') {
     const foundedAndAtPeace = state.civs.filter((other) => {
       if (!other.alive || !state.religions.some((religion) => religion.founder === other.id)) return false;
       if (other.id !== civ.id && !civ.diplomacy[other.id]?.met) return false;
+      // The qualifying civilization itself must be at peace, not merely at
+      // peace with Gandhi; wars with any other civilization suspend its bonus.
       return !Object.values(other.diplomacy).some((relationship) => relationship.war);
     }).length;
     total.faith += foundedAndAtPeace * 5;
@@ -2345,15 +2764,6 @@ export function civYields(state: GameState, civ: Civ): CivYields {
     total.culture += housedRelics * 2;
     total.gold += housedRelics * 4;
   }
-  if (civ.civ === 'kongo') {
-    const nkisiWorks = housedRelics + (state.greatWorks ?? []).filter((work) => work.ownerId === civ.id && work.cityId !== undefined &&
-      state.cities.some((city) => city.id === work.cityId && city.owner === civ.id) &&
-      (work.type === 'artifact' || work.type === 'relic' || work.type === 'art' && work.subtype === 'sculpture')).length;
-    total.food += nkisiWorks * 2;
-    total.production += nkisiWorks * 2;
-    total.faith += nkisiWorks;
-    total.gold += nkisiWorks * 4;
-  }
   if (state.civs.some((cityState) => cityState.isCityState &&
       (cityState.civ === 'anshan' || cityState.civ === 'babylonCityState') && hasSuzerainBonus(state, civ.id, cityState.id))) {
     const housedArtifacts = (state.greatWorks ?? []).filter((work) => work.ownerId === civ.id && work.type === 'artifact' &&
@@ -2372,6 +2782,26 @@ export function civYields(state: GameState, civ: Civ): CivYields {
     state.cities.some((city) => city.id === work.cityId && city.owner === civ.id));
   total.culture += housedGreatWorkBonuses.reduce((sum, work) => sum + (work.cultureBonus ?? 0), 0);
   tourism += housedGreatWorkBonuses.reduce((sum, work) => sum + (work.tourismBonus ?? 0), 0);
+  if (civ.civ === 'mali' && civ.leaderVariantId === 'sundiataKeita') {
+    const writings = housedGreatWorkBonuses.filter((work) => work.type === 'writing').length;
+    total.gold += writings * 4;
+    total.production += writings * 2;
+  }
+  const housedArtifacts = housedGreatWorkBonuses.filter((work) => work.type === 'artifact');
+  total.culture += housedArtifacts.length * 3;
+  tourism += housedArtifacts.length * 3;
+  for (const city of state.cities.filter((entry) => entry.owner === civ.id && cityBuildings(state, entry).includes('archaeologicalMuseum'))) {
+    const works = housedArtifacts.filter((work) => work.cityId === city.id)
+      .sort((a, b) => (a.slotSource ?? '').localeCompare(b.slotSource ?? ''));
+    const englandBaseMuseum = civ.civ === 'england' && !gatheringStormGreatWorkYields && works.length === 6;
+    const themed = englandBaseMuseum || (works.length === 3 && works.every((work) => work.creatorEra === works[0].creatorEra) &&
+      new Set(works.map((work) => work.creatorCivId)).size === 3);
+    if (themed) {
+      // A themed Archaeological Museum doubles the Culture and Tourism of its Artifacts.
+      total.culture += works.length * 3;
+      tourism += works.length * 3;
+    }
+  }
   if (civ.techs.includes('printing')) tourism += civ.greatWorkWritings * 2;
   if (civ.policies.includes('heritageTourism')) tourism += civ.greatWorkArts * 2;
   if (civ.policies.includes('satelliteBroadcasts')) tourism += civ.greatWorkMusic * 8;
@@ -2394,12 +2824,45 @@ export function civYields(state: GameState, civ: Civ): CivYields {
         artists.add(work.creatorId);
       }
     }
-    const themed = works.length === 3 && works.every((work) => !!work.subtype && work.subtype === works[0].subtype) &&
+    const themed = civ.civ === 'sweden' && works.length === 3 ||
+      works.length === 3 && works.every((work) => !!work.subtype && work.subtype === works[0].subtype) &&
       new Set(works.map((work) => work.creatorId)).size === 3;
     if (themed) {
       total.culture += works.reduce((sum, work) => sum + 3 + (work.cultureBonus ?? 0), 0);
       tourism += works.reduce((sum, work) => sum + artMuseumTourism + (work.tourismBonus ?? 0) +
         (civ.policies.includes('heritageTourism') ? 2 : 0), 0);
+    }
+  }
+  if (civ.civ === 'sweden') {
+    const groups = new Map<string, typeof housedGreatWorkBonuses>();
+    for (const work of housedGreatWorkBonuses) {
+      if (!work.slotSource) continue;
+      // Theme each physical building/Wonder independently. Slot source strings
+      // identify a building type and slot number, while cityId distinguishes
+      // separate copies of that building across the empire.
+      const key = `${work.cityId}:${work.slotSource.split(':').slice(0, 2).join(':')}`;
+      const group = groups.get(key) ?? [];
+      group.push(work);
+      groups.set(key, group);
+    }
+    for (const [key, works] of groups) {
+      const [, sourceType, id] = key.split(':');
+      const isWonder = sourceType === 'wonder';
+      const buildingSlots = sourceType === 'building' ? BUILDING_BY_ID[id]?.greatWorkSlots : undefined;
+      const wonderSlots = isWonder ? WONDER_BY_ID[id]?.greatWorkSlots : undefined;
+      const slotCount = Object.values(buildingSlots ?? wonderSlots ?? {}).reduce((sum, count) => sum + (count ?? 0), 0);
+      if (slotCount < (isWonder ? 2 : 3) || works.length < slotCount || sourceType === 'building' && id === 'artMuseum') continue;
+      for (const work of works) {
+        const culture = work.type === 'writing' ? (gatheringStormGreatWorkYields ? 2 : 4)
+          : work.type === 'art' ? 3 : work.type === 'music' ? 4 : 0;
+        const workTourism = work.type === 'writing' ? (gatheringStormGreatWorkYields ? 2 : 4)
+          : work.type === 'art' ? (gatheringStormGreatWorkYields ? 2 : 3) : work.type === 'music' ? 4 : 0;
+        total.culture += culture + (work.cultureBonus ?? 0);
+        tourism += workTourism + (work.tourismBonus ?? 0) +
+          (work.type === 'writing' && civ.techs.includes('printing') ? 2 : 0) +
+          (work.type === 'art' && civ.policies.includes('heritageTourism') ? 2 : 0) +
+          (work.type === 'music' && civ.policies.includes('satelliteBroadcasts') ? 8 : 0);
+      }
     }
   }
   tourism += religiousTourism(state, civ);

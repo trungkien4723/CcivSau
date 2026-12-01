@@ -7,7 +7,8 @@ import { SPY_PROMOTIONS } from './data/spyPromotions';
 
 export type SpyMissionId = 'gainSources' | 'listeningPost';
 
-const isBlackQueen = (civ: Civ): boolean => civ.civ === 'france' && civ.leader === 'Catherine de Medici';
+const isBlackQueen = (civ: Civ): boolean => civ.civ === 'france' && civ.leader === 'Catherine de Medici' &&
+  civ.leaderVariantId !== 'catherineMagnificence';
 
 function giveFreePromotionChoice(state: GameState, spy: Spy): void {
   const available = SPY_PROMOTIONS.map((promotion) => promotion.id)
@@ -61,13 +62,14 @@ export function spyCapacity(civ: Civ): number {
     Number(civ.civics.includes('ideology')) +
     Number(civ.civics.includes('coldWar')) +
     Number(civ.techs.includes('computers'));
-  const catherineCapacity = civ.civ === 'france' && civ.leader === 'Catherine de Medici' && civ.techs.includes('castles') ? 1 : 0;
+  const catherineCapacity = civ.civ === 'france' && civ.leader === 'Catherine de Medici' &&
+    civ.leaderVariantId !== 'catherineMagnificence' && civ.techs.includes('castles') ? 1 : 0;
   return baseCapacity + catherineCapacity;
 }
 
 /** Catherine's Black Queen receives one free Spy and one capacity at Castles. */
 export function grantCatherineCastleSpy(state: GameState, civ: Civ): boolean {
-  if (civ.civ !== 'france' || civ.leader !== 'Catherine de Medici' || !civ.techs.includes('castles') ||
+  if (civ.civ !== 'france' || civ.leader !== 'Catherine de Medici' || civ.leaderVariantId === 'catherineMagnificence' || !civ.techs.includes('castles') ||
       civ.flags.catherineCastleSpyGranted) return false;
   civ.spies ??= [];
   civ.spies.push(createSpy(state, civ, civ.spies.reduce((max, spy) => Math.max(max, spy.id), 0) + 1, null));

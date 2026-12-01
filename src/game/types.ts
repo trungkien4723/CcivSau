@@ -103,16 +103,20 @@ export type UnitClass =
   | 'navalMelee'
   | 'navalRanged'
   | 'navalRaider'
+  | 'carrier'
   | 'scout'
   | 'settler'
   | 'builder'
   | 'trader'
   | 'missionary'
   | 'naturalist'
+  | 'archaeologist'
   | 'spy'
-  | 'greatPerson';
+  | 'greatPerson'
+  | 'airFighter'
+  | 'airBomber';
 
-export type Domain = 'land' | 'sea';
+export type Domain = 'land' | 'sea' | 'air';
 
 export type DistrictType =
   | 'cityCenter'
@@ -144,7 +148,12 @@ export type DistrictType =
   | 'canal'
   | 'aerodrome'
   | 'preserve'
-  | 'seowon';
+  | 'seowon'
+  | 'observatory'
+  | 'oppidum'
+  | 'suguba'
+  | 'cothon'
+  | 'hippodrome';
 
 export type PolicySlot = 'military' | 'economic' | 'diplomatic' | 'wildcard';
 
@@ -214,11 +223,14 @@ export interface Mods {
   seaTradeRoutePlunderPct?: number;
   landFlankingBonusPct?: number;
   navalFlankingBonusPct?: number;
+  supportBonusPct?: number;
   /** Allows naval units to enter ocean without the normal technology. */
   navalOceanAccess?: number;
   /** Yield percentage applied to all active Trade Routes. */
   tradeRouteYieldPct?: number;
   militaryUnitProductionPct?: number;
+  /** Production modifier applied only to Siege class units. */
+  siegeUnitProductionPct?: number;
   /** Production modifier applied only to land ranged units. */
   rangedUnitProductionPct?: number;
   /** Production modifier applied only to naval ranged units. */
@@ -335,6 +347,8 @@ export interface UnitDef {
   domain: Domain;
   era: Era;
   cost: number;
+  /** Ruleset-specific Production cost for units rebalanced by expansions. */
+  costByRuleset?: Partial<Record<RulesetId, number>>;
   maintenance: number;
   /** Ruleset-specific upkeep for unique units rebalanced by expansions. */
   maintenanceByRuleset?: Partial<Record<RulesetId, number>>;
@@ -344,9 +358,38 @@ export interface UnitDef {
   religiousStrength?: number;
   strength?: number;
   rangedStrength?: number;
+  /** Strength used to damage attacking aircraft through automatic interception. */
+  antiAirStrength?: number;
+  /** Radius from this unit in which it intercepts air attacks. */
+  antiAirRange?: number;
   bombardStrength?: number;
+  /** Number of aircraft this naval Carrier can base on its tile. */
+  aircraftCapacity?: number;
   range?: number;
   movement: number;
+  /** Extra movement when the unit refreshes its turn in coastal waters. */
+  coastalMovementBonus?: number;
+  /** Extra movement when refreshing inside hostile territory while at war. */
+  enemyTerritoryMovementBonus?: number;
+  /** Extra movement when refreshing on open terrain (flat, without a blocking feature). */
+  openTerrainMovementBonus?: number;
+  /** This unit ignores enemy combat-unit Zone of Control. */
+  ignoresUnitZoneOfControl?: boolean;
+  /** This unit projects enemy Zone of Control even if its class normally does not. */
+  exertsZoneOfControl?: boolean;
+  /** This land unit pays no additional Movement when disembarking. */
+  ignoresDisembarkMovementPenalty?: boolean;
+  /** Enemy units only detect this unit when adjacent or when they are Naval Raiders. */
+  hiddenFromNonAdjacent?: boolean;
+  /** This unit reveals enemy units of this class within its sight radius. */
+  revealsUnitClass?: UnitClass;
+  /** Coastal raids by this unit do not consume Movement. */
+  coastalRaidsCostNoMovement?: boolean;
+  /** This unit can detect units with the Camouflage promotion within sight. */
+  revealsStealthedUnits?: boolean;
+  /** Conditional strength modifiers used by unique units such as the Berserker. */
+  strengthWhenAttacking?: number;
+  strengthPenaltyWhenDefendingAgainstClass?: Partial<Record<UnitClass, number>>;
   sight?: number;
   /** Minimum city population required to train or purchase this unit. */
   prereqPopulation?: number;
@@ -363,6 +406,20 @@ export interface UnitDef {
   resourceRequiredRuleset?: RulesetId;
   resourceMaintenance?: { resource: string; amount: number };
   canMoveAfterAttack?: boolean;
+  /** Siege units with this flag may attack after spending Movement this turn. */
+  canMoveAndAttack?: boolean;
+  /** Mapuche Malón Raider uses only one Movement point to pillage. */
+  canPillageWithOneMovement?: boolean;
+  /** Flat ranged Strength when attacking a damaged enemy unit. */
+  woundedTargetRangedBonus?: number;
+  /** Strength gained for each Movement point left when combat begins. */
+  unusedMovementCombatBonus?: number;
+  /** Extra Combat Strength against military units. */
+  combatBonusVsUnits?: number;
+  /** Extra Combat Strength against specific military unit classes. */
+  combatBonusVsUnitClasses?: Partial<Record<UnitClass, number>>;
+  /** Extra Combat Strength against specific Light/Heavy/Ranged Cavalry roles. */
+  combatBonusVsCavalryRoles?: Partial<Record<'light' | 'heavy' | 'ranged', number>>;
   /** Percent increase to this unit's combat XP from its unique unit trait. */
   combatXpBonusPct?: number;
   /** Multiplier applied to the ordinary adjacent-unit Support bonus. */
@@ -383,7 +440,7 @@ export interface UnitDef {
   paradropRange?: number;
   /** Paradrop distance from an Aerodrome or Airstrip tile. */
   paradropExtendedRange?: number;
-  /** Can attack enemy Support units directly through an escort formation. */
+  /** Can target an enemy Support unit directly without removing its escort first. */
   canAttackSupportDirectly?: boolean;
   /** War-Cart ignores the normal anti-Cavalry strength bonus against Cavalry. */
   ignoresAntiCavalryBonus?: boolean;
@@ -394,9 +451,13 @@ export interface UnitDef {
   ignoresWoodsSight?: boolean;
   district?: DistrictType;
   uniqueTo?: string;
+  /** Persona-specific restrictions for unique units that must not leak to another leader profile. */
+  unavailableToLeaderVariants?: string[];
   replaces?: string;
   /** Explicit upgrade destination for units outside the normal replacement chain. */
   upgradesTo?: string;
+  /** Explicit selectable upgrade destinations when a unit has multiple branches. */
+  upgradeTargets?: string[];
   charges?: number;
   desc?: string;
   abilities?: string[];
@@ -411,7 +472,12 @@ export interface BuildingDef {
   requiresContentPack?: ContentPackId;
   name: string;
   cost: number;
+  /** Ruleset-specific base Production cost for balance changes between versions. */
+  costByRuleset?: Partial<Record<RulesetId, number>>;
+  /** Ruleset-specific base yields for balance changes between versions. */
+  yieldsByRuleset?: Partial<Record<RulesetId, Partial<Yields>>>;
   maintenance: number;
+  maintenanceByRuleset?: Partial<Record<RulesetId, number>>;
   tech?: string;
   civic?: string;
   district?: DistrictType;
@@ -431,6 +497,12 @@ export interface BuildingDef {
   levyCombatStrength?: number;
   /** Heal the unit that kills an enemy unit. */
   healOnKill?: number;
+  /** Production percentage toward Naval units trained in this building's city. */
+  navalUnitProductionPct?: number;
+  /** Add Science per two Coast/Lake tiles assigned to the building's city. */
+  sciencePerTwoCoastalTiles?: boolean;
+  /** Tourism awarded for Rock Band concerts at this building; requires concert support. */
+  tourismFromRockConcerts?: number;
   mutuallyExclusiveWith?: string | string[];
   combatXpBonus?: Partial<Record<UnitClass, number>>;
   /** Extra training XP for listed unit types, used by unique-unit buildings. */
@@ -455,6 +527,7 @@ export interface BuildingDef {
   poweredAmenities?: number;
   housing?: number;
   amenities?: number;
+  loyaltyPerTurn?: number;
   diplomaticFavorPerTurn?: number;
   defense?: number;
   walls?: number;
@@ -482,6 +555,8 @@ export interface DistrictDef {
   tech?: string;
   civic?: string;
   yields?: Partial<Yields>;
+  /** Yields generated when a citizen works this district tile. */
+  citizenYields?: Partial<Yields>;
   housing?: number;
   /** Adds Housing to every city owned by the Wonder's civilization. */
   housingEmpireWide?: number;
@@ -612,10 +687,15 @@ export interface ImprovementDef {
   yields?: Partial<Yields>;
   housing?: number;
   amenities?: number;
+  /** Sweden's Open-Air Museum grants Loyalty to its city each turn. */
+  loyaltyPerTurn?: number;
   terrain?: Terrain[];
   feature?: Feature;
   hills?: boolean;
   flat?: boolean;
+  /** Movement points required to enter this improved tile. */
+  movementCost?: number;
+  appeal?: number;
   /** Local renewable Power supplied to the improvement's city each turn. */
   powerOutput?: number;
   resource?: string;
@@ -691,9 +771,14 @@ export interface PromotionDef {
   strength?: number;
   strengthOnDefense?: number;
   strengthVsClass?: Partial<Record<UnitClass, number>>;
+  strengthVsNonCavalryUnits?: number;
   strengthVsDomain?: Partial<Record<Domain, number>>;
   strengthVsCavalryRole?: Partial<Record<NonNullable<UnitDef['cavalryRole']>, number>>;
   defenseVsClass?: Partial<Record<UnitClass, number>>;
+  /** Defensive bonus against named anti-air unit definitions. */
+  defenseVsUnitTypes?: Record<string, number>;
+  /** Additional airbase slots granted by a Carrier promotion. */
+  aircraftSlots?: number;
   defenseVsCavalryRole?: Partial<Record<NonNullable<UnitDef['cavalryRole']>, number>>;
   attackStrengthVsClass?: Partial<Record<UnitClass, number>>;
   attackStrengthVsFortified?: number;
@@ -856,6 +941,8 @@ export interface GreatPersonDef {
   retireCityLoyaltyPerTurn?: number;
   /** Envoys gained by a Great Person's one-time retirement ability. */
   retireEnvoys?: number;
+  /** Aircraft slots permanently added to the Aerodrome where this Great General retires. */
+  retireAircraftSlots?: number;
   /** Gold amount specified at Standard speed by a Great Person's retirement. */
   retireGoldStandardSpeed?: number;
   /** Empire modifiers applied only when a Great Person's retirement ability is used. */
@@ -912,6 +999,7 @@ export interface CivDef {
   abilityDesc: string;
   leaderAbilityName?: string;
   leaderAbilityDesc?: string;
+  alternateLeaders?: LeaderProfileDef[];
   mods?: Mods;
   uniqueUnit?: string;
   /** Leader-specific unique unit in profiles that have multiple unique units. */
@@ -921,8 +1009,23 @@ export interface CivDef {
   uniqueImprovement?: string;
   startBias?: Terrain[];
   startBiasHills?: boolean;
+  startBiasRivers?: boolean;
+  startBiasMountains?: boolean;
+  /** Specific resources with a lower-priority start preference. */
+  startBiasResources?: string[];
+  /** Specific features with a lower-priority start preference. */
+  startBiasFeatures?: Feature[];
   agenda: string;
   cityNames: string[];
+}
+
+export interface LeaderProfileDef {
+  id: string;
+  leader: string;
+  leaderTitle: string;
+  abilityName: string;
+  abilityDesc: string;
+  agenda: string;
 }
 
 export interface CityStateDef {
@@ -976,11 +1079,12 @@ export interface ProjectDef {
   resource?: string;
   resourceCost?: number;
   desc: string;
-  effect: 'science' | 'gold' | 'culture' | 'faith' | 'scienceProject' | 'faithProject' | 'cultureProject' | 'goldProject' | 'spaceSatellite' | 'spaceMoon' | 'spaceMars' | 'spaceExoplanet' | 'spaceLagrange' | 'spaceTerrestrial' | 'repairOuterDefenses' | 'carnival' | 'breadAndCircuses' | 'carbonRecapture';
+  effect: 'science' | 'gold' | 'culture' | 'faith' | 'scienceProject' | 'faithProject' | 'cultureProject' | 'goldProject' | 'spaceSatellite' | 'spaceMoon' | 'spaceMars' | 'spaceExoplanet' | 'spaceLagrange' | 'spaceTerrestrial' | 'repairOuterDefenses' | 'carnival' | 'courtFestival' | 'breadAndCircuses' | 'carbonRecapture' | 'moveCapital';
   amount?: number;
   repeatable?: boolean;
   space?: boolean;
   uniqueTo?: string;
+  uniqueToLeaderVariantId?: string;
   costProgression?: 'game';
   costProgressionParam?: number;
   greatPersonPointRate?: number;
@@ -1001,7 +1105,7 @@ export interface DistrictState {
   pillaged?: boolean;
   /** Separate wall health and bombard action for a defensible Encampment. */
   outerDefenseHp?: number;
-  /** Defensible-district health; Encampments have 200 HP in Gathering Storm. */
+  /** Defensible-district health; Encampments and Oppidums use a 100 HP pool. */
   hp?: number;
   wallLastDamagedTurn?: number;
   bombardUsed?: boolean;
@@ -1021,6 +1125,8 @@ export interface DistrictState {
   /** Permanent district Housing/Amenity bonuses from Great People. */
   greatPersonHousingBonus?: number;
   greatPersonAmenitiesBonus?: number;
+  /** Permanent aircraft capacity granted by Great General Marina Raskova. */
+  greatPersonAircraftSlotsBonus?: number;
 }
 
 export interface Tile {
@@ -1035,6 +1141,8 @@ export interface Tile {
   woodsOldGrowth?: boolean;
   resource?: string;
   improvement?: string;
+  /** Owner of improvements that can exist outside owned territory (e.g. Airstrip). */
+  improvementOwner?: number;
   nationalParkId?: number;
   improvementPillaged?: boolean;
   river: boolean;
@@ -1049,6 +1157,8 @@ export interface Tile {
   coastalLowland?: 1 | 2 | 3;
   /** Permanent Food/Production fertility and Great Bath Faith from River Floods. */
   disasterYields?: Partial<Yields>;
+  /** Remaining Gathering Storm drought turns; affected improvements cannot be rebuilt during this time. */
+  droughtTurns?: number;
   coastalFlooded?: boolean;
   coastalSubmerged?: boolean;
   naturalWonder?: string;
@@ -1069,6 +1179,8 @@ export interface Tile {
   barbCamp?: boolean;
   barbarianOutpostInitialized?: boolean;
   barbarianRaidTargetCityId?: number;
+  /** Pre-generated, undiscovered archaeological event revealed by Natural History. */
+  antiquitySite?: { era: Era; originCivId: number };
 }
 
 export interface ProductionItem {
@@ -1094,6 +1206,8 @@ export interface City {
   q: number;
   r: number;
   pop: number;
+  /** Bonus-resource yield retained after the resource is removed beneath the City Center. */
+  centerBonusResourceYields?: Partial<Yields>;
   /** Spain: founded outside its original Capital continent; permanent +25% District Production. */
   spainForeignContinent?: boolean;
   /** Extra specialty-district capacity granted by a Great Person activation. */
@@ -1189,12 +1303,22 @@ export interface Unit {
   hp: number;
   /** Members represented by a Gathering Storm Corps/Army/Fleet/Armada. */
   formationSize?: 2 | 3;
+  /** Keshig or Jong unit ID escorting this civilian or Support unit. */
+  escortedBy?: number;
   moves: number;
   maxMoves: number;
   fortified: number;
   fortifyTurns: number;
   fortifyOrder?: 'hold' | 'heal';
   hasAttacked: boolean;
+  /** Fighter is deployed over the map on a persistent Patrol mission. */
+  airPatrolling?: boolean;
+  /** Aircraft took part in an offensive or defensive air combat this turn. */
+  airCombatThisTurn?: boolean;
+  /** Aircraft initiated an air attack this turn (used by Tactical Maintenance). */
+  airAttackedThisTurn?: boolean;
+  /** Ground/naval Anti-Air unit has already intercepted an air attack this turn. */
+  airInterceptedThisTurn?: boolean;
   attacksThisTurn?: number;
   hasMovedThisTurn?: boolean;
   movedThisTurn?: boolean;
@@ -1212,10 +1336,14 @@ export interface Unit {
   greatPersonMovementBonus?: number;
   /** Permanent flat Combat Strength earned from a Great Person retirement. */
   greatPersonCombatStrengthBonus?: number;
+  /** Permanent flat Combat Strength granted to a unit by a leader ability. */
+  leaderCombatStrengthBonus?: number;
   /** Great Person retirement bonus when attacking city or district defenses. */
   greatPersonDistrictDefenseBonus?: number;
   /** A Great Person-created unit pays no strategic-resource upkeep. */
   greatPersonNoResourceMaintenance?: boolean;
+  /** A rules effect grants this unit without strategic-resource upkeep. */
+  noResourceMaintenance?: boolean;
   combatXpBonusPct?: number;
   /** Permanent Altitude Training from moving adjacent to Mount Everest. */
   altitudeTraining?: boolean;
@@ -1238,6 +1366,8 @@ export interface Unit {
   /** Great Person ability allows movement through foreign closed borders. */
   ignoresClosedBorders?: boolean;
   greatPersonEffectApplied?: boolean;
+  /** Archaeologist city whose Museum receives this unit's excavated Artifacts. */
+  archaeologistMuseumCityId?: number;
   /** Temporary City-State army control purchased by the current Suzerain. */
   leviedFrom?: number;
   levyTurnsRemaining?: number;
@@ -1317,6 +1447,15 @@ export interface TradeRoute {
   yields: Yields;
 }
 
+export interface LuxuryResourceDeal {
+  id: number;
+  resourceId: string;
+  sellerId: number;
+  buyerId: number;
+  goldPerTurn: number;
+  turnsRemaining: number;
+}
+
 export interface Religion {
   id: number;
   name: string;
@@ -1344,6 +1483,8 @@ export interface Civ {
   id: number;
   civ: string;
   leader: string;
+  /** Optional selected alternate leader persona; omitted for the default leader. */
+  leaderVariantId?: string;
   color: string;
   color2: string;
   isHuman: boolean;
@@ -1477,7 +1618,7 @@ export interface Spy {
   turnsRemaining?: number;
 }
 
-export type GovernorId = 'amani' | 'liang' | 'magnus' | 'moksha' | 'pingala' | 'reyna' | 'victor';
+export type GovernorId = 'amani' | 'ibrahim' | 'liang' | 'magnus' | 'moksha' | 'pingala' | 'reyna' | 'victor';
 
 export interface Governor {
   id: GovernorId;
@@ -1515,6 +1656,8 @@ export interface GameState {
   religions: Religion[];
   /** Great Work records persist even when a work has no compatible free slot. */
   greatWorks?: GreatWorkRecord[];
+  /** Active 30-turn Luxury transfers; one copy per deal. */
+  luxuryResourceDeals?: LuxuryResourceDeal[];
   notifications: Notification[];
   nextUnitId: number;
   nextCityId: number;
@@ -1538,6 +1681,14 @@ export interface GameState {
   climatePhase?: number;
   /** River Flood occurrences keyed by generated river ID, used to spread events across rivers. */
   riverFloodsByRiver?: Record<number, number>;
+  /** Active Gathering Storm hurricanes. Persisted so their three-turn path survives saves. */
+  activeHurricanes?: ActiveHurricane[];
+  /** Last Hurricane start turn; the source event data enforces storm spacing. */
+  lastHurricaneTurn?: number;
+  /** Active Gathering Storm blizzards. Persisted so their three-turn path survives saves. */
+  activeBlizzards?: ActiveBlizzard[];
+  /** Last Blizzard start turn; the source event data enforces storm spacing. */
+  lastBlizzardTurn?: number;
   climateChangePoints?: number;
   /** Historical removals and total removable Woods/Rainforest/Marsh for GS CO₂ scaling. */
   climateFeaturesCleared?: number;
@@ -1550,6 +1701,28 @@ export interface GameState {
     techsResearched: number;
     wondersBuilt: number;
   };
+}
+
+export interface ActiveHurricane {
+  id: number;
+  category: 4 | 5;
+  q: number;
+  r: number;
+  direction: number;
+  turnsRemaining: number;
+  /** Tiles already encountered by this storm, preventing duplicate fertility rolls per tile. */
+  affectedTileKeys?: string[];
+}
+
+export interface ActiveBlizzard {
+  id: number;
+  severity: 'significant' | 'crippling';
+  q: number;
+  r: number;
+  direction: number;
+  turnsRemaining: number;
+  /** Tiles already encountered by this storm, preventing duplicate fertility rolls per tile. */
+  affectedTileKeys?: string[];
 }
 
 export type GreatWorkType = 'writing' | 'art' | 'music' | 'artifact' | 'relic';
@@ -1589,6 +1762,7 @@ export interface NewGameOptions {
   turnLimit?: number;
   victoryTypes?: SelectableVictoryType[];
   humanCiv?: string;
+  humanLeaderVariantId?: string;
   naturalWonderCount?: number;
   mapType?: 'continents' | 'pangaea' | 'archipelago';
 }

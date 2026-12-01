@@ -1,12 +1,12 @@
 import type { Civ, GameState, Unit } from './types';
 import { eraIndex } from './types';
-import { cityBuildings, civYields } from './yields';
+import { cityBuildings, cityHousedGreatWorkTourism, cityStats, civYields } from './yields';
 import { processCityProduction, processCityYieldExtras } from './cities';
 import { processResearch, processWorldEraTransition } from './research';
-import { processReligion, religiousTourism } from './religion';
+import { processReligion, religiousTourism, religiousTourismForCity } from './religion';
 import { processTradeRoutes } from './trade';
 import { processDiplomacy, meetVisibleCivs, syncSuzerainWars } from './diplomacy';
-import { advanceUnitDestination, resetUnitTurn, unitMaintenanceCost } from './units';
+import { advanceUnitDestination, resetUnitTurn, syncMovementEscortMovement, unitMaintenanceCost } from './units';
 import { checkVictory, scoreCiv } from './victory';
 import { aiTurn, barbarianTurn, spawnBarbarians } from './ai';
 import { computeVisibility, getCiv, hasCivic, hasTech, shareAllianceVisibility } from './map';
@@ -30,12 +30,12 @@ import { processGovernors } from './governors';
 import { activeAllianceAgreements, allianceAgreement } from './alliances';
 import { hasActiveGovernment } from './government';
 import { processGlobalClimate } from './climate';
-import { processRiverFloods } from './disasters';
+import { processBlizzards, processDroughts, processHurricanes, processRiverFloods } from './disasters';
 import { gameHasExpansion } from './ruleset';
 import { processSpyTurn } from './espionage';
 
 const TIER_3_OR_4_GOVERNMENTS = new Set(['democracy', 'communism', 'fascism', 'digitalDemocracy', 'corporateLibertarianism', 'syntheticTechnocracy']);
-const NON_MILITARY_UNIT_CLASSES = new Set(['settler', 'builder', 'trader', 'missionary', 'naturalist', 'greatPerson']);
+const NON_MILITARY_UNIT_CLASSES = new Set(['settler', 'builder', 'trader', 'missionary', 'naturalist', 'archaeologist', 'greatPerson']);
 
 function tourismGovernmentPenalty(owner: Civ, target: Civ): number {
   const government = hasActiveGovernment(owner) ? owner.government : null;
@@ -140,7 +140,9 @@ export function processCivEconomy(state: GameState, civ: Civ): void {
   if (!civ.isCityState) {
     civ.cultureLifetime += y.culture;
     civ.tourism += y.tourism;
-    if (civ.civ === 'canada') civ.diplomaticFavor += Math.floor(y.tourism / 100);
+    if (civ.civ === 'canada' && gameHasExpansion(state, 'gatheringStorm')) {
+      civ.diplomaticFavor += Math.floor(y.tourism / 100);
+    }
     const mods = civMods(state, civ);
     const computerTourismBonus = hasTech(civ, 'computers')
       ? gameHasExpansion(state, 'gatheringStorm') ? 25 : 100
@@ -150,6 +152,15 @@ export function processCivEconomy(state: GameState, civ: Civ): void {
     const religiousTourismOutput = Math.max(0, Math.min(y.tourism,
       religiousTourism(state, civ) * (1 + (mods.tourismPct ?? 0) / 100)));
     const ordinaryTourismOutput = y.tourism - religiousTourismOutput;
+    const filmStudioCities = civ.civ === 'america' && state.cities.some((city) => city.owner === civ.id &&
+      cityBuildings(state, city).includes('filmStudio'))
+      ? state.cities.filter((city) => city.owner === civ.id && cityBuildings(state, city).includes('filmStudio'))
+      : [];
+    const filmStudioOrdinaryTourism = filmStudioCities.reduce((sum, city) =>
+      sum + cityStats(state, city).tourism + cityHousedGreatWorkTourism(state, civ, city), 0);
+    const filmStudioReligiousTourism = filmStudioCities.reduce((sum, city) =>
+      sum + religiousTourismForCity(state, civ, city), 0);
+    const civTourismMultiplier = Math.max(0, 1 + (mods.tourismPct ?? 0) / 100);
     const protectsReligiousTourism = state.tiles.some((tile) => tile.owner === civ.id && tile.wonder === 'cristoRedentor');
     for (const other of state.civs) {
       if (other.id === civ.id || other.isCityState || !other.alive || !civ.diplomacy[other.id]?.met) continue;
@@ -165,7 +176,11 @@ export function processCivEconomy(state: GameState, civ: Civ): void {
         + (hasCivic(other, 'theEnlightenment') && !protectsReligiousTourism ? 50 : 0);
       const commonModifier = globalTourismBonus + relationshipBonus;
       const appliedTourism = ordinaryTourismOutput * Math.max(0, 1 + commonModifier / 100)
-        + religiousTourismOutput * Math.max(0, 1 + (commonModifier - religiousPenalty) / 100);
+        + religiousTourismOutput * Math.max(0, 1 + (commonModifier - religiousPenalty) / 100)
+        + (filmStudioCities.length && eraIndex(other.era) >= eraIndex('modern')
+          ? filmStudioOrdinaryTourism * civTourismMultiplier * Math.max(0, 1 + commonModifier / 100) +
+            filmStudioReligiousTourism * civTourismMultiplier * Math.max(0, 1 + (commonModifier - religiousPenalty) / 100)
+          : 0);
       civ.tourismPressure[other.id] = (civ.tourismPressure[other.id] ?? 0) + appliedTourism;
     }
     const researchAllianceScience = gameHasExpansion(state, 'riseAndFall') ? Object.entries(civ.diplomacy).reduce((bonus, [allyId, relation]) => {
@@ -249,7 +264,12 @@ export function endTurn(state: GameState): void {
   if (state.winner) return;
 
   state.turn += 1;
-  if (gameHasExpansion(state, 'gatheringStorm')) processRiverFloods(state);
+  if (gameHasExpansion(state, 'gatheringStorm')) {
+    processRiverFloods(state);
+    processDroughts(state);
+    processHurricanes(state);
+    processBlizzards(state);
+  }
   for (const city of state.cities) { city.cityAttackUsed = false; city.cityAttackCount = 0; }
   for (const tile of state.tiles) if (tile.district) { tile.district.bombardUsed = false; tile.district.bombardCount = 0; }
   // Refresh units for the new turn.
@@ -257,9 +277,12 @@ export function endTurn(state: GameState): void {
     if (unit.owner >= 0) resetUnitTurn(state, unit);
     else resetBarbarianUnit(state, unit);
   }
+  syncMovementEscortMovement(state);
   // Continue multi-turn journeys for everyone who still has a destination.
   for (const unit of state.units) {
-    if (unit.owner >= 0 && unit.destination) advanceUnitDestination(state, unit);
+    // A linked passenger shares its escort's destination and movement. Advance
+    // the pair once through the escort, not once again through the passenger.
+    if (unit.owner >= 0 && unit.destination && unit.escortedBy === undefined) advanceUnitDestination(state, unit);
   }
   spawnBarbarians(state);
   for (const civ of state.civs) {

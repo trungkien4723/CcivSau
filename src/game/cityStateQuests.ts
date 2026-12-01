@@ -15,13 +15,14 @@ import { expandCityStateBordersForEnvoys } from './borders';
 import { canAffordUnitResource } from './resources';
 import { contentPackIncludes, rulesetIncludes } from './ruleset';
 import { availableDistrictsForCity, districtPlacementValid, productionQueueBlockerReason } from './cities';
+import { envoyAssignmentMultiplier } from './governors';
 
 type QuestCandidate = { type: CityStateQuestType; target?: string };
 
 function unitQuestIsObsolete(state: GameState, civ: Civ, unitId: string): boolean {
   const unit = UNIT_BY_ID[unitId];
   if (!unit) return true;
-  const nextId = unitUpgradeTargetId(unit.replaces ?? unit.id, rulesetIncludes(state, 'gatheringStorm'));
+  const nextId = unit.upgradeTargets?.[0] ?? unit.upgradesTo ?? unitUpgradeTargetId(unit.replaces ?? unit.id, rulesetIncludes(state, 'gatheringStorm'));
   const standardSuccessor = nextId ? UNIT_BY_ID[nextId] : undefined;
   const successor = (standardSuccessor && UNITS.find((candidate) =>
     candidate.uniqueTo === civ.civ && candidate.replaces === standardSuccessor.id)) || standardSuccessor;
@@ -118,16 +119,17 @@ export function progressCityStateQuests(state: GameState, civId: number, type: C
     quest.completed = true;
     // Quest Envoys are placed immediately and can expand City-State borders.
     const previousEnvoys = civ.envoysSent[csId] ?? 0;
+    const awardedEnvoys = envoyAssignmentMultiplier(state, civId, csId);
     const strongestRivalEnvoys = state.civs
       .filter((other) => other.alive && !other.isCityState && other.id !== civId)
       .reduce((highest, other) => Math.max(highest, other.envoysSent[csId] ?? 0), 0);
-    civ.envoysSent[csId] = previousEnvoys + 1;
+    civ.envoysSent[csId] = previousEnvoys + awardedEnvoys;
     expandCityStateBordersForEnvoys(state, csId, previousEnvoys, civ.envoysSent[csId], strongestRivalEnvoys);
     envoyAwarded = true;
     if (civ.isHuman) {
       const cityStateCiv = state.civs.find((item) => item.id === csId);
       const name = CITY_STATE_BY_ID[cityStateCiv?.civ ?? '']?.name ?? 'City-State';
-      state.notifications.push({ id: state.nextNotificationId++, turn: state.turn, civ: civ.id, text: `Quest complete for ${name}: +1 Envoy.`, type: 'diplo' });
+      state.notifications.push({ id: state.nextNotificationId++, turn: state.turn, civ: civ.id, text: `Quest complete for ${name}: +${awardedEnvoys} Envoy${awardedEnvoys === 1 ? '' : 's'}.`, type: 'diplo' });
     }
   }
   if (envoyAwarded) syncSuzerainWars(state);

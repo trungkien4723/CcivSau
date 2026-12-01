@@ -1,9 +1,10 @@
 import type { ContentPackId, DisasterIntensity, GameState, MapSizeId, NewGameOptions, RulesetId, SelectableVictoryType } from '../game/types';
 import { VICTORY_TYPES } from '../game/types';
-import { CIVS } from '../game/data/civs';
+import { CIVS, civAbilityForRuleset } from '../game/data/civs';
 import { cityStatesForGame, DIFFICULTIES } from '../game/data/cityStates';
 import { createGame } from '../game/state';
 import { normalizeGameSpeed } from '../game/speed';
+import { ALL_CONTENT_PACKS } from '../game/ruleset';
 import { hasSave, loadGame, loadAutosave, uploadSave } from '../game/save';
 import { button, el, modal, toast } from './dom';
 import { ERA_ICON } from './icons';
@@ -14,6 +15,7 @@ interface MenuOptions {
 
 interface StoredSettings {
   humanCiv: string;
+  humanLeaderVariantId?: string;
   civCount: number;
   cityStateCount: number;
   difficulty: string;
@@ -30,6 +32,7 @@ const SETTINGS_KEY = 'civsau-settings-v1';
 
 const DEFAULT_SETTINGS: StoredSettings = {
   humanCiv: 'rome',
+  humanLeaderVariantId: undefined,
   civCount: 8,
   cityStateCount: 12,
   difficulty: 'prince',
@@ -39,7 +42,7 @@ const DEFAULT_SETTINGS: StoredSettings = {
   disasterIntensity: 2,
   victoryTypes: VICTORY_TYPES.filter((type) => type !== 'diplomatic'),
   ruleset: 'base',
-  enabledContentPacks: [],
+  enabledContentPacks: [...ALL_CONTENT_PACKS],
 };
 
 function loadSettings(): StoredSettings {
@@ -57,9 +60,7 @@ function loadSettings(): StoredSettings {
       ? Number(parsed.disasterIntensity) as DisasterIntensity : DEFAULT_SETTINGS.disasterIntensity;
     const rulesets: RulesetId[] = ['base', 'riseAndFall', 'gatheringStorm'];
     const ruleset = rulesets.includes(parsed.ruleset as RulesetId) ? parsed.ruleset as RulesetId : DEFAULT_SETTINGS.ruleset;
-    const enabledContentPacks = Array.isArray(parsed.enabledContentPacks)
-      ? parsed.enabledContentPacks.filter((pack): pack is ContentPackId =>
-        pack === 'babylon' || pack === 'vikings' || pack === 'mayaGranColombia' || pack === 'khmerIndonesia' || pack === 'byzantiumGaul' || pack === 'australia' || pack === 'vietnamKublai') : DEFAULT_SETTINGS.enabledContentPacks;
+    const enabledContentPacks = [...ALL_CONTENT_PACKS];
     const cityStateCount = Math.min(Number.isFinite(parsed.cityStateCount) ? Math.max(0, Number(parsed.cityStateCount)) : DEFAULT_SETTINGS.cityStateCount,
       cityStateLimits(mapSize).max, cityStatesForGame(ruleset, enabledContentPacks).length);
     return {
@@ -169,33 +170,38 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
     cityStateInput.max = String(max);
     cityStateInput.value = String(settings.cityStateCount);
   };
-  const toggleContentPack = (pack: ContentPackId, enabled: boolean) => {
-    const packs = new Set(settings.enabledContentPacks);
-    if (enabled) packs.add(pack); else packs.delete(pack);
-    settings.enabledContentPacks = [...packs];
-    refreshCityStateCount();
-  };
   parent.innerHTML = '';
   const screen = el('div', { className: 'setup-screen' });
   const head = el('div', { className: 'setup-head' },
     el('div', {},
       el('h1', { className: 'setup-title', text: 'New Game' }),
-    el('p', { className: 'muted', text: 'Base Game is the default playtest ruleset. Optional DLC content packs start off. All 50 Gathering Storm and New Frontier Pass civilization identities are selectable regardless of pack switches. Some identities still lack their unique gameplay effects.' }),
+    el('p', { className: 'muted', text: 'All represented civilization identities and DLC content are available. Choose a ruleset to enable expansion mechanics such as Rise & Fall or Gathering Storm.' }),
     ),
     button('← Back', 'btn btn-ghost', () => showMainMenu(parent.parentElement as HTMLElement ?? document.body, opts)),
   );
 
   const civGrid = el('div', { className: 'civ-grid' });
+  const leaderChoices = (civ = CIVS.find((c) => c.id === settings.humanCiv) ?? CIVS[0]) => [
+    { id: '', leader: civ.leader, leaderTitle: civ.leaderTitle, abilityName: civ.leaderAbilityName ?? '',
+      abilityDesc: civ.leaderAbilityDesc ?? '', agenda: civ.agenda },
+    ...(civ.alternateLeaders ?? []),
+  ];
+  const selectedLeader = (civ = CIVS.find((c) => c.id === settings.humanCiv) ?? CIVS[0]) =>
+    leaderChoices(civ).find((leader) => leader.id === settings.humanLeaderVariantId) ?? leaderChoices(civ)[0];
+  let leaderSelect: HTMLSelectElement | undefined;
   const renderCivs = () => {
     civGrid.innerHTML = '';
     for (const civ of CIVS) {
+      const ability = civAbilityForRuleset(civ.id, settings.ruleset);
       const selected = settings.humanCiv === civ.id;
       const card = el('button', {
         className: `civ-card ${selected ? 'selected' : ''}`,
         style: { '--civ-color': civ.color, '--civ-color2': civ.color2 },
         onclick: () => {
           settings.humanCiv = civ.id;
+          settings.humanLeaderVariantId = undefined;
           civSelect.value = civ.id;
+          refreshLeaderOptions();
           renderCivs();
           renderInfo();
         },
@@ -203,8 +209,8 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
         el('div', { className: 'civ-flag', text: civ.adjective.charAt(0) }),
         el('div', { className: 'civ-card-body' },
           el('div', { className: 'civ-card-name', text: civ.name }),
-          el('div', { className: 'civ-card-leader', text: `${civ.leader} · ${civ.leaderTitle}` }),
-          el('div', { className: 'civ-card-ability', text: civ.abilityName }),
+          el('div', { className: 'civ-card-leader', text: `${selectedLeader(civ).leader} · ${selectedLeader(civ).leaderTitle}` }),
+          el('div', { className: 'civ-card-ability', text: ability.name }),
         ),
       );
       civGrid.append(card);
@@ -215,14 +221,16 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
   const selectedInfo = el('div', { className: 'selected-civ-info' });
   const renderInfo = () => {
     const civ = CIVS.find((c) => c.id === settings.humanCiv) ?? CIVS[0];
+    const leader = selectedLeader(civ);
+    const ability = civAbilityForRuleset(civ.id, settings.ruleset);
     selectedInfo.innerHTML = '';
     selectedInfo.append(
       el('div', { className: 'civ-flag big', style: { '--civ-color': civ.color }, text: civ.adjective.charAt(0) }),
       el('div', {},
-        el('h2', { text: `${civ.leader} of ${civ.name}` }),
-          el('div', { className: 'ability-line', text: `${civ.abilityName}: ${civ.abilityDesc}` }),
-          civ.leaderAbilityName ? el('div', { className: 'ability-line', text: `${civ.leaderAbilityName}: ${civ.leaderAbilityDesc ?? ''}` }) : null,
-        el('div', { className: 'muted small', text: `Agenda: ${civ.agenda}` }),
+        el('h2', { text: `${leader.leader} of ${civ.name}` }),
+          el('div', { className: 'ability-line', text: `${ability.name}: ${ability.desc}` }),
+          leader.abilityName ? el('div', { className: 'ability-line', text: `${leader.abilityName}: ${leader.abilityDesc ?? ''}` }) : null,
+        el('div', { className: 'muted small', text: `Agenda: ${leader.agenda}` }),
       ),
     );
   };
@@ -252,9 +260,32 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
 
   const civSelect = addSelect('Civilization', settings.humanCiv, CIVS.map((c) => ({ value: c.id, label: `${c.name} — ${c.leader}` })), (v) => {
     settings.humanCiv = v;
+    settings.humanLeaderVariantId = undefined;
+    refreshLeaderOptions();
     renderCivs();
     renderInfo();
   });
+  const leaderField = el('label', { className: 'field' }, el('span', { text: 'Leader' }));
+  leaderSelect = el('select', { className: 'select', onchange: (event) => {
+    settings.humanLeaderVariantId = (event.target as HTMLSelectElement).value || undefined;
+    renderCivs();
+    renderInfo();
+  } });
+  leaderField.append(leaderSelect);
+  controls.append(leaderField);
+  const refreshLeaderOptions = () => {
+    if (!leaderSelect) return;
+    const civ = CIVS.find((c) => c.id === settings.humanCiv) ?? CIVS[0];
+    const choices = leaderChoices(civ);
+    if (!choices.some((choice) => choice.id === settings.humanLeaderVariantId)) settings.humanLeaderVariantId = undefined;
+    leaderSelect.innerHTML = '';
+    for (const choice of choices) {
+      const option = el('option', { text: `${choice.leader} — ${choice.leaderTitle}`, attrs: { value: choice.id } });
+      if (choice.id === (settings.humanLeaderVariantId ?? '')) option.selected = true;
+      leaderSelect.append(option);
+    }
+  };
+  refreshLeaderOptions();
   addSelect('Difficulty', settings.difficulty, DIFFICULTIES.map((d) => ({ value: d.id, label: d.name })), (v) => { settings.difficulty = v; });
   addSelect('Ruleset', settings.ruleset, [
     { value: 'base', label: 'Base Game' },
@@ -269,24 +300,12 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
       settings.victoryTypes = settings.victoryTypes.filter((type) => type !== 'diplomatic');
     }
     disasterIntensityField.hidden = settings.ruleset !== 'gatheringStorm';
+    renderCivs();
+    renderInfo();
     refreshCityStateCount();
     refreshVictoryOptions();
   });
-  controls.append(el('p', { className: 'small muted', text: 'Base Game is the default. Pack switches filter represented optional content; civilization choices are not pack-gated.' }));
-  const packToggle = (pack: ContentPackId) => el('input', {
-    attrs: { type: 'checkbox', checked: settings.enabledContentPacks.includes(pack) },
-    onchange: (event) => toggleContentPack(pack, (event.target as HTMLInputElement).checked),
-  });
-  controls.append(
-    el('label', { className: 'checkbox-field' }, packToggle('vikings'), el('span', { text: 'Vikings Scenario Pack · 6 represented City-States' })),
-    el('label', { className: 'checkbox-field' }, packToggle('khmerIndonesia'), el('span', { text: 'Khmer & Indonesia Pack · Jakarta/Bandar Brunei City-State replacement' })),
-    el('label', { className: 'checkbox-field' }, packToggle('byzantiumGaul'), el('span', { text: 'Byzantium & Gaul Pack · Antioch/Venice City-State replacement' })),
-    el('label', { className: 'checkbox-field' }, packToggle('mayaGranColombia'), el('span', { text: 'Maya & Gran Colombia Pack · 6 represented City-States' })),
-    el('label', { className: 'checkbox-field' }, packToggle('babylon'), el('span', { text: 'Babylon Pack · 6 represented City-States and modeled Great People' })),
-    el('label', { className: 'checkbox-field' }, packToggle('australia'), el('span', { text: 'Australia & Scenario Pack · Uluru natural wonder' })),
-    el('label', { className: 'checkbox-field' }, packToggle('vietnamKublai'), el('span', { text: 'Vietnam & Kublai Khan Pack · Preserve, Grove and Sanctuary' })),
-    el('p', { className: 'small muted', text: 'Optional DLC packs default to off and filter only their tagged content; all 50 civilization identities and their unique content stay available in every selection. Several civilization abilities and agendas are still being implemented.' }),
-  );
+  controls.append(el('p', { className: 'small muted', text: 'All 50 civilization identities and represented DLC content are included automatically; this selection only changes game rules.' }));
   addSelect('Map type', settings.mapType, [
     { value: 'continents', label: 'Continents' },
     { value: 'pangaea', label: 'Pangaea' },
@@ -380,6 +399,7 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
     const size = sizeFor(settings.mapSize);
     const options: NewGameOptions = {
       humanCiv: settings.humanCiv,
+      humanLeaderVariantId: settings.humanLeaderVariantId,
       civCount: settings.civCount,
       cityStateCount: settings.cityStateCount,
       difficulty: settings.difficulty,

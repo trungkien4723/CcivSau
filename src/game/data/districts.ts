@@ -2,12 +2,27 @@ import type { DistrictDef, DistrictType } from '../types';
 
 export const DISTRICTS: DistrictDef[] = [
   {
+    id: 'suguba', name: 'Suguba', cost: 27, tech: 'currency', costProgression: 'tree', costProgressionParam: 40,
+    maintenance: 1, greatPeople: { merchant: 1 }, uniqueTo: 'mali', replaces: 'commercialHub',
+    desc: 'Malian Commercial Hub replacement. Units, Buildings, and Districts cost 20% less Gold and Faith to purchase in this city. Gains +2 Gold from adjacent Holy Sites and River tiles, +1 per two adjacent Districts, and +1 from an adjacent Government Plaza.',
+  },
+  {
+    id: 'cothon', name: 'Cothon', cost: 27, tech: 'celestialNavigation', costProgression: 'tree', costProgressionParam: 40,
+    housing: 1, coast: true, greatPeople: { admiral: 1 }, uniqueTo: 'phoenicia', replaces: 'harbor',
+    desc: 'Phoenician Harbor replacement. +50% Production toward Settlers and Naval units in this city, and wounded Naval units in this city’s borders heal completely in one turn.',
+  },
+  {
+    id: 'hippodrome', name: 'Hippodrome', cost: 27, civic: 'gamesRecreation', costProgression: 'tree', costProgressionParam: 40,
+    maintenance: 1, amenities: 3, uniqueTo: 'byzantium', replaces: 'entertainmentComplex',
+    desc: 'Byzantine Entertainment Complex replacement. Cheaper to build and provides +3 Amenities. Completing it and its buildings grants a free Heavy Cavalry unit.',
+  },
+  {
     id: 'cityCenter', name: 'City Center', cost: 0, coastal: true, costProgression: 'none',
     desc: 'The heart of every city. Provides base housing and defense.',
   },
   {
     id: 'campus', costProgression: 'tree', costProgressionParam: 40, name: 'Campus', cost: 54, tech: 'writing',
-    greatPeople: { scientist: 1 },
+    citizenYields: { science: 2 }, greatPeople: { scientist: 1 },
     maintenance: 1,
     desc: 'A center of learning. +1 Science per adjacent Mountain, +1 per 2 adjacent Rainforest, +1 per 2 adjacent districts.',
   },
@@ -17,19 +32,24 @@ export const DISTRICTS: DistrictDef[] = [
     desc: 'Korean Campus replacement. +4 Science, −1 Science per adjacent district tile, and must be built on Hills.',
   },
   {
+    id: 'observatory', name: 'Observatory', cost: 27, tech: 'writing', costProgression: 'tree', costProgressionParam: 40,
+    maintenance: 1, greatPeople: { scientist: 1 }, uniqueTo: 'maya', replaces: 'campus',
+    desc: 'Mayan Campus replacement. +2 Science per adjacent Plantation or Great Barrier Reef tile, +1 Science per two adjacent Farms or Districts, +1 Science per adjacent Government Plaza, and +2 Science per adjacent Ley Line in Secret Societies mode. Citizens provide +2 Science; domestic Trade Routes to this city provide +1 Food and international Trade Routes to this city provide +1 Science.',
+  },
+  {
     id: 'holySite', costProgression: 'tree', costProgressionParam: 40, name: 'Holy Site', cost: 54, tech: 'astrology',
-    greatPeople: { prophet: 1 },
+    citizenYields: { faith: 2 }, greatPeople: { prophet: 1 },
     maintenance: 1,
     desc: 'A place of worship. +1 Faith per adjacent Mountain, +1 per 2 adjacent Woods, +2 per adjacent Natural Wonder.',
   },
   {
     id: 'lavra', name: 'Lavra', cost: 27, tech: 'astrology', costProgression: 'tree', costProgressionParam: 40,
     maintenance: 1, greatPeople: { prophet: 2 }, uniqueTo: 'russia', replaces: 'holySite',
-    desc: 'Russian Holy Site replacement. +2 Great Prophet points per turn and the Holy Site adjacency bonuses; gains Great Writer/Artist/Musician points from Shrine/Temple/Worship buildings.',
+    desc: 'Russian Holy Site replacement. +2 Great Prophet points per turn and the Holy Site adjacency bonuses. Each Great Person expended in this city claims one additional tile. A Shrine, Temple, and Worship building each add +1 Great Writer, Artist, and Musician point per turn, respectively.',
   },
   {
     id: 'encampment', costProgression: 'tree', costProgressionParam: 40, name: 'Encampment', cost: 54, tech: 'bronzeWorking',
-    maintenance: 1, greatPeople: { general: 1 },
+    maintenance: 1, citizenYields: { gold: 2, production: 1 }, greatPeople: { general: 1 },
     desc: 'A military base. Adds the normal +2 City Combat Strength district modifier and is required for many military buildings.',
   },
   {
@@ -44,7 +64,7 @@ export const DISTRICTS: DistrictDef[] = [
   },
   {
     id: 'harbor', costProgression: 'tree', costProgressionParam: 40, name: 'Harbor', cost: 54, tech: 'celestialNavigation',
-    housing: 1, coast: true, greatPeople: { admiral: 1 },
+    housing: 1, coast: true, citizenYields: { gold: 2 }, greatPeople: { admiral: 1 },
     desc: 'A coastal district. +1 Gold per adjacent sea resource, +1 per 2 adjacent districts. Must be built on Coast.',
   },
   {
@@ -56,23 +76,23 @@ export const DISTRICTS: DistrictDef[] = [
   },
   {
     id: 'commercialHub', costProgression: 'tree', costProgressionParam: 40, name: 'Commercial Hub', cost: 54, tech: 'currency',
-    greatPeople: { merchant: 1 },
+    citizenYields: { gold: 4 }, greatPeople: { merchant: 1 },
     desc: 'A center of trade. +2 Gold if adjacent to a River, +1 per adjacent Harbor, +1 per 2 adjacent districts.',
   },
   {
     id: 'theaterSquare', costProgression: 'tree', costProgressionParam: 40, name: 'Theater Square', cost: 54, civic: 'dramaPoetry',
-    greatPeople: { writer: 1 },
+    citizenYields: { culture: 2 }, greatPeople: { writer: 1 },
     maintenance: 1,
     desc: 'A home for the arts. +1 Culture per adjacent Wonder, +1 per 2 adjacent districts.',
   },
   {
     id: 'acropolis', name: 'Acropolis', cost: 27, civic: 'dramaPoetry', costProgression: 'tree', costProgressionParam: 40,
-    greatPeople: { writer: 1 }, uniqueTo: 'greece', replaces: 'theaterSquare', hillsOnly: true,
-    desc: 'Greek Theater Square replacement. Must be built on Hills and adjacent to the City Center. +1 Culture per adjacent District and an additional +1 for the City Center; awards 1 Envoy when completed.',
+    greatPeople: { writer: 1, artist: 1, musician: 1 }, uniqueTo: 'greece', replaces: 'theaterSquare', hillsOnly: true,
+    desc: 'Greek Theater Square replacement. Must be built on a Hill adjacent to the City Center. +1 Culture per adjacent District and +1 more for the City Center; +2 per adjacent Wonder, Entertainment Complex, Water Park, or Pamukkale. +1 Appeal to adjacent tiles; awards 1 Envoy when completed.',
   },
   {
     id: 'industrialZone', costProgression: 'tree', costProgressionParam: 40, name: 'Industrial Zone', cost: 54, tech: 'apprenticeship',
-    greatPeople: { engineer: 1 },
+    citizenYields: { production: 2 }, greatPeople: { engineer: 1 },
     maintenance: 1,
     desc: 'A center of industry. +1 Production per adjacent Mine or Quarry, +1 per 2 adjacent districts.',
   },
@@ -80,6 +100,11 @@ export const DISTRICTS: DistrictDef[] = [
     id: 'hansa', name: 'Hansa', cost: 27, tech: 'apprenticeship', costProgression: 'tree', costProgressionParam: 40,
     maintenance: 1, greatPeople: { engineer: 1 }, uniqueTo: 'germany', replaces: 'industrialZone',
     desc: 'German Industrial Zone replacement. +1 Production per adjacent resource, +2 per Commercial Hub, and +1 per Government Plaza and every 2 adjacent districts. Gathering Storm adds +2 per adjacent Aqueduct, Dam or Canal.',
+  },
+  {
+    id: 'oppidum', name: 'Oppidum', cost: 27, tech: 'ironWorking', costProgression: 'tree', costProgressionParam: 40,
+    maintenance: 1, greatPeople: { engineer: 1 }, uniqueTo: 'gaul', replaces: 'industrialZone',
+    desc: 'Gallic Industrial Zone replacement, available at Iron Working. +2 Production per adjacent Quarry and Strategic Resource. The first Oppidum unlocks Apprenticeship.',
   },
   {
     id: 'aqueduct', name: 'Aqueduct', cost: 36, tech: 'engineering', costProgression: 'game', costProgressionParam: 1000,
@@ -118,7 +143,7 @@ export const DISTRICTS: DistrictDef[] = [
     id: 'streetCarnival', name: 'Street Carnival', cost: 27, civic: 'gamesRecreation',
     costProgression: 'tree', costProgressionParam: 40, maintenance: 1, amenities: 2,
     uniqueTo: 'brazil', replaces: 'entertainmentComplex',
-    desc: 'Brazilian district replacing the Entertainment Complex. Provides +2 Amenities and unlocks the Carnival project.',
+    desc: 'Brazilian district replacing the Entertainment Complex. Provides +2 Amenities, +1 Appeal to adjacent tiles and +1 Food to Trade Routes to this city; unlocks the Carnival project.',
   },
   {
     id: 'waterPark', requiresRuleset: 'riseAndFall', name: 'Water Park', cost: 54, civic: 'naturalHistory',
@@ -126,10 +151,10 @@ export const DISTRICTS: DistrictDef[] = [
     desc: 'Water-based Entertainment district. Provides +1 Amenity, +1 Appeal to adjacent tiles, and unlocks Ferris Wheel, Aquarium and Aquatics Center. Must be on Coast adjacent to land and cannot be built on Reef or in a city with an Entertainment Complex.',
   },
   {
-    id: 'copacabana', name: 'Copacabana', cost: 27, civic: 'naturalHistory',
+    id: 'copacabana', requiresRuleset: 'riseAndFall', name: 'Copacabana', cost: 27, civic: 'naturalHistory',
     costProgression: 'tree', costProgressionParam: 40, maintenance: 1, coast: true, amenities: 2,
     uniqueTo: 'brazil', replaces: 'waterPark',
-    desc: 'Brazilian Water Park replacement. Provides +2 Amenities, +1 Appeal to adjacent tiles and unlocks the Carnival project. Cannot be built on Reef or in a city with a Street Carnival.',
+    desc: 'Brazilian Water Park replacement. Provides +2 Amenities, +1 Appeal to adjacent tiles and +1 Food to Trade Routes to this city; unlocks the Carnival project. Cannot be built on Reef or in a city with a Street Carnival.',
   },
   {
     id: 'neighborhood', name: 'Neighborhood', cost: 54, civic: 'urbanization', housing: 4, costProgression: 'game', costProgressionParam: 1000,
@@ -164,7 +189,7 @@ export const SPECIALTY_DISTRICT_TYPES: ReadonlySet<DistrictType> = new Set([
   'commercialHub', 'theaterSquare', 'acropolis', 'industrialZone', 'hansa',
   'entertainmentComplex', 'streetCarnival', 'waterPark', 'copacabana',
   'governmentPlaza', 'diplomaticQuarter', 'aerodrome',
-  'preserve', 'seowon',
+  'preserve', 'seowon', 'observatory', 'oppidum',
 ]);
 
 export function specialtyDistrictBaseType(type: DistrictType): DistrictType | undefined {
@@ -173,7 +198,7 @@ export function specialtyDistrictBaseType(type: DistrictType): DistrictType | un
 }
 
 export const DISTRICT_BUILD_ORDER: DistrictType[] = [
-  'campus', 'seowon', 'holySite', 'lavra', 'encampment', 'ikanda', 'thanh', 'harbor', 'royalDockyard', 'commercialHub', 'theaterSquare', 'acropolis',
-  'industrialZone', 'hansa', 'aqueduct', 'bath', 'dam', 'aerodrome', 'entertainmentComplex', 'streetCarnival',
+  'campus', 'seowon', 'observatory', 'holySite', 'lavra', 'encampment', 'ikanda', 'thanh', 'harbor', 'royalDockyard', 'commercialHub', 'theaterSquare', 'acropolis',
+  'industrialZone', 'hansa', 'oppidum', 'aqueduct', 'bath', 'dam', 'aerodrome', 'entertainmentComplex', 'streetCarnival',
   'waterPark', 'copacabana', 'neighborhood', 'mbanza', 'spaceport', 'diplomaticQuarter', 'governmentPlaza', 'canal', 'preserve',
 ];

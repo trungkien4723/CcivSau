@@ -25,9 +25,10 @@ import { GOVERNMENT_BY_ID } from './data/governments';
 import { contentPackIncludes, gameHasExpansion, rulesetIncludes, rulesetLabel } from './ruleset';
 import { createSpy, spyCapacity } from './espionage';
 import { civMods, cityStateProductionBonus, hasSuzerainBonus } from './mods';
+import { netLuxuryCopies } from './luxuryDeals';
 import { cityBuildingIsPillaged, cityBuildings, cityStats, districtAdjacencyYields, tileYields, tileYieldScore } from './yields';
 import { spreadReligion } from './religion';
-import { addEraScore, combinedTreeProgress, processResearch, techTreeProgress } from './research';
+import { addEraScore, combinedTreeProgress, completeTech, processResearch, techTreeProgress } from './research';
 import { checkFullyDevelopedEncampmentMoment, checkLargestCivilizationMoment } from './moments';
 import { allianceAgreement } from './alliances';
 import { adjustGrievances, syncSuzerainWars } from './diplomacy';
@@ -45,10 +46,11 @@ import { currentGreatPersonOffer } from './greatPersonOffers';
 import { grantArabiaLastProphetIfEligible } from './greatPeople';
 import { founderBeliefReligions } from './beliefAccess';
 import { connectRomanCityToCapital } from './trade';
-import { refreshGreatWorkCounts } from './greatWorks';
+import { archaeologicalMuseumCapacity, refreshGreatWorkCounts } from './greatWorks';
 import { updateWarWearinessAmenities } from './warWeariness';
 import { goldenAgeDedicationApplies, normalAgeDedicationApplies } from './dedications';
 import { RNG } from './rng';
+import { availableAircraftBase } from './aircraft';
 
 export function canFoundCity(state: GameState, ownerId: number, q: number, r: number): { ok: boolean; reason?: string } {
   const owner = getCiv(state, ownerId);
@@ -140,6 +142,8 @@ export function foundCity(state: GameState, unit: Unit): City | null {
   if (!check.ok) return null;
   const tile = getTile(state, unit.q, unit.r);
   if (!tile) return null;
+  const centerBonusResource = tile.resource ? RESOURCE_BY_ID[tile.resource] : undefined;
+  const centerBonusResourceYields = centerBonusResource?.kind === 'bonus' ? centerBonusResource.yields : undefined;
   // Settling removes removable features and improvements without Builder
   // harvest yields. Floodplains and Gathering Storm Geothermal Fissures remain
   // beneath the City Center and keep their tile yields and adjacency effects.
@@ -150,6 +154,7 @@ export function foundCity(state: GameState, unit: Unit): City | null {
     tile.feature = undefined;
   }
   tile.woodsOldGrowth = false;
+  if (centerBonusResource?.kind === 'bonus') tile.resource = undefined;
   tile.improvement = undefined;
   tile.improvementPillaged = false;
   const def = CIV_BY_ID[civ.civ];
@@ -173,6 +178,7 @@ export function foundCity(state: GameState, unit: Unit): City | null {
     q: tile.q,
     r: tile.r,
     pop: 1 + (settledOnOtherContinent && goldenAgeDedicationApplies(civ, 'hicSuntDracones') ? 3 : 0),
+    ...(centerBonusResourceYields ? { centerBonusResourceYields } : {}),
     food: 0,
     production: [],
     buildings: [],
@@ -207,6 +213,7 @@ export function foundCity(state: GameState, unit: Unit): City | null {
     city.pressure = { atheism: 0, [String(colonizationReligion.id)]: 200 };
   }
   if (civ.civ === 'rome' && civ.leader === 'Trajan') city.buildings.push('monument');
+  if (civ.civ === 'maori' && existing.length === 0) city.pop += 1;
   if (isCapital) {
     city.buildings.push('palace');
     tile.owner = civ.id;
@@ -215,12 +222,19 @@ export function foundCity(state: GameState, unit: Unit): City | null {
   state.cities.push(city);
   if (civ.isHuman) city.production = [];
   claimInitialCityTiles(state, city);
+  if (civ.civ === 'maya' && !isCapital && currentCapitalTile &&
+      tileDistance(tile, currentCapitalTile) <= 6) {
+    spawnUnit(state, civ.id, 'builder', tile.q, tile.r);
+  }
+  if (civ.civ === 'maori' && existing.length === 0) spawnUnit(state, civ.id, 'builder', tile.q, tile.r);
   connectRomanCityToCapital(state, civ, city);
   if (civ.civ === 'england' && civ.leader === 'Victoria') {
-    const capital = state.cities.find((owned) => owned.owner === civ.id && owned.isCapital);
-    const capitalTile = capital ? getTile(state, capital.q, capital.r) : undefined;
+    // Pax Britannica compares colonies with England's home continent, which
+    // remains the original Capital's continent if the Capital later moves.
+    const homeCapital = state.cities.find((owned) => owned.originalOwner === civ.id && owned.originalCapital);
+    const homeCapitalTile = homeCapital ? getTile(state, homeCapital.q, homeCapital.r) : undefined;
     const continentKey = `england:colonizedContinent:${tile.continent}`;
-    if (capitalTile && tile.continent !== capitalTile.continent && !civ.flags[continentKey]) {
+    if (homeCapitalTile && tile.continent !== homeCapitalTile.continent && !civ.flags[continentKey]) {
       civ.flags[continentKey] = 1;
       civ.bonusMods.tradeRoutes = (civ.bonusMods.tradeRoutes ?? 0) + 1;
       const melee = availableUnitsForCiv(state, civ)
@@ -342,11 +356,12 @@ export function cultureBombAroundDistrict(state: GameState, city: City, district
   return cultureBombAroundTile(state, city.owner, districtTile);
 }
 
-export function cultureBombAroundTile(state: GameState, ownerId: number, sourceTile: Tile): number {
+export function cultureBombAroundTile(state: GameState, ownerId: number, sourceTile: Tile, unownedOnly = false): number {
   const sourceCity = sourceTile.cityId === undefined ? undefined : getCity(state, sourceTile.cityId);
   if (!sourceCity || sourceCity.owner !== ownerId) return 0;
   const candidates = tileNeighbors(state, sourceTile).filter((tile) =>
     tile.owner !== ownerId &&
+    (!unownedOnly || tile.owner === undefined) &&
     tile.nationalParkId === undefined &&
     hexDistance(sourceCity.q, sourceCity.r, tile.q, tile.r) <= 3 &&
     (!tile.district || !tile.district.complete) && !tile.wonder &&
@@ -474,7 +489,7 @@ export function productionCost(state: GameState, city: City, item: ProductionIte
   if (item.kind === 'unit') {
     const def = UNIT_BY_ID[item.id];
     if (!def) return 0;
-    base = def.cost;
+    base = def.costByRuleset?.[state.ruleset ?? 'gatheringStorm'] ?? def.cost;
     if (item.id === 'settler') {
       const built = civ?.flags['settlersBuilt'] ?? 0;
       base += built * 30;
@@ -500,7 +515,9 @@ export function productionCost(state: GameState, city: City, item: ProductionIte
       base *= (item.formationSize === 2 ? 1.5 : 2.25) * trainingDiscount;
     }
   } else if (item.kind === 'building') {
-    base = item.id === 'floodBarrier' ? floodBarrierProductionCost(state, city.id) : BUILDING_BY_ID[item.id]?.cost ?? 0;
+    const building = BUILDING_BY_ID[item.id];
+    base = item.id === 'floodBarrier' ? floodBarrierProductionCost(state, city.id)
+      : building?.costByRuleset?.[state.ruleset ?? 'gatheringStorm'] ?? building?.cost ?? 0;
   } else if (item.kind === 'district') {
     const def = DISTRICT_BY_ID[item.id as DistrictType];
     base = def?.cost ?? 0;
@@ -510,10 +527,9 @@ export function productionCost(state: GameState, city: City, item: ProductionIte
   } else if (item.kind === 'project') {
     if (item.id === 'repairOuterDefenses') {
       const missingCityHp = outerDefenseMaxHp(city) - outerDefenseHp(city);
-      const encampment = cityEncampmentTile(state, city);
-      const missingEncampmentHp = encampment?.district
-        ? outerDefenseMaxHp(city) - (encampment.district.outerDefenseHp ?? outerDefenseMaxHp(city)) : 0;
-      base = Math.max(1, missingCityHp, missingEncampmentHp);
+      const missingDistrictHp = cityDefensiveDistrictTiles(state, city).reduce((max, tile) =>
+        Math.max(max, outerDefenseMaxHp(city) - (tile.district!.outerDefenseHp ?? outerDefenseMaxHp(city))), 0);
+      base = Math.max(1, missingCityHp, missingDistrictHp);
     }
     else if (item.id.startsWith('repairDistrict:')) {
       const [q, r] = item.id.slice('repairDistrict:'.length).split(',').map(Number);
@@ -553,7 +569,9 @@ function isHungaryRiverSite(state: GameState, city: City, site: Tile): boolean {
 function hungaryRiverProductionBonus(state: GameState, city: City, item: ProductionItem): number {
   if (getCiv(state, city.owner)?.civ !== 'hungary') return 0;
   if (item.kind === 'district') {
-    const site = item.q === undefined || item.r === undefined ? undefined : getTile(state, item.q, item.r);
+    const site = item.q === undefined || item.r === undefined
+      ? findDistrictTile(state, city, item.id as DistrictType)
+      : getTile(state, item.q, item.r);
     return site && isHungaryRiverSite(state, city, site) ? 50 : 0;
   }
   if (item.kind !== 'building') return 0;
@@ -579,14 +597,17 @@ export function productionPerTurn(state: GameState, city: City, item: Production
   const hungaryRiverBonus = hungaryRiverProductionBonus(state, city, item);
   if (item.kind === 'unit') {
     const def = UNIT_BY_ID[item.id];
+    const maliUnitPenalty = civ.civ === 'mali' ? -30 : 0;
+    const hasCothon = state.tiles.some((tile) => tile.cityId === city.id && tile.district?.complete && !tile.district.pillaged &&
+      tile.district.type === 'cothon');
     const ancientClassical = def && (def.era === 'ancient' || def.era === 'classical');
     const pantheonUnitBonus = civ.pantheon === 'godOfTheForge'
       && (def?.strength ?? 0) > 0 && ['ancient', 'classical'].includes(def?.era ?? '') ? 25 : 0;
     if (def?.class === 'settler') {
       const localSettlerBonus = cityBuildings(state, city).reduce((sum, id) => sum + (BUILDING_BY_ID[id]?.settlerProductionPct ?? 0), 0);
-      p *= 1 + ((mods.settlerProductionPct ?? 0) + localSettlerBonus) / 100;
+      p *= 1 + (maliUnitPenalty + (mods.settlerProductionPct ?? 0) + localSettlerBonus + (hasCothon ? 50 : 0)) / 100;
     }
-    else if (def?.class === 'builder') p *= 1 + (mods.builderProductionPct ?? 0) / 100;
+    else if (def?.class === 'builder') p *= 1 + (maliUnitPenalty + (mods.builderProductionPct ?? 0)) / 100;
     else {
       const agoge = def && ancientClassical && ['melee', 'ranged', 'antiCavalry'].includes(def.class) && civ.policies.includes('agoge') ? 50 : 0;
       const feudalContract = def && ['melee', 'ranged', 'antiCavalry'].includes(def.class) &&
@@ -612,6 +633,10 @@ export function productionPerTurn(state: GameState, city: City, item: Production
       const rangedUnitBonus = def?.class === 'ranged' ? (mods.rangedUnitProductionPct ?? 0) : 0;
       const navalRangedBonus = def?.class === 'navalRanged' ? (mods.navalRangedProductionPct ?? 0) : 0;
       const navalRaiderBonus = def?.class === 'navalRaider' ? (mods.navalRaiderProductionPct ?? 0) : 0;
+      const navalMeleeBonus = civ.civ === 'norway' && civ.leader === 'Harald Hardrada' && def?.class === 'navalMelee' ? 50 : 0;
+      const navigationSchoolBonus = def?.domain === 'sea'
+        ? cityBuildings(state, city).reduce((sum, id) => sum + (BUILDING_BY_ID[id]?.navalUnitProductionPct ?? 0), 0)
+        : 0;
       const antiCavalryBonus = def?.class === 'antiCavalry' ? (mods.antiCavalryProductionPct ?? 0) : 0;
       const supportUnitBonus = def?.class === 'support' && ['modern', 'atomic', 'information'].includes(def.era)
         ? (mods.supportUnitProductionPct ?? 0) : 0;
@@ -619,23 +644,31 @@ export function productionPerTurn(state: GameState, city: City, item: Production
         ['melee', 'ranged', 'antiCavalry', 'cavalry', 'siege', 'scout', 'support', 'navalMelee', 'navalRanged', 'navalRaider', 'carrier', 'airFighter', 'airBomber'].includes(def.class) ? 15 : 0;
       const militaryUnitBonus = def && ['melee', 'ranged', 'antiCavalry', 'cavalry', 'siege', 'scout', 'support', 'militaryEngineer', 'navalMelee', 'navalRanged', 'navalRaider', 'carrier', 'airFighter', 'airBomber'].includes(def.class)
         ? (mods.militaryUnitProductionPct ?? 0) : 0;
+      const ibrahimPashaBonus = def && ['melee', 'ranged', 'antiCavalry', 'cavalry', 'siege', 'scout', 'support', 'militaryEngineer', 'navalMelee', 'navalRanged', 'navalRaider', 'carrier', 'airFighter', 'airBomber'].includes(def.class) &&
+        hasGovernorPromotion(state, city.id, 'ibrahim', 'pasha') ? 20 : 0;
+      const siegeUnitBonus = def?.class === 'siege' ? (mods.siegeUnitProductionPct ?? 0) : 0;
       const ikandaFormationBonus = item.formationSize && civ.civ === 'zulu' && civ.leader === 'Shaka' && def?.domain === 'land' &&
         state.tiles.some((tile) => tile.cityId === city.id && tile.district?.type === 'ikanda' && tile.district.complete && !tile.district.pillaged)
         ? 25 : 0;
-      p *= 1 + ((mods.unitProductionPct ?? 0) + militaryUnitBonus + rangedUnitBonus + navalRangedBonus + navalRaiderBonus + antiCavalryBonus + supportUnitBonus + militaryEngineerBonus + pantheonUnitBonus + agoge + feudalContract + grandeArmee + militaryFirst + maneuver + chivalry + lightningWarfare + maritimeIndustries + lettersOfMarque + pressGangs + internationalWaters + militaryAllianceBonus + toArmsBonus + ikandaFormationBonus) / 100;
+      const cothonNavalBonus = hasCothon && def?.domain === 'sea' ? 50 : 0;
+      p *= 1 + (maliUnitPenalty + (mods.unitProductionPct ?? 0) + militaryUnitBonus + siegeUnitBonus + ibrahimPashaBonus + rangedUnitBonus + navalRangedBonus + navalRaiderBonus + navalMeleeBonus + navigationSchoolBonus + antiCavalryBonus + supportUnitBonus + militaryEngineerBonus + pantheonUnitBonus + agoge + feudalContract + grandeArmee + militaryFirst + maneuver + chivalry + lightningWarfare + maritimeIndustries + lettersOfMarque + pressGangs + internationalWaters + militaryAllianceBonus + toArmsBonus + ikandaFormationBonus + cothonNavalBonus) / 100;
     }
   } else if (item.kind === 'building') {
     const building = BUILDING_BY_ID[item.id];
-    const englandIndustrialBonus = civ.civ === 'england' && building?.district === 'industrialZone' ? 20 : 0;
+    const englandIndustrialBonus = civ.civ === 'england' && gameHasExpansion(state, 'gatheringStorm') && building?.district === 'industrialZone' ? 20 : 0;
     const magnusProvisionBonus = building?.district === 'industrialZone' && hasGovernorPromotion(state, city.id, 'magnus', 'provision') ? 20 : 0;
     const monarchyDefenseBonus = hasActiveGovernment(civ, 'monarchy') && (building?.walls ?? 0) > 0 ? 50 : 0;
     const limesDefenseBonus = civ.policies.includes('limes') && (building?.walls ?? 0) > 0 ? 100 : 0;
     const georgiaDefenseBonus = civ.civ === 'georgia' && (building?.walls ?? 0) > 0 ? 50 : 0;
     const veterancyBonus = civ.policies.includes('veterancy') && isEncampmentOrHarborDistrict(building?.district) ? 30 : 0;
-    p *= 1 + ((mods.buildingProductionPct ?? 0) + englandIndustrialBonus + magnusProvisionBonus + monarchyDefenseBonus + limesDefenseBonus + georgiaDefenseBonus + veterancyBonus + hungaryRiverBonus) / 100;
+    const maliBuildingPenalty = civ.civ === 'mali' ? -30 : 0;
+    const dutchFloodBarrierBonus = civ.civ === 'netherlands' && item.id === 'floodBarrier' ? 50 : 0;
+    p *= 1 + (maliBuildingPenalty + (mods.buildingProductionPct ?? 0) + englandIndustrialBonus + magnusProvisionBonus + monarchyDefenseBonus + limesDefenseBonus + georgiaDefenseBonus + veterancyBonus + hungaryRiverBonus + dutchFloodBarrierBonus) / 100;
   } else if (item.kind === 'district') {
     const pantheonDistrictBonus = civ.pantheon === 'cityPatronGoddess' && districtCountForCity(state, city) === 0 ? 25 : 0;
-    const target = item.q === undefined || item.r === undefined ? undefined : getTile(state, item.q, item.r);
+    const target = item.q === undefined || item.r === undefined
+      ? findDistrictTile(state, city, item.id as DistrictType)
+      : getTile(state, item.q, item.r);
     const egyptRiverBonus = civ.civ === 'egypt' && target && (target.river || target.riverEdges)
       || civ.civ === 'egypt' && target && tileNeighbors(state, target).some((neighbor) => riverBetween(target, neighbor)) ? 15 : 0;
     const hojoDistrictBonus = civ.civ === 'japan' && ['encampment', 'holySite', 'theaterSquare'].includes(item.id) ? 100 : 0;
@@ -646,7 +679,10 @@ export function productionPerTurn(state: GameState, city: City, item: Production
     const nubianPyramidDistrictBonus = civ.civ === 'nubia' && center && tileNeighbors(state, center).some((tile) =>
       tile.cityId === city.id && tile.owner === civ.id && tile.improvement === 'nubianPyramid',
     ) ? 20 : 0;
-    p *= 1 + ((mods.districtProductionPct ?? 0) + pantheonDistrictBonus + egyptRiverBonus + hojoDistrictBonus + hungaryRiverBonus + liangZoningBonus + veterancyBonus + spanishColonyBonus + nubianPyramidDistrictBonus) / 100;
+    const didoGovernmentPlazaBonus = civ.civ === 'phoenicia' && civ.leader === 'Dido' &&
+      state.tiles.some((tile) => tile.cityId === city.id && tile.district?.complete && !tile.district.pillaged && tile.district.type === 'governmentPlaza') ? 50 : 0;
+    const dutchDamBonus = civ.civ === 'netherlands' && item.id === 'dam' ? 50 : 0;
+    p *= 1 + ((mods.districtProductionPct ?? 0) + pantheonDistrictBonus + egyptRiverBonus + hojoDistrictBonus + hungaryRiverBonus + liangZoningBonus + veterancyBonus + spanishColonyBonus + nubianPyramidDistrictBonus + didoGovernmentPlazaBonus + dutchDamBonus) / 100;
   } else if (item.kind === 'wonder') {
     const wonderEra = WONDER_BY_ID[item.id]?.era ?? 'ancient';
     const pantheonWonderBonus = civ.pantheon === 'monumentToTheGods'
@@ -658,7 +694,10 @@ export function productionPerTurn(state: GameState, city: City, item: Production
     const gothicArchitectureBonus = civ.policies.includes('gothicArchitecture') &&
       ['ancient', 'classical', 'medieval', 'renaissance'].includes(wonderEra) ? 15 : 0;
     const skyscrapersBonus = civ.policies.includes('skyscrapers') ? 15 : 0;
-    const target = item.q === undefined || item.r === undefined ? undefined : getTile(state, item.q, item.r);
+    const wonder = WONDER_BY_ID[item.id];
+    const target = item.q === undefined || item.r === undefined
+      ? wonder ? findWonderTile(state, city, wonder) : undefined
+      : getTile(state, item.q, item.r);
     const egyptRiverBonus = civ.civ === 'egypt' && target && (target.river || target.riverEdges)
       || civ.civ === 'egypt' && target && tileNeighbors(state, target).some((neighbor) => riverBetween(target, neighbor)) ? 15 : 0;
     p *= 1 + ((mods.wonderProductionPct ?? 0) + pantheonWonderBonus + egyptRiverBonus + frenchWonderBonus + heartbeatSteamBonus + corveeBonus + gothicArchitectureBonus + skyscrapersBonus) / 100;
@@ -867,6 +906,20 @@ export function productionQueueBlockerReason(state: GameState, city: City, item:
       return `${BUILDING_BY_ID[queuedExclusive]?.name ?? queuedExclusive} and ${building!.name} cannot share this district.`;
     }
   }
+  if (item.kind === 'unit' && item.id === 'archaeologist') {
+    const civ = getCiv(state, city.owner);
+    if (civ) {
+      const maximum = civ.civ === 'england' && !gameHasExpansion(state, 'gatheringStorm') ? 2 : 1;
+      const active = state.units.filter((unit) => unit.owner === civ.id && unit.type === 'archaeologist' &&
+        unit.archaeologistMuseumCityId === city.id).length;
+      // Count other queued orders too, but exclude the active item being
+      // revalidated during production so it cannot block its own completion.
+      const queued = city.production.filter((order) => order !== item && order.kind === 'unit' && order.id === 'archaeologist').length;
+      if (active + queued >= maximum) {
+        return `This Museum already supports its maximum of ${maximum} Archaeologist${maximum === 1 ? '' : 's'}.`;
+      }
+    }
+  }
   if (item.kind === 'district' && item.q !== undefined && item.r !== undefined &&
       city.production.some((queued) => queued !== item && queued.kind === 'district' &&
         queued.q === item.q && queued.r === item.r)) {
@@ -924,6 +977,7 @@ export function productionBlockerReason(state: GameState, city: City, item: Prod
     if (!contentPackIncludes(state, b.requiresContentPack)) return 'Requires the selected DLC pack.';
     if (b.uniqueTo && b.uniqueTo !== civ.civ) return 'Unique to another civilization.';
     if (b.walls && city.urbanDefenseHp !== undefined) return 'Urban Defenses replace buildable Walls.';
+    if (b.river && !getTile(state, city.q, city.r)?.river) return `${b.name} requires a City Center on a River.`;
     if (uniqueReplacements(civ, 'building').has(b.id)) return 'This building is replaced by your civilization’s unique building.';
     const districtTile = state.tiles.find((tile) => tile.cityId === city.id && tile.district?.buildings.includes(b.id));
     const recorded = city.buildings.includes(b.id) || !!districtTile;
@@ -970,7 +1024,7 @@ export function productionBlockerReason(state: GameState, city: City, item: Prod
     if (!d) return 'Unknown district.';
     if (!rulesetIncludes(state, d.requiresRuleset)) return `Requires the ${rulesetLabel(d.requiresRuleset!)} ruleset.`;
     if (!contentPackIncludes(state, d.requiresContentPack)) return 'Requires the selected DLC pack.';
-    if (civ.civ === 'kongo' && item.id === 'holySite') return 'Kongo cannot construct Holy Sites.';
+    if (civ.civ === 'kongo' && civ.leader === 'Mvemba a Nzinga' && item.id === 'holySite') return 'Mvemba a Nzinga cannot construct Holy Sites.';
     if (d.uniqueTo && d.uniqueTo !== civ.civ) return 'This district is unique to another civilization.';
     if (DISTRICTS.some((candidate) => candidate.uniqueTo === civ.civ && candidate.replaces === d.id)) return 'This district is replaced by your civilization’s unique district.';
     if (item.id !== 'neighborhood' && item.id !== 'mbanza' && item.id !== 'canal' && districtExistsIncludingPillaged(state, city, item.id as DistrictType)) {
@@ -1064,12 +1118,17 @@ export function productionBlockerReason(state: GameState, city: City, item: Prod
     if (!p) return 'Unknown project.';
     if (!rulesetIncludes(state, p.requiresRuleset)) return `Requires the ${rulesetLabel(p.requiresRuleset!)} ruleset.`;
     if (p.uniqueTo && p.uniqueTo !== civ.civ) return 'This project is unique to another civilization.';
+    if (p.uniqueToLeaderVariantId && p.uniqueToLeaderVariantId !== civ.leaderVariantId) return 'This project requires its unique leader profile.';
     if (p.id === 'breadAndCircuses') {
       if (!hasDistrict(state, city, 'entertainmentComplex') && !hasDistrict(state, city, 'waterPark')) {
         return 'Requires an Entertainment Complex or Water Park.';
       }
     } else if (p.district && !hasDistrict(state, city, p.district)) {
       return `Requires a ${DISTRICT_BY_ID[p.district]?.name ?? p.district}.`;
+    }
+    if (p.effect === 'moveCapital' && (civ.leader !== 'Dido' || city.originalOwner !== civ.id || city.isCapital ||
+      civ.flags.didoCapitalMoved || !state.tiles.some((tile) => tile.cityId === city.id && tile.district?.complete && !tile.district.pillaged && tile.district.type === 'cothon'))) {
+      return 'Requires Dido’s Phoenician city with a completed Cothon; the Capital can only be moved once.';
     }
     if (p.id === 'carnival' && !hasDistrict(state, city, 'streetCarnival') && !hasDistrict(state, city, 'copacabana')) return 'Requires a Street Carnival or Copacabana.';
     if (item.id === 'repairOuterDefenses') {
@@ -1155,7 +1214,7 @@ export function cityIsBesieged(state: GameState, city: City): boolean {
   return defensibleTileIsBesieged(state, city.owner, city.q, city.r);
 }
 
-/** City Centers and Encampments use the same supply-ring rule for siege and healing. */
+/** City Centers, Encampments and Oppidums use the same supply-ring rule for siege and healing. */
 export function defensibleTileIsBesieged(state: GameState, ownerId: number, q: number, r: number): boolean {
   const center = getTile(state, q, r);
   if (!center) return false;
@@ -1175,24 +1234,23 @@ export function defensibleTileIsBesieged(state: GameState, ownerId: number, q: n
   });
 }
 
-function cityEncampmentTile(state: GameState, city: City): Tile | undefined {
-  return state.tiles.find((tile) => tile.cityId === city.id && tile.owner === city.owner && tile.district?.complete &&
-    (tile.district.type === 'encampment' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'encampment'));
+function cityDefensiveDistrictTiles(state: GameState, city: City): Tile[] {
+  return state.tiles.filter((tile) => tile.cityId === city.id && tile.owner === city.owner && tile.district?.complete &&
+    (tile.district.type === 'oppidum' || tile.district.type === 'encampment' ||
+      DISTRICT_BY_ID[tile.district.type]?.replaces === 'encampment'));
 }
 
 function cityHasDamagedOuterDefenses(state: GameState, city: City): boolean {
   const cityDamaged = outerDefenseMaxHp(city) > 0 && outerDefenseHp(city) < outerDefenseMaxHp(city);
-  const encampment = cityEncampmentTile(state, city);
-  const encampmentDamaged = !!encampment?.district && outerDefenseMaxHp(city) > 0 &&
-    (encampment.district.outerDefenseHp ?? outerDefenseMaxHp(city)) < outerDefenseMaxHp(city);
-  return cityDamaged || encampmentDamaged;
+  const districtDamaged = cityDefensiveDistrictTiles(state, city).some((tile) => outerDefenseMaxHp(city) > 0 &&
+    (tile.district!.outerDefenseHp ?? outerDefenseMaxHp(city)) < outerDefenseMaxHp(city));
+  return cityDamaged || districtDamaged;
 }
 
 function outerDefenseRepairBlocked(state: GameState, city: City): boolean {
   if (city.wallLastDamagedTurn !== undefined && state.turn - city.wallLastDamagedTurn < 3) return true;
-  const encampment = cityEncampmentTile(state, city);
-  return encampment?.district?.wallLastDamagedTurn !== undefined &&
-    state.turn - encampment.district.wallLastDamagedTurn < 3;
+  return cityDefensiveDistrictTiles(state, city).some((tile) => tile.district?.wallLastDamagedTurn !== undefined &&
+    state.turn - tile.district.wallLastDamagedTurn < 3);
 }
 
 export function hasResource(state: GameState, civ: Civ, resource: string): boolean {
@@ -1205,16 +1263,18 @@ export function hasResource(state: GameState, civ: Civ, resource: string): boole
 export function uniqueReplacements(civ: Civ, kind: 'unit' | 'building'): Set<string> {
   const set = new Set<string>();
   if (kind === 'unit') {
-    for (const u of UNITS) if (u.uniqueTo === civ.civ && u.replaces) set.add(u.replaces);
+    for (const u of UNITS) if (u.uniqueTo === civ.civ && u.replaces &&
+      !u.unavailableToLeaderVariants?.includes(civ.leaderVariantId ?? '')) set.add(u.replaces);
   } else {
     for (const b of BUILDINGS) if (b.uniqueTo === civ.civ && b.replaces) set.add(b.replaces);
   }
   return set;
 }
 
-function unitRequirementsMet(state: GameState, civ: Civ, def: UnitDef): boolean {
+function unitRequirementsMet(state: GameState, civ: Civ, def: UnitDef, allowExplicitForeignUnique = false): boolean {
   if (!rulesetIncludes(state, def.requiresRuleset)) return false;
-  if (def.uniqueTo && def.uniqueTo !== civ.civ) return false;
+  if (def.uniqueTo && def.uniqueTo !== civ.civ && !allowExplicitForeignUnique) return false;
+  if (def.unavailableToLeaderVariants?.includes(civ.leaderVariantId ?? '')) return false;
   if (def.id === 'nihang' && !hasCityStateSuzerain(state, civ.id, 'lahore')) return false;
   if (def.tech && !hasTech(civ, def.tech)) return false;
   if (def.civic && !hasCivic(civ, def.civic)) return false;
@@ -1222,9 +1282,11 @@ function unitRequirementsMet(state: GameState, civ: Civ, def: UnitDef): boolean 
 }
 
 function directUnitUpgrade(state: GameState, civ: Civ, def: UnitDef): UnitDef | undefined {
-  const baseTargetId = unitUpgradeTargetId(def.replaces ?? def.id, gameHasExpansion(state, 'gatheringStorm'));
+  const baseTargetId = def.upgradeTargets?.[0] ?? def.upgradesTo ??
+    unitUpgradeTargetId(def.replaces ?? def.id, gameHasExpansion(state, 'gatheringStorm'));
   if (!baseTargetId) return undefined;
-  return UNITS.find((candidate) => candidate.uniqueTo === civ.civ && candidate.replaces === baseTargetId) ?? UNIT_BY_ID[baseTargetId];
+  return UNITS.find((candidate) => candidate.uniqueTo === civ.civ && candidate.replaces === baseTargetId &&
+    !candidate.unavailableToLeaderVariants?.includes(civ.leaderVariantId ?? '')) ?? UNIT_BY_ID[baseTargetId];
 }
 
 function unitIsObsolete(state: GameState, civ: Civ, def: UnitDef): boolean {
@@ -1238,8 +1300,8 @@ function unitIsObsolete(state: GameState, civ: Civ, def: UnitDef): boolean {
   return replacementUnlocked || explicitObsolete && !replacementResourceBlocked;
 }
 
-export function unitUnlocked(state: GameState, civ: Civ, def: UnitDef): boolean {
-  return unitRequirementsMet(state, civ, def) && !unitIsObsolete(state, civ, def);
+export function unitUnlocked(state: GameState, civ: Civ, def: UnitDef, allowExplicitForeignUnique = false): boolean {
+  return unitRequirementsMet(state, civ, def, allowExplicitForeignUnique) && !unitIsObsolete(state, civ, def);
 }
 
 export function unitBuildBlocker(
@@ -1258,8 +1320,22 @@ export function unitBuildBlocker(
     return `${def.name} is obsolete; ${replacement?.name ?? 'its upgraded replacement'} is available.`;
   }
   if (!unitUnlocked(state, civ, def)) return 'Not yet unlocked.';
+  if (def.domain === 'air' && !availableAircraftBase(state, city)) {
+    return 'Requires an Aerodrome with an available aircraft slot.';
+  }
   if (def.class === 'spy' && (civ.spies?.length ?? 0) >= spyCapacity(civ)) {
     return `Spy capacity reached (${spyCapacity(civ)}).`;
+  }
+  if (def.id === 'archaeologist') {
+    const capacity = archaeologicalMuseumCapacity(state, city);
+    if (!capacity) return 'Requires an Archaeological Museum in this city.';
+    const active = state.units.filter((unit) => unit.owner === civ.id && unit.type === 'archaeologist' &&
+      unit.archaeologistMuseumCityId === city.id).length;
+    const maximum = civ.civ === 'england' && !gameHasExpansion(state, 'gatheringStorm') ? 2 : 1;
+    if (active >= maximum) return `This Museum already supports its maximum of ${maximum} Archaeologist${maximum === 1 ? '' : 's'}.`;
+    if ((state.greatWorks ?? []).filter((work) => work.ownerId === civ.id && work.cityId === city.id && work.type === 'artifact').length >= capacity) {
+      return 'This Archaeological Museum has no empty Artifact slots.';
+    }
   }
   if (def.prereqPopulation !== undefined && city.pop < def.prereqPopulation) {
     return `Requires at least ${def.prereqPopulation} population.`;
@@ -1267,7 +1343,9 @@ export function unitBuildBlocker(
   if (def.class === 'settler' && civ.policies.includes('isolationism')) return 'Isolationism prevents training or purchasing Settlers.';
   if (!resourcePaid && def.resource && !canAffordUnitResource(state, civ, def, city.id, formationSize)) {
     if (!gameHasExpansion(state, 'gatheringStorm')) {
-      return `Requires 2 improved ${RESOURCE_BY_ID[def.resource]?.name ?? def.resource} copies, or 1 copy and a completed ${def.domain === 'sea' ? 'Harbor' : 'Encampment'} in this city.`;
+      const requiredDistrict = def.domain === 'sea' ? 'Harbor'
+        : def.district ? DISTRICT_BY_ID[def.district]?.name ?? 'required District' : 'Encampment';
+      return `Requires 2 improved ${RESOURCE_BY_ID[def.resource]?.name ?? def.resource} copies, or 1 copy and a completed ${requiredDistrict} in this city.`;
     }
     const cost = unitStrategicResourceCost(state, def, city.id, formationSize);
     return `Requires ${cost} ${RESOURCE_BY_ID[def.resource]?.name ?? def.resource} in the strategic stockpile.`;
@@ -1374,34 +1452,13 @@ export function availableUnitsForCiv(state: GameState, civ: Civ): UnitDef[] {
 }
 
 export function availableBuildingsForCity(state: GameState, city: City): BuildingDef[] {
-  const civ = getCiv(state, city.owner);
-  if (!civ) return [];
-  const replaced = uniqueReplacements(civ, 'building');
-  const built = cityBuildings(state, city);
   return BUILDINGS.filter((b) => {
+    // Keep the Babylon free-building pool identical to what this city can
+    // actually start, including active rulesets, DLC packs, and replacements.
     if (b.id === 'palace') return false;
-    if (b.uniqueTo && b.uniqueTo !== civ.civ) return false;
-    if (replaced.has(b.id)) return false;
-    if (built.includes(b.id)) return false;
-    if (b.worshipBelief) {
-      const religion = state.religions.find((entry) => entry.id === city.religion);
-      if (!religion?.beliefs.includes(b.worshipBelief)) return false;
-    }
-    if (b.tech && !hasTech(civ, b.tech)) return false;
-    if (b.civic && !hasCivic(civ, b.civic)) return false;
-    if (b.district && b.district !== 'cityCenter' && !hasDistrict(state, city, b.district)) return false;
-    if (b.requiresBuilding && !cityHasBuildingOrReplacement(state, city, b.requiresBuilding)) return false;
-    if (b.requiresAnyBuilding?.length && !b.requiresAnyBuilding.some((id) => cityHasBuildingOrReplacement(state, city, id))) return false;
-    if (b.requiredGovernmentTier && governmentTier(civ.government) < b.requiredGovernmentTier) return false;
-    if (b.requiresGovernmentBuildingTier && !hasGovernmentBuildingTier(state, city.owner, b.requiresGovernmentBuildingTier)) return false;
-    if (b.governmentBuildingTier && hasGovernmentBuildingTier(state, city.owner, b.governmentBuildingTier)) return false;
-    if (b.id === 'floodBarrier' && cityCoastalLowlandCount(state, city.id) === 0) return false;
-    if (mutuallyExclusiveBuildings(b).some((id) => built.includes(id))) return false;
-    if (b.river) {
-      const center = getTile(state, city.q, city.r);
-      if (!center?.river) return false;
-    }
-    return true;
+    if (b.faithOnlyPurchase) return false;
+    if (b.worshipBelief && !state.religions.find((entry) => entry.id === city.religion)?.beliefs.includes(b.worshipBelief)) return false;
+    return productionBlockerReason(state, city, { kind: 'building', id: b.id, progress: 0 }) === null;
   });
 }
 
@@ -1430,7 +1487,7 @@ export function availableDistrictsForCity(state: GameState, city: City): Distric
     const d = DISTRICT_BY_ID[type];
     if (!d) return false;
     if (!rulesetIncludes(state, d.requiresRuleset) || !contentPackIncludes(state, d.requiresContentPack)) return false;
-    if (civ.civ === 'kongo' && type === 'holySite') return false;
+    if (civ.civ === 'kongo' && civ.leader === 'Mvemba a Nzinga' && type === 'holySite') return false;
     if (d.uniqueTo && d.uniqueTo !== civ.civ) return false;
     if (DISTRICTS.some((candidate) => candidate.uniqueTo === civ.civ && candidate.replaces === type)) return false;
     if (type !== 'neighborhood' && type !== 'mbanza' && type !== 'canal' && districtExistsIncludingPillaged(state, city, type)) return false;
@@ -1455,9 +1512,12 @@ export function availableProjectsForCity(state: GameState, city: City): string[]
     if (p.tech && !hasTech(civ, p.tech)) return false;
     if (p.civic && !hasCivic(civ, p.civic)) return false;
     if (p.uniqueTo && p.uniqueTo !== civ.civ) return false;
+    if (p.uniqueToLeaderVariantId && p.uniqueToLeaderVariantId !== civ.leaderVariantId) return false;
     if (p.id === 'breadAndCircuses') {
       if (!hasDistrict(state, city, 'entertainmentComplex') && !hasDistrict(state, city, 'waterPark')) return false;
     } else if (p.district && !hasDistrict(state, city, p.district)) return false;
+    if (p.effect === 'moveCapital' && (civ.leader !== 'Dido' || city.originalOwner !== civ.id || city.isCapital ||
+      civ.flags.didoCapitalMoved || !state.tiles.some((tile) => tile.cityId === city.id && tile.district?.complete && !tile.district.pillaged && tile.district.type === 'cothon'))) return false;
     if (p.id === 'carnival' && !hasDistrict(state, city, 'streetCarnival') && !hasDistrict(state, city, 'copacabana')) return false;
     if (p.space && !!productionBlockerReason(state, city, { kind: 'project', id: p.id, progress: 0 })) return false;
     return true;
@@ -1476,6 +1536,8 @@ export function districtPlacementValid(state: GameState, city: City, tile: Tile,
   if (def.hillsOnly && !tile.hills) return false;
   const owner = getCiv(state, city.owner);
   if (!owner) return false;
+  if (owner.civ === 'gaul' && isSpecialDistrict(type) && tileNeighbors(state, tile).some((neighbor) =>
+    state.cities.some((candidate) => candidate.q === neighbor.q && candidate.r === neighbor.r))) return false;
   if (!districtOrWonderResourceAllowed(owner, tile)) return false;
   if (owner.civ !== 'vietnam') {
     const featureRemovalTech = tile.feature === 'forest' ? 'mining'
@@ -1500,8 +1562,9 @@ export function districtPlacementValid(state: GameState, city: City, tile: Tile,
     if (tile.terrain !== 'coast' || tile.feature === 'reef') return false;
     return tileNeighbors(state, tile).some((n) => !isWater(n));
   }
-  const egyptianDesertFloodplain = owner.civ === 'egypt' && tile.terrain === 'desert' && tile.feature === 'floodplains';
-  if (isWater(tile) || tile.terrain === 'mountain' || tile.feature === 'floodplains' && type !== 'dam' && !egyptianDesertFloodplain) return false;
+  const floodplainDistrictAllowed = gameHasExpansion(state, 'gatheringStorm') || owner.civ === 'egypt';
+  if (isWater(tile) || tile.terrain === 'mountain' ||
+      tile.feature === 'floodplains' && type !== 'dam' && !floodplainDistrictAllowed) return false;
   if (type === 'dam') {
     const riverId = damRiverId(tile);
     if (tile.feature !== 'floodplains' || riverId === undefined) return false;
@@ -1605,10 +1668,11 @@ export function wonderPlacementValid(state: GameState, city: City, tile: Tile, w
   if (!center || tileDistance(center, tile) > 3) return false;
   const owner = getCiv(state, city.owner);
   if (!owner || !districtOrWonderResourceAllowed(owner, tile)) return false;
-  const egyptianDesertFloodplain = owner.civ === 'egypt' && tile.terrain === 'desert' && tile.feature === 'floodplains';
+  const egyptianFloodplain = owner.civ === 'egypt' && tile.feature === 'floodplains';
+  const gatheringStormFloodplain = gameHasExpansion(state, 'gatheringStorm') && tile.feature === 'floodplains';
   const desertFloodplainWonder = tile.terrain === 'desert' && tile.feature === 'floodplains' &&
     (wonder.id === 'pyramids' || wonder.id === 'etemenanki');
-  if (tile.feature === 'floodplains' && !egyptianDesertFloodplain && wonder.id !== 'greatBath' &&
+  if (tile.feature === 'floodplains' && !egyptianFloodplain && !gatheringStormFloodplain && wonder.id !== 'greatBath' &&
       !wonder.features?.includes('floodplains') && !desertFloodplainWonder) return false;
   if (wonder.feature !== tile.feature) {
     const featureRemovalTech = tile.feature === 'forest' ? 'mining'
@@ -1901,12 +1965,22 @@ export function productionOptions(state: GameState, city: City): ProductionOptio
   return out;
 }
 
+function frenchExcessLuxuryCopies(state: GameState, civ: Civ): number {
+  return [...netLuxuryCopies(state, civ).values()].reduce((sum, count) => sum + Math.max(0, count - 1), 0);
+}
+
 function applyProject(state: GameState, civ: Civ, city: City, projectId: string, productionInvested = 0): void {
   if (projectId.startsWith('repairDistrict:')) {
     const [q, r] = projectId.slice('repairDistrict:'.length).split(',').map(Number);
     const tile = Number.isFinite(q) && Number.isFinite(r) ? getTile(state, q, r) : undefined;
     if (!tile?.district?.pillaged || tile.cityId !== city.id) return;
     tile.district.pillaged = false;
+    if (tile.district.type === 'oppidum' || tile.district.type === 'encampment' ||
+        DISTRICT_BY_ID[tile.district.type]?.replaces === 'encampment') {
+      tile.district.hp = 100;
+      tile.district.bombardUsed = false;
+      tile.district.bombardCount = 0;
+    }
     if (civ.isHuman) state.notifications.push({
       id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
       text: `${DISTRICT_BY_ID[tile.district.type]?.name ?? 'District'} repaired in ${city.name}.`,
@@ -1936,6 +2010,21 @@ function applyProject(state: GameState, civ: Civ, city: City, projectId: string,
   }
   const p = PROJECT_BY_ID[projectId];
   if (!p) return;
+  if (p.effect === 'moveCapital') {
+    if (civ.civ !== 'phoenicia' || civ.leader !== 'Dido' || city.originalOwner !== civ.id || city.isCapital || civ.flags.didoCapitalMoved) return;
+    for (const oldCapital of state.cities.filter((candidate) => candidate.owner === civ.id && candidate.isCapital)) {
+      oldCapital.isCapital = false;
+      oldCapital.buildings = oldCapital.buildings.filter((id) => id !== 'palace');
+    }
+    city.isCapital = true;
+    if (!city.buildings.includes('palace')) city.buildings.push('palace');
+    civ.flags.didoCapitalMoved = 1;
+    if (civ.isHuman) state.notifications.push({
+      id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+      text: `Phoenicia moved its Capital to ${city.name}.`, type: 'city', q: city.q, r: city.r,
+    });
+    return;
+  }
   if (p.effect === 'carbonRecapture') {
     recaptureCarbon(civ);
     if (civ.isHuman) state.notifications.push({
@@ -1949,10 +2038,9 @@ function applyProject(state: GameState, civ: Civ, city: City, projectId: string,
     if (city.urbanDefenseHp !== undefined) city.urbanDefenseHp = outerDefenseMaxHp(city);
     else city.wallHp = outerDefenseMaxHp(city);
     city.wallLastDamagedTurn = undefined;
-    const encampment = cityEncampmentTile(state, city);
-    if (encampment?.district) {
-      encampment.district.outerDefenseHp = outerDefenseMaxHp(city);
-      encampment.district.wallLastDamagedTurn = undefined;
+    for (const tile of cityDefensiveDistrictTiles(state, city)) {
+      tile.district!.outerDefenseHp = outerDefenseMaxHp(city);
+      tile.district!.wallLastDamagedTurn = undefined;
     }
     if (civ.isHuman) state.notifications.push({ id: state.nextNotificationId++, turn: state.turn, civ: civ.id, text: `${city.name}'s outer defenses are repaired.`, type: 'city', q: city.q, r: city.r });
     return;
@@ -1962,6 +2050,23 @@ function applyProject(state: GameState, civ: Civ, city: City, projectId: string,
     if (civ.isHuman) state.notifications.push({
       id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
       text: `Bread and Circuses completed in ${city.name}: +20 Loyalty.`, type: 'city', q: city.q, r: city.r,
+    });
+    return;
+  }
+  if (p.effect === 'courtFestival') {
+    if (civ.civ !== 'france' || civ.leaderVariantId !== 'catherineMagnificence') return;
+    const excessCopies = frenchExcessLuxuryCopies(state, civ);
+    const award = Math.round(50 * gameSpeedCostMultiplier(state.gameSpeed) * excessCopies);
+    civ.cultureOverflow += award;
+    for (const rival of state.civs) {
+      if (rival.alive && !rival.isCityState && rival.id !== civ.id) {
+        civ.tourismPressure[rival.id] = (civ.tourismPressure[rival.id] ?? 0) + award;
+      }
+    }
+    if (civ.isHuman) state.notifications.push({
+      id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+      text: `Court Festival completed in ${city.name}: +${award} Culture and Tourism from ${excessCopies} excess Luxury ${excessCopies === 1 ? 'copy' : 'copies'}.`,
+      type: 'culture', q: city.q, r: city.r,
     });
     return;
   }
@@ -2019,13 +2124,23 @@ function applyProject(state: GameState, civ: Civ, city: City, projectId: string,
     city.terrestrialStations = (city.terrestrialStations ?? 0) + 1;
     if (civ.isHuman) state.notifications.push({ id: state.nextNotificationId++, turn: state.turn, civ: civ.id, text: 'Terrestrial Laser Station completed. It adds 5 Power demand to this city and accelerates the Expedition by 1 light-year per turn while powered.', type: 'science', q: city.q, r: city.r });
   } else if (p.effect === 'carnival') {
-    const points = Math.floor(productionInvested * (p.greatPersonPointRate ?? 0));
-    for (const cls of ['engineer', 'merchant', 'writer', 'artist', 'musician'] as const) addGreatPersonPoints(state, civ, cls, points);
-    if (civ.isHuman) state.notifications.push({ id: state.nextNotificationId++, turn: state.turn, civ: civ.id, text: `Carnival completed in ${city.name}. +${points} Great Person points for five classes.`, type: 'good', q: city.q, r: city.r });
+    const speed = gameSpeedCostMultiplier(state.gameSpeed);
+    const industrialPoints = Math.floor(productionInvested * 0.11 / speed);
+    const culturePoints = Math.floor(productionInvested * 0.22 / speed);
+    addGreatPersonPoints(state, civ, 'engineer', industrialPoints);
+    addGreatPersonPoints(state, civ, 'merchant', industrialPoints);
+    for (const cls of ['writer', 'artist', 'musician'] as const) addGreatPersonPoints(state, civ, cls, culturePoints);
+    if (civ.isHuman) state.notifications.push({
+      id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+      text: `Carnival completed in ${city.name}: +${industrialPoints} Great Engineer and Merchant points; +${culturePoints} Great Writer, Artist and Musician points.`,
+      type: 'good', q: city.q, r: city.r,
+    });
   }
 }
 
 function refundLostWonderOrders(state: GameState, wonderId: string, winnerCityId: number): void {
+  const winnerCity = state.cities.find((city) => city.id === winnerCityId);
+  const winner = winnerCity ? getCiv(state, winnerCity.owner) : undefined;
   for (const rivalCity of state.cities) {
     if (rivalCity.id === winnerCityId) continue;
     const activeOrders = rivalCity.production.filter((order) => order.kind === 'wonder' && order.id === wonderId);
@@ -2039,6 +2154,9 @@ function refundLostWonderOrders(state: GameState, wonderId: string, winnerCityId
     const refund = Math.floor([...activeOrders, ...bankedOrders].reduce((sum, order) => sum + order.progress, 0) / 2);
     rivalCity.productionOverflow = (rivalCity.productionOverflow ?? 0) + refund;
     const rival = getCiv(state, rivalCity.owner);
+    if (rival?.civ === 'china' && winner && winner.id !== rival.id) {
+      rival.flags[`qinWonderLostTo:${winner.id}`] = 1;
+    }
     if (rival?.isHuman) {
       const wonderName = WONDER_BY_ID[wonderId]?.name ?? wonderId;
       state.notifications.push({
@@ -2050,7 +2168,25 @@ function refundLostWonderOrders(state: GameState, wonderId: string, winnerCityId
   }
 }
 
-export function completeProductionItem(state: GameState, city: City, item: ProductionItem): void {
+function grantHippodromeCavalry(state: GameState, civ: Civ, city: City, q = city.q, r = city.r): void {
+  if (civ.civ !== 'byzantium') return;
+  const unit = availableUnitsForCiv(state, civ)
+    .filter((candidate) => candidate.class === 'cavalry' && candidate.cavalryRole === 'heavy')
+    .sort((a, b) => eraIndex(b.era) - eraIndex(a.era) || (b.strength ?? 0) - (a.strength ?? 0))[0];
+  if (unit) spawnUnit(state, civ.id, unit.id, q, r, { trainedInCity: true, noResourceMaintenance: true });
+}
+
+function grantLincolnMelee(state: GameState, civ: Civ, q: number, r: number): void {
+  if (civ.civ !== 'america' || civ.leaderVariantId !== 'abrahamLincoln') return;
+  const unitDef = availableUnitsForCiv(state, civ)
+    .filter((unit) => unit.class === 'melee' && unit.domain === 'land')
+    .sort((a, b) => (b.strength ?? 0) - (a.strength ?? 0))[0];
+  if (!unitDef) return;
+  const unit = spawnUnit(state, civ.id, unitDef.id, q, r, { trainedInCity: true, noResourceMaintenance: true });
+  if (unit) unit.leaderCombatStrengthBonus = (unit.leaderCombatStrengthBonus ?? 0) + 5;
+}
+
+export function completeProductionItem(state: GameState, city: City, item: ProductionItem, grantTrainingBonuses = true): void {
   const civ = getCiv(state, city.owner);
   if (!civ) return;
   if (item.kind === 'unit') {
@@ -2081,24 +2217,30 @@ export function completeProductionItem(state: GameState, city: City, item: Produ
         ? { religion: city.religion } : {}),
     });
     if (unit) {
+      if (item.id === 'archaeologist') unit.archaeologistMuseumCityId = city.id;
+      if (civ.civ === 'gaul' && !['settler', 'builder', 'trader', 'missionary', 'naturalist', 'archaeologist', 'spy', 'greatPerson'].includes(def.class)) {
+        civ.cultureOverflow += Math.round(productionCost(state, city, item) * 0.2);
+      }
       progressCityStateQuests(state, civ.id, 'trainUnit', item.id);
       const hasBasilikoiPaides = cityBuildings(state, city).includes('basilikoiPaides');
-      const civilianClasses = new Set(['settler', 'builder', 'trader', 'missionary', 'naturalist', 'spy', 'greatPerson']);
+      const civilianClasses = new Set(['settler', 'builder', 'trader', 'missionary', 'naturalist', 'archaeologist', 'spy', 'greatPerson']);
       if (hasBasilikoiPaides && !civilianClasses.has(def.class)) {
         const science = productionCost(state, city, item) * 0.25;
         if (science > 0) processResearch(state, civ, science, 0);
       }
       const freeUnitSources: string[] = [];
       if (!item.resourcePaid) spendUnitResource(state, civ, def, city.id, item.formationSize ?? 1);
-      if (def.populationCost) {
-        if (!hasGovernorPromotion(state, city.id, 'magnus', 'provision')) {
-          city.pop = Math.max(1, city.pop - def.populationCost);
+      const janissaryPopulationCost = def.id === 'janissary' && civ.civ === 'ottomans' && city.originalOwner === city.owner ? 1 : 0;
+      const populationCost = (def.populationCost ?? 0) + janissaryPopulationCost;
+      if (populationCost) {
+        if (def.id !== 'settler' || !hasGovernorPromotion(state, city.id, 'magnus', 'provision')) {
+          city.pop = Math.max(1, city.pop - populationCost);
           synchronizeCityReligion(state, city);
         }
       }
       civ.flags[`builtUnit:${item.id}`] = (civ.flags[`builtUnit:${item.id}`] ?? 0) + 1;
       civ.flags['unitsBuilt'] = (civ.flags['unitsBuilt'] ?? 0) + 1;
-      if (civ.civ === 'scythia' && (def.cavalryRole === 'light' || item.id === 'sakaHorseArcher')) {
+      if (grantTrainingBonuses && civ.civ === 'scythia' && (def.cavalryRole === 'light' || item.id === 'sakaHorseArcher')) {
         const freeCopy = spawnUnit(state, city.owner, item.id, city.q, city.r, {
           trainedInCity: true,
           ...(item.formationSize ? { formationSize: item.formationSize } : {}),
@@ -2139,6 +2281,18 @@ export function completeProductionItem(state: GameState, city: City, item: Produ
       processResearch(state, civ, 0, Math.floor(productionCost(state, city, item) * 0.1));
     }
     addBuilding(state, city, item.id);
+    if (civ.civ === 'egypt' && civ.leaderVariantId === 'ramsesII') {
+      const culture = Math.round(productionCost(state, city, item) * 0.15);
+      civ.cultureOverflow += culture;
+      civ.cultureLifetime += culture;
+    }
+    if (b.district === 'entertainmentComplex' && state.tiles.some((tile) => tile.cityId === city.id &&
+      tile.district?.type === 'hippodrome' && tile.district.complete && !tile.district.pillaged)) {
+      grantHippodromeCavalry(state, civ, city);
+    }
+    if (b.district && (b.district === 'industrialZone' || DISTRICT_BY_ID[b.district]?.replaces === 'industrialZone')) {
+      grantLincolnMelee(state, civ, city.q, city.r);
+    }
     if (b.governmentBuildingTier) {
       // Completing a Government Plaza building opens a free government/policy
       // configuration change in Rise & Fall / Gathering Storm.
@@ -2203,16 +2357,18 @@ export function completeProductionItem(state: GameState, city: City, item: Produ
       !state.civs.some((other) => other.flags.worldFirstNeighborhoodMoment) &&
       !state.tiles.some((existing) => existing.district?.complete &&
         (existing.district.type === 'neighborhood' || DISTRICT_BY_ID[existing.district.type]?.replaces === 'neighborhood'));
-    const firstOfType = specialty && !state.tiles.some((owned) =>
+    const normalizedDistrictType = DISTRICT_BY_ID[type]?.replaces ?? type;
+    const firstDistrictFlag = `babylon:firstDistrict:${normalizedDistrictType}`;
+    const firstOfType = !civ.flags[firstDistrictFlag] && !state.tiles.some((owned) =>
       owned.owner === civ.id && owned.district?.complete &&
-      (owned.district.type === type || DISTRICT_BY_ID[owned.district.type]?.replaces === type),
+      (DISTRICT_BY_ID[owned.district.type]?.replaces ?? owned.district.type) === normalizedDistrictType,
     );
     const adjacentToCityCenter = type === 'diplomaticQuarter' && !!getTile(state, city.q, city.r)
       && tileDistance(tile, getTile(state, city.q, city.r)!) === 1;
     const canalDirs = type === 'canal' ? canalConnectionDirs(state, tile, city) : null;
     tile.district = {
       type, complete: true, buildings: [],
-      ...(type === 'encampment' || DISTRICT_BY_ID[type]?.replaces === 'encampment'
+      ...(type === 'encampment' || DISTRICT_BY_ID[type]?.replaces === 'encampment' || type === 'oppidum'
         ? { hp: 100, outerDefenseHp: city.urbanDefenseHp ?? (city.walls > 0 ? outerDefenseMaxHp(city) : 0), bombardUsed: false } : {}),
       ...(type === 'dam' ? { riverId: damRiverId(tile) } : {}),
       ...(canalDirs ? { canalAxis: canalDirs[0], canalExitDir: canalDirs[1] } : {}),
@@ -2220,6 +2376,19 @@ export function completeProductionItem(state: GameState, city: City, item: Produ
         ? item.lockedCost / gameSpeedCostMultiplier(state.gameSpeed)
         : DISTRICT_BY_ID[type].cost * districtCostScale(state, city, item, DISTRICT_BY_ID[type])),
     };
+    if (type === 'industrialZone' || DISTRICT_BY_ID[type]?.replaces === 'industrialZone') {
+      grantLincolnMelee(state, civ, tile.q, tile.r);
+    }
+    if (civ.civ === 'gaul' && type === 'oppidum' && !hasTech(civ, 'apprenticeship')) {
+      if (civ.researching === 'apprenticeship') {
+        civ.researching = null;
+        civ.researchProgress = 0;
+        civ.techProgress.apprenticeship = 0;
+        if (civ.researchGoal === 'apprenticeship') civ.researchGoal = null;
+      }
+      completeTech(state, civ, 'apprenticeship', 0);
+    }
+    if (type === 'hippodrome') grantHippodromeCavalry(state, civ, city, tile.q, tile.r);
     if (specialty && normalAgeDedicationApplies(civ, 'monumentality')) {
       addEraScore(state, civ, 1, 'Completed a Specialty District for Monumentality');
     }
@@ -2232,6 +2401,12 @@ export function completeProductionItem(state: GameState, city: City, item: Produ
     if (civ.civ === 'poland' && (type === 'encampment' || DISTRICT_BY_ID[type]?.replaces === 'encampment') && tile.owner === civ.id) {
       cultureBombAroundDistrict(state, city, tile);
     }
+    if (civ.civ === 'khmer' && (type === 'holySite' || DISTRICT_BY_ID[type]?.replaces === 'holySite')) {
+      cultureBombAroundDistrict(state, city, tile);
+    }
+    if (civ.civ === 'netherlands' && (type === 'harbor' || DISTRICT_BY_ID[type]?.replaces === 'harbor')) {
+      cultureBombAroundDistrict(state, city, tile);
+    }
     if (type === 'preserve') {
       for (const adjacent of tileNeighbors(state, tile)) {
         if (adjacent.owner !== undefined || adjacent.district || adjacent.wonder ||
@@ -2239,14 +2414,15 @@ export function completeProductionItem(state: GameState, city: City, item: Produ
         claimTile(state, city, adjacent);
       }
     }
-    if (civ.civ === 'kongo' && city.religion !== null && city.religion !== undefined &&
+    if (civ.civ === 'kongo' && civ.leader === 'Mvemba a Nzinga' && city.religion !== null && city.religion !== undefined &&
         (type === 'mbanza' || type === 'theaterSquare')) {
       spawnUnit(state, civ.id, 'apostle', tile.q, tile.r, { religion: city.religion });
     }
     progressCityStateQuests(state, civ.id, 'constructDistrict', DISTRICT_BY_ID[type].replaces ?? type);
     // District placement clears buildable features and tile improvements. It
     // does not award the Builder's harvest yield for the removed feature.
-    if (civ.civ !== 'vietnam' && ['forest', 'rainforest', 'marsh'].includes(tile.feature ?? '') ||
+    if ((civ.civ !== 'vietnam' && !(civ.civ === 'kongo' && type === 'mbanza') &&
+        ['forest', 'rainforest', 'marsh'].includes(tile.feature ?? '')) ||
       civ.civ === 'egypt' && tile.terrain === 'desert' && tile.feature === 'floodplains') {
       recordFeatureRemovalForClimate(state, tile.feature);
       if (tile.feature === 'forest') tile.woodsOldGrowth = false;
@@ -2269,13 +2445,19 @@ export function completeProductionItem(state: GameState, city: City, item: Produ
       if (navalUnit) spawnUnit(state, civ.id, navalUnit.id, tile.q, tile.r, { trainedInCity: true });
     }
     if (civ.civ === 'babylon') {
+      // Ninu Ilu Sirum is once per district type for the whole civilization,
+      // even if that district is later lost or removed from owned territory.
+      // The tile scan also handles old saves which predate these history flags.
+      civ.flags[firstDistrictFlag] = 1;
       if (firstOfType) {
-        const freeBuilding = availableBuildingsForCity(state, city)
-          .filter((building) => building.district === type)
-          .sort((a, b) => a.cost - b.cost)[0];
-        if (freeBuilding) addBuilding(state, city, freeBuilding.id);
-      } else {
-        civ.envoys += 1;
+        if (specialty && type !== 'governmentPlaza') {
+          const freeBuilding = availableBuildingsForCity(state, city)
+            .filter((building) => building.district === type)
+            .sort((a, b) => a.cost - b.cost)[0];
+          if (freeBuilding) addBuilding(state, city, freeBuilding.id);
+        } else {
+          civ.envoys += 1;
+        }
       }
     }
     if ((type === 'holySite' || DISTRICT_BY_ID[type]?.replaces === 'holySite') && civ.religion !== null) {
@@ -2334,6 +2516,11 @@ export function completeProductionItem(state: GameState, city: City, item: Produ
       civ.freePolicyChangeAvailable = true;
     }
     tile.wonder = w.id;
+    if (civ.civ === 'egypt' && civ.leaderVariantId === 'ramsesII') {
+      const culture = Math.round(productionCost(state, city, item) * 0.30);
+      civ.cultureOverflow += culture;
+      civ.cultureLifetime += culture;
+    }
     if (w.panamaCanal) {
       const builtCanals: { tile: Tile; dirs: [number, number]; directionFromWonder: number }[] = [];
       for (let direction = 0; direction < 6 && builtCanals.length < 2; direction++) {
@@ -2471,7 +2658,7 @@ export function completeProductionItem(state: GameState, city: City, item: Produ
     }
     const recruitedProphets = state.civs.reduce((sum, owner) =>
       sum + owner.greatPeopleRecruited.filter((entry) => entry.startsWith('prophet:')).length, 0);
-    if (w.id === 'stonehenge' && civ.civ !== 'kongo' && !civ.religion && !civ.greatPeopleRecruited.some((entry) => entry.startsWith('prophet:')) && state.religions.length < religionCapacity(state) &&
+    if (w.id === 'stonehenge' && !(civ.civ === 'kongo' && civ.leader === 'Mvemba a Nzinga') && !civ.religion && !civ.greatPeopleRecruited.some((entry) => entry.startsWith('prophet:')) && state.religions.length < religionCapacity(state) &&
         recruitedProphets < religionCapacity(state)) {
       const prophet = currentGreatPersonOffer(state, 'prophet');
       if (prophet) {
@@ -2536,10 +2723,9 @@ function addBuilding(state: GameState, city: City, buildingId: string): void {
     city.walls += 1;
     city.wallMaxHp = (city.wallMaxHp ?? (city.walls - 1) * 100) + b.walls;
     city.wallHp += b.walls;
-    const encampment = cityEncampmentTile(state, city);
-    if (encampment?.district) {
-      encampment.district.outerDefenseHp = outerDefenseMaxHp(city);
-      encampment.district.wallLastDamagedTurn = undefined;
+    for (const tile of cityDefensiveDistrictTiles(state, city)) {
+      tile.district!.outerDefenseHp = outerDefenseMaxHp(city);
+      tile.district!.wallLastDamagedTurn = undefined;
     }
   }
 }
@@ -2646,7 +2832,7 @@ export function processCityProduction(state: GameState, city: City): void {
   for (const tile of state.tiles) {
     const district = tile.district;
     if (tile.cityId !== city.id || !district?.complete || district.pillaged ||
-        !(district.type === 'encampment' || DISTRICT_BY_ID[district.type]?.replaces === 'encampment')) continue;
+        !(district.type === 'encampment' || DISTRICT_BY_ID[district.type]?.replaces === 'encampment' || district.type === 'oppidum')) continue;
     district.hp ??= 100;
     if (district.hp < 100 && !defensibleTileIsBesieged(state, city.owner, tile.q, tile.r)) {
       district.hp = Math.min(100, district.hp + 20);
@@ -2670,6 +2856,8 @@ export function purchaseCostGold(state: GameState, city: City, item: ProductionI
   const civ = getCiv(state, city.owner);
   const mods = civ ? civMods(state, civ) : {};
   let discount = mods.goldPurchaseDiscount ?? 0;
+  if (civ?.civ === 'mali' && state.tiles.some((tile) => tile.cityId === city.id &&
+      tile.district?.type === 'suguba' && tile.district.complete && !tile.district.pillaged)) discount += 20;
   if (item.kind === 'unit') {
     const def = UNIT_BY_ID[item.id];
     if (civ && goldenAgeDedicationApplies(civ, 'monumentality') &&
@@ -2690,8 +2878,20 @@ export function purchaseCostGold(state: GameState, city: City, item: ProductionI
 }
 
 export function purchaseCostFaith(state: GameState, city: City, item: ProductionItem): number {
+  const ownerCiv = getCiv(state, city.owner);
+  const localPurchaseDiscount = ownerCiv?.civ === 'mali' && state.tiles.some((tile) => tile.cityId === city.id &&
+    tile.district?.type === 'suguba' && tile.district.complete && !tile.district.pillaged) ? 20 : 0;
   if (item.kind === 'unit') {
     const unit = UNIT_BY_ID[item.id];
+    const owner = getCiv(state, city.owner);
+    if (unit?.domain === 'sea' && owner?.civ === 'indonesia') {
+      return Math.round(productionCost(state, city, item) * 2);
+    }
+    if (unit?.id === 'archaeologist' && owner?.civ === 'ethiopia') {
+      const mods = owner ? civMods(state, owner) : {};
+      return Math.round(2 * productionCost(state, city, item) *
+        (1 - Math.min(100, (mods.faithPurchaseDiscount ?? 0) + localPurchaseDiscount) / 100));
+    }
     if (unit?.faithCost) {
       const civ = getCiv(state, city.owner);
       const mods = civ ? civMods(state, civ) : {};
@@ -2711,22 +2911,25 @@ export function purchaseCostFaith(state: GameState, city: City, item: Production
         .reduce((sum, tile) => sum + (WONDER_BY_ID[tile.wonder!]?.guruFaithPurchaseDiscountPct ?? 0), 0) : 0;
       // Faith-purchase discounts combine additively in Gathering Storm. For
       // example, Holy Order (-30%) and Theocracy (-15%) give -45%, not -40.5%.
-      const totalDiscount = Math.min(100, holyOrderDiscount + guruWonderDiscount + (mods.faithPurchaseDiscount ?? 0));
+      const totalDiscount = Math.min(100, holyOrderDiscount + guruWonderDiscount + (mods.faithPurchaseDiscount ?? 0) + localPurchaseDiscount);
       return Math.round(baseAndEscalation * flowerPowerMultiplier * gameSpeedCostMultiplier(state.gameSpeed) *
         (1 - totalDiscount / 100));
     }
     if (unit && landMilitaryFaithPurchaseAvailable(state, city, unit)) {
       const civ = getCiv(state, city.owner);
       const mods = civ ? civMods(state, civ) : {};
-      return Math.round(2 * productionCost(state, city, item) * (1 - (mods.faithPurchaseDiscount ?? 0) / 100));
+      return Math.round(2 * productionCost(state, city, item) * (1 - Math.min(100, (mods.faithPurchaseDiscount ?? 0) + localPurchaseDiscount) / 100));
     }
     if (unit && civCanUseMonumentality(state, city.owner) && isMonumentalityFaithCivilian(unit)) {
       const civ = getCiv(state, city.owner);
       const mods = civ ? civMods(state, civ) : {};
       const monumentalityDiscount = unit.class === 'settler' || unit.class === 'builder' ? 30 : 0;
-      const discount = Math.min(100, monumentalityDiscount + (mods.faithPurchaseDiscount ?? 0));
+      const discount = Math.min(100, monumentalityDiscount + (mods.faithPurchaseDiscount ?? 0) + localPurchaseDiscount);
       return Math.round(2 * productionCost(state, city, item) * (1 - discount / 100));
     }
+  }
+  if (item.kind === 'building' && ownerCiv?.civ === 'mali' && BUILDING_BY_ID[item.id]?.district === 'commercialHub') {
+    return Math.round(productionCost(state, city, item) * 4 * (1 - localPurchaseDiscount / 100));
   }
   if (item.kind === 'building') {
     const building = BUILDING_BY_ID[item.id];
@@ -2737,29 +2940,34 @@ export function purchaseCostFaith(state: GameState, city: City, item: Production
       const mods = civ ? civMods(state, civ) : {};
       // Faith normally costs 2× Production; Valletta makes these wall tiers 50% cheaper.
       const faithMultiplier = wallPurchase ? 1 : 2;
-      return Math.round(productionCost(state, city, item) * faithMultiplier * (1 - (mods.faithPurchaseDiscount ?? 0) / 100));
+      return Math.round(productionCost(state, city, item) * faithMultiplier *
+        (1 - Math.min(100, (mods.faithPurchaseDiscount ?? 0) + localPurchaseDiscount) / 100));
     }
     const belief = building?.worshipBelief ? BELIEF_BY_ID[building.worshipBelief] : undefined;
     if (building?.faithOnlyPurchase && belief?.faithCost) {
       const civ = getCiv(state, city.owner);
       const mods = civ ? civMods(state, civ) : {};
+      const religion = city.religion === null ? undefined : state.religions.find((entry) => entry.id === city.religion);
+      const religionFounder = religion ? state.civs.find((entry) => entry.id === religion.founder) : undefined;
+      const arabiaWorshipDiscount = religionFounder?.civ === 'arabia' && religionFounder.leaderVariantId !== 'saladinSultan' ? 90 : 0;
       return Math.round(belief.faithCost * gameSpeedCostMultiplier(state.gameSpeed) *
-        (1 - (mods.faithPurchaseDiscount ?? 0) / 100));
+        (1 - Math.min(100, (mods.faithPurchaseDiscount ?? 0) + arabiaWorshipDiscount + localPurchaseDiscount) / 100));
     }
     if (building && faithBuildingPurchaseAvailable(state, city, building.id)) {
       const civ = getCiv(state, city.owner);
       const mods = civ ? civMods(state, civ) : {};
-      return Math.round(2 * productionCost(state, city, item) * (1 - (mods.faithPurchaseDiscount ?? 0) / 100));
+      return Math.round(2 * productionCost(state, city, item) *
+        (1 - Math.min(100, (mods.faithPurchaseDiscount ?? 0) + localPurchaseDiscount) / 100));
     }
   }
   if (item.kind === 'district') {
     const civ = getCiv(state, city.owner);
     const mods = civ ? civMods(state, civ) : {};
-    return Math.round(2 * productionCost(state, city, item) * (1 - (mods.faithPurchaseDiscount ?? 0) / 100));
+    return Math.round(2 * productionCost(state, city, item) * (1 - Math.min(100, (mods.faithPurchaseDiscount ?? 0) + localPurchaseDiscount) / 100));
   }
   const civ = getCiv(state, city.owner);
   const mods = civ ? civMods(state, civ) : {};
-  return Math.round(productionCost(state, city, item) * (1 - (mods.faithPurchaseDiscount ?? 0) / 100));
+  return Math.round(productionCost(state, city, item) * (1 - Math.min(100, (mods.faithPurchaseDiscount ?? 0) + localPurchaseDiscount) / 100));
 }
 
 export function faithDistrictPurchaseAvailable(state: GameState, city: City): boolean {
@@ -2808,6 +3016,8 @@ export function faithBuildingPurchaseAvailable(state: GameState, city: City, bui
   const building = BUILDING_BY_ID[buildingId];
   if (!building || !availableBuildingsForCity(state, city).some((entry) => entry.id === buildingId)) return false;
   if (building.faithOnlyPurchase) return true;
+  if (getCiv(state, city.owner)?.civ === 'ethiopia' && buildingId === 'archaeologicalMuseum') return true;
+  if (getCiv(state, city.owner)?.civ === 'mali' && building.district === 'commercialHub') return true;
   if (hasCityStateSuzerain(state, city.owner, 'valletta') &&
     (building.district === 'cityCenter' || building.district === 'encampment')) return true;
   return cityFollowerBeliefReligions(state, city).some((religion) => religion.beliefs.includes('jesuitEducation'))
@@ -2840,7 +3050,7 @@ export function faithUnitPurchaseAvailable(state: GameState, city: City, unitId:
   // This answers whether Faith is a purchase currency for the row. Legality
   // (technology, civic and resource requirements) is reported separately so
   // the UI keeps the Faith control visible but disabled when blocked.
-  return !!unit.faithCost || landMilitaryFaithPurchaseAvailable(state, city, unit) ||
+  return !!unit.faithCost || civ.civ === 'ethiopia' && unitId === 'archaeologist' || civ.civ === 'indonesia' && unit.domain === 'sea' || landMilitaryFaithPurchaseAvailable(state, city, unit) ||
     goldenAgeDedicationApplies(civ, 'monumentality') && isMonumentalityFaithCivilian(unit);
 }
 
@@ -2888,10 +3098,10 @@ export function buyWithGold(state: GameState, city: City, kind: 'unit' | 'buildi
   if (civ.gold < cost) return { ok: false, reason: 'Not enough Gold.' };
   if (kind === 'unit') {
     const unitCountBefore = state.units.length;
-    completeProductionItem(state, city, item);
+    completeProductionItem(state, city, item, false);
     if (state.units.length === unitCountBefore) return { ok: false, reason: 'No legal tile is available to place this unit.' };
   } else {
-    completeProductionItem(state, city, item);
+    completeProductionItem(state, city, item, false);
   }
   civ.gold -= cost;
   return { ok: true };
@@ -2908,7 +3118,7 @@ export function buyWithFaith(state: GameState, city: City, id: string, apostlePr
     const item: ProductionItem = { kind: 'building', id, progress: 0 };
     const cost = purchaseCostFaith(state, city, item);
     if (civ.faith < cost) return { ok: false, reason: 'Not enough Faith.' };
-    completeProductionItem(state, city, item);
+    completeProductionItem(state, city, item, false);
     civ.faith -= cost;
     return { ok: true };
   }
@@ -2916,7 +3126,7 @@ export function buyWithFaith(state: GameState, city: City, id: string, apostlePr
     const item: ProductionItem = { kind: 'building', id, progress: 0 };
     const cost = purchaseCostFaith(state, city, item);
     if (civ.faith < cost) return { ok: false, reason: 'Not enough Faith.' };
-    completeProductionItem(state, city, item);
+    completeProductionItem(state, city, item, false);
     civ.faith -= cost;
     return { ok: true };
   }
@@ -2946,7 +3156,7 @@ export function buyWithFaith(state: GameState, city: City, id: string, apostlePr
   // Settler population, unit resources, quests, counters, civilization bonuses,
   // and completion notifications cannot diverge by currency.
   const unitIdsBefore = new Set(state.units.map((unit) => unit.id));
-  completeProductionItem(state, city, item);
+  completeProductionItem(state, city, item, false);
   const unit = state.units.find((owned) =>
     !unitIdsBefore.has(owned.id) && owned.owner === civ.id && owned.type === id);
   if (!unit) return { ok: false, reason: 'No legal tile is available to place this unit.' };
@@ -3022,7 +3232,7 @@ export function captureCity(state: GameState, city: City, newOwner: number, tran
       delete unit.destination;
       return true;
     }
-    if (def && ['trader', 'missionary', 'naturalist', 'greatPerson'].includes(def.class)) {
+    if (def && ['trader', 'missionary', 'naturalist', 'archaeologist', 'greatPerson'].includes(def.class)) {
       const refuge = nearestCityRefuge(state, unit, city.id);
       if (refuge) {
         unit.q = refuge.q;
@@ -3037,14 +3247,14 @@ export function captureCity(state: GameState, city: City, newOwner: number, tran
   city.owner = newOwner;
   if (transfer === 'military' && oldOwner !== newOwner && newCiv.civ === 'macedon') {
     const capturedDistricts = state.tiles.filter((tile) => tile.cityId === city.id && tile.district?.complete)
-      .map((tile) => tile.district!.type);
+      .map((tile) => DISTRICT_BY_ID[tile.district!.type]?.replaces ?? tile.district!.type);
     const eurekaCount = capturedDistricts.filter((type) => type === 'campus' || type === 'encampment').length;
     const inspirationCount = capturedDistricts.filter((type) => type === 'holySite' || type === 'theaterSquare').length;
     if (eurekaCount) grantVillageBoost(state, newCiv, 'tech', eurekaCount);
     if (inspirationCount) grantVillageBoost(state, newCiv, 'civic', inspirationCount);
   }
   if (capturedWonderCity && newCiv.civ === 'macedon') {
-    const civilianClasses = new Set(['settler', 'builder', 'trader', 'missionary', 'naturalist', 'spy', 'greatPerson']);
+    const civilianClasses = new Set(['settler', 'builder', 'trader', 'missionary', 'naturalist', 'archaeologist', 'spy', 'greatPerson']);
     for (const unit of state.units) {
       const def = UNIT_BY_ID[unit.type];
       if (unit.owner === newOwner && def && !civilianClasses.has(def.class)) unit.hp = 100;
@@ -3063,7 +3273,7 @@ export function captureCity(state: GameState, city: City, newOwner: number, tran
   }
   city.tradingPostOwners = city.tradingPostOwners ?? [];
   if (newCiv.civ === 'rome' && !city.tradingPostOwners.includes(newOwner)) city.tradingPostOwners.push(newOwner);
-  if (transfer === 'military') city.pop = Math.max(1, Math.floor(city.pop * 0.75));
+  if (transfer === 'military' && newCiv.civ !== 'ottomans') city.pop = Math.max(1, Math.floor(city.pop * 0.75));
   if (transfer === 'military' && newCiv.civ === 'spain' && newCiv.religion !== null &&
       state.units.some((unit) => unit.owner === newOwner && unit.type === 'conquistador' &&
         hexDistance(unit.q, unit.r, city.q, city.r) <= 1)) {
@@ -3129,7 +3339,7 @@ export function captureCity(state: GameState, city: City, newOwner: number, tran
       }
     }
     if (transfer === 'military' && t.district &&
-        (t.district.type === 'encampment' || DISTRICT_BY_ID[t.district.type]?.replaces === 'encampment')) {
+        (t.district.type === 'encampment' || DISTRICT_BY_ID[t.district.type]?.replaces === 'encampment' || t.district.type === 'oppidum')) {
       t.district.outerDefenseHp = outerDefenseHp(city);
       t.district.wallLastDamagedTurn = undefined;
       t.district.bombardUsed = false;
@@ -3293,6 +3503,7 @@ export function liberateCity(state: GameState, city: City, liberatorId: number):
   if (!eligibility.ok) return eligibility;
   const liberator = getCiv(state, liberatorId)!;
   const originalOwner = getCiv(state, city.originalOwner)!;
+  liberator.flags['citiesLiberatedCount'] = (liberator.flags['citiesLiberatedCount'] ?? 0) + 1;
   city.production = [];
   city.productionOverflow = 0;
   captureCity(state, city, originalOwner.id, 'liberation');

@@ -1,11 +1,17 @@
 import type { Civ, GameState, Governor, GovernorId } from './types';
 import { getCiv, getCity } from './map';
+import { gameHasExpansion } from './ruleset';
 
 type GovernorDefinition = { id: GovernorId; name: string; basePromotion: string; establishmentTurns: number };
 type GovernorPromotionDefinition = { id: string; governorId: GovernorId; name: string; description: string; requires: string[]; anyOf?: string[] };
 
 /** Explicitly verified Gathering Storm promotion nodes; extend only with checked prerequisites/effects. */
 export const GOVERNOR_PROMOTIONS: GovernorPromotionDefinition[] = [
+  { id: 'headFalconer', governorId: 'ibrahim', name: 'Head Falconer', description: 'Friendly military and religious units fighting within this city’s territory gain +5 Combat Strength.', requires: ['pasha'] },
+  { id: 'serasker', governorId: 'ibrahim', name: 'Serasker', description: 'Friendly units within 10 tiles gain +10 Combat Strength when attacking defensible Districts.', requires: ['pasha'] },
+  { id: 'khassOdaBashi', governorId: 'ibrahim', name: 'Khass-Oda-Bashi', description: 'When established in an allied foreign Capital, Alliance points with its owner accumulate faster.', requires: ['headFalconer'] },
+  { id: 'capouAgha', governorId: 'ibrahim', name: 'Capou Agha', description: 'When established in a foreign Capital, its owner’s Grievances against you decay 1 faster per turn.', requires: ['serasker'] },
+  { id: 'grandVizier', governorId: 'ibrahim', name: 'Grand Vizier', description: 'When established in a foreign Capital, its owner’s cities exert no Loyalty pressure on your cities.', requires: [], anyOf: ['khassOdaBashi', 'capouAgha'] },
   { id: 'emissary', governorId: 'amani', name: 'Emissary', description: 'Other cities within 9 tiles that you do not own lose 2 Loyalty per turn.', requires: ['messenger'] },
   { id: 'affluence', governorId: 'amani', name: 'Affluence', description: 'While established in a City-State, gain a copy of its Luxury resources.', requires: ['messenger'] },
   { id: 'localInformants', governorId: 'amani', name: 'Local Informants', description: 'Enemy Spies operate 3 levels below normal in this city.', requires: ['emissary'] },
@@ -43,9 +49,10 @@ export const GOVERNOR_PROMOTIONS: GovernorPromotionDefinition[] = [
   { id: 'defenseLogistics', governorId: 'victor', name: 'Defense Logistics', description: 'This city cannot be put under siege.', requires: ['redoubt'] },
 ];
 
-/** Gathering Storm's seven standard Governors and their first/base title. */
+/** The seven standard Governors plus Suleiman's Gathering Storm unique Governor. */
 export const GOVERNORS: GovernorDefinition[] = [
   { id: 'amani', name: 'Amani (Diplomat)', basePromotion: 'messenger', establishmentTurns: 5 },
+  { id: 'ibrahim', name: 'Ibrahim (Grand Vizier)', basePromotion: 'pasha', establishmentTurns: 3 },
   { id: 'liang', name: 'Liang (Surveyor)', basePromotion: 'guildmaster', establishmentTurns: 5 },
   { id: 'magnus', name: 'Magnus (Steward)', basePromotion: 'groundbreaker', establishmentTurns: 5 },
   { id: 'moksha', name: 'Moksha (Cardinal)', basePromotion: 'bishop', establishmentTurns: 5 },
@@ -59,10 +66,13 @@ export function governorDefinition(id: GovernorId): GovernorDefinition | undefin
 }
 
 export function canRecruitGovernor(civ: Civ, id: GovernorId): boolean {
-  return civ.alive && !civ.isCityState && civ.governorTitles > 0 && !(civ.governors ?? []).some((governor) => governor.id === id);
+  return civ.alive && !civ.isCityState && civ.governorTitles > 0 &&
+    (id !== 'ibrahim' || civ.civ === 'ottomans' && civ.leader === 'Suleiman') &&
+    !(civ.governors ?? []).some((governor) => governor.id === id);
 }
 
 export function availableGovernorPromotions(civ: Civ, governorId: GovernorId): GovernorPromotionDefinition[] {
+  if (governorId === 'ibrahim' && (civ.civ !== 'ottomans' || civ.leader !== 'Suleiman')) return [];
   const governor = civ.governors?.find((entry) => entry.id === governorId);
   if (!governor || civ.governorTitles < 1) return [];
   return GOVERNOR_PROMOTIONS.filter((promotion) => promotion.governorId === governorId &&
@@ -81,6 +91,7 @@ export function promoteGovernor(civ: Civ, governorId: GovernorId, promotionId: s
 export function recruitGovernor(civ: Civ, id: GovernorId): { ok: boolean; reason?: string } {
   const def = governorDefinition(id);
   if (!def) return { ok: false, reason: 'Unknown Governor.' };
+  if (id === 'ibrahim' && (civ.civ !== 'ottomans' || civ.leader !== 'Suleiman')) return { ok: false, reason: 'Only Suleiman’s Ottomans can recruit Ibrahim.' };
   if (!civ.alive || civ.isCityState) return { ok: false, reason: 'Only a living major civilization can recruit a Governor.' };
   if ((civ.governors ?? []).some((governor) => governor.id === id)) return { ok: false, reason: 'This Governor has already been recruited.' };
   if (civ.governorTitles < 1) return { ok: false, reason: 'You need an available Governor Title.' };
@@ -90,17 +101,39 @@ export function recruitGovernor(civ: Civ, id: GovernorId): { ok: boolean; reason
   return { ok: true };
 }
 
+/** Check an established Ibrahim promotion in a living foreign major Capital. */
+export function hasIbrahimForeignCapitalPromotion(state: GameState, ottomanId: number, capitalOwnerId: number, promotionId: string): boolean {
+  const city = state.cities.find((entry) => entry.owner === capitalOwnerId && entry.isCapital);
+  const ottomans = getCiv(state, ottomanId);
+  if (!city || !ottomans || !ottomans.alive || ottomans.civ !== 'ottomans' || ottomans.leader !== 'Suleiman' ||
+      !gameHasExpansion(state, 'gatheringStorm') || ottomans.diplomacy[capitalOwnerId]?.war) return false;
+  const entry = governorForCity(state, city.id);
+  return !!entry && entry.civ.id === ottomanId && entry.governor.id === 'ibrahim' &&
+    establishmentRemaining(entry.governor, city.id) <= 0 && entry.governor.promotions.includes(promotionId);
+}
+
 export function canAssignGovernor(state: GameState, civId: number, governorId: GovernorId, cityId: number): { ok: boolean; reason?: string } {
   const civ = getCiv(state, civId);
   const city = getCity(state, cityId);
   const governor = civ?.governors?.find((entry) => entry.id === governorId);
   if (!civ?.alive || civ.isCityState || !governor) return { ok: false, reason: 'Recruit this Governor before assigning them.' };
+  if (governorId === 'ibrahim' && (civ.civ !== 'ottomans' || civ.leader !== 'Suleiman' || !gameHasExpansion(state, 'gatheringStorm'))) {
+    return { ok: false, reason: 'Ibrahim is exclusive to Suleiman’s Ottomans in Gathering Storm.' };
+  }
   if (!city) return { ok: false, reason: 'Unknown city.' };
   if (city.owner !== civId) {
     const target = getCiv(state, city.owner);
-    if (governorId !== 'amani' || !target?.isCityState) return { ok: false, reason: 'Governors can only be assigned to your cities; Amani may also serve in a City-State.' };
-    if (!target.alive || !civ.diplomacy[target.id]?.met) return { ok: false, reason: 'Amani can only be assigned to a living City-State you have met.' };
-    if (civ.diplomacy[target.id]?.war) return { ok: false, reason: 'Amani cannot be assigned to a City-State you are at war with.' };
+    if (governorId === 'amani') {
+      if (!target?.isCityState) return { ok: false, reason: 'Amani may only be assigned abroad to a City-State.' };
+      if (!target.alive || !civ.diplomacy[target.id]?.met) return { ok: false, reason: 'Amani can only be assigned to a living City-State you have met.' };
+      if (civ.diplomacy[target.id]?.war) return { ok: false, reason: 'Amani cannot be assigned to a City-State you are at war with.' };
+    } else if (governorId === 'ibrahim') {
+      if (civ.civ !== 'ottomans' || civ.leader !== 'Suleiman' || !gameHasExpansion(state, 'gatheringStorm') ||
+          !target?.alive || target.isCityState || !city.isCapital || !civ.diplomacy[target.id]?.met) {
+        return { ok: false, reason: 'Ibrahim may only be assigned to a met, living major civilization’s Capital in Gathering Storm.' };
+      }
+      if (civ.diplomacy[target.id]?.war) return { ok: false, reason: 'Ibrahim cannot be assigned to a civilization you are at war with.' };
+    } else return { ok: false, reason: 'Governors can only be assigned to your cities.' };
   }
   if (governor.assignedCityId === cityId) return { ok: false, reason: 'This Governor is already assigned there.' };
   return { ok: true };
@@ -175,6 +208,17 @@ export function hasAmaniCityStatePromotion(state: GameState, civId: number, city
     establishmentRemaining(entry.governor, city.id) <= 0 && entry.governor.promotions.includes(promotionId);
 }
 
+/** Roosevelt Corollary: an Envoy assigned while America has an active route to that City-State counts twice. */
+export function envoyAssignmentMultiplier(state: GameState, civId: number, cityStateId: number): number {
+  const civ = getCiv(state, civId);
+  const cityState = getCiv(state, cityStateId);
+  if (!civ || civ.civ !== 'america' || civ.leader !== 'Teddy Roosevelt' ||
+      civ.leaderVariantId === 'teddyBullMoose' || !cityState?.isCityState) return 1;
+  const hasRoute = civ.tradeRoutes.some((route) => state.cities.some((city) =>
+    city.id === route.toCity && city.owner === cityStateId));
+  return hasRoute ? 2 : 1;
+}
+
 /** Envoys contributed by an established Amani assigned to this City-State. */
 export function effectiveEnvoyCount(state: GameState, civId: number, cityStateId: number, assigned?: number): number {
   const civ = getCiv(state, civId);
@@ -201,7 +245,10 @@ export function processGovernors(state: GameState): void {
       const city = getCity(state, governor.assignedCityId);
       const targetOwner = city && getCiv(state, city.owner);
       const validOwner = city?.owner === civ.id || governor.id === 'amani' && !!targetOwner?.alive &&
-        !!targetOwner.isCityState && !!civ.diplomacy[targetOwner.id]?.met && !civ.diplomacy[targetOwner.id]?.war;
+        !!targetOwner.isCityState && !!civ.diplomacy[targetOwner.id]?.met && !civ.diplomacy[targetOwner.id]?.war ||
+      governor.id === 'ibrahim' && civ.civ === 'ottomans' && civ.leader === 'Suleiman' && gameHasExpansion(state, 'gatheringStorm') &&
+        !!targetOwner?.alive && !targetOwner.isCityState && !!city?.isCapital &&
+        !!civ.diplomacy[targetOwner.id]?.met && !civ.diplomacy[targetOwner.id]?.war;
       if (!city || !validOwner) {
         if (governor.establishmentDecayByCity) delete governor.establishmentDecayByCity[governor.assignedCityId];
         delete governor.assignedCityId;

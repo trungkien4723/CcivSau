@@ -88,7 +88,12 @@ export function formationCombatBonus(state: GameState, unit: Unit): number {
   const kind = formationKind(unit);
   const standardBonus = kind === 'corps' || kind === 'fleet' ? 10 : kind === 'army' || kind === 'armada' ? 17 : 0;
   const owner = getCiv(state, unit.owner);
-  return standardBonus + (owner?.civ === 'zulu' && owner.leader === 'Shaka' && kind ? 5 : 0);
+  const shakaBonus = owner?.civ === 'zulu' && owner.leader === 'Shaka' &&
+    (kind === 'corps' || kind === 'army') ? 5 : 0;
+  const jongBonus = owner?.civ === 'indonesia' && unit.type === 'jong' &&
+    (kind !== undefined || state.units.some((candidate) => candidate.escortedBy === unit.id &&
+      candidate.owner === unit.owner && candidate.q === unit.q && candidate.r === unit.r)) ? 5 : 0;
+  return standardBonus + shakaBonus + jongBonus;
 }
 
 export function formationBlocker(state: GameState, unit: Unit): string | undefined {

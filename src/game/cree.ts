@@ -1,5 +1,22 @@
 import type { Civ, GameState } from './types';
 import { spawnUnit } from './spawn';
+import { hexDistance } from './hex';
+import { getTile } from './map';
+
+/** Nîhithaw claims neutral plots a Trader enters within three tiles of a Cree city. */
+export function claimCreeTraderTile(state: GameState, civ: Civ, unitType: string, q: number, r: number): boolean {
+  if (civ.civ !== 'cree' || unitType !== 'trader') return false;
+  const tile = getTile(state, q, r);
+  if (!tile || tile.owner !== undefined || tile.cityId !== undefined ||
+      state.cities.some((city) => city.q === q && city.r === r)) return false;
+  const nearestCity = state.cities
+    .filter((city) => city.owner === civ.id && hexDistance(city.q, city.r, q, r) <= 3)
+    .sort((a, b) => hexDistance(a.q, a.r, q, r) - hexDistance(b.q, b.r, q, r) || a.id - b.id)[0];
+  if (!nearestCity) return false;
+  tile.owner = civ.id;
+  tile.cityId = nearestCity.id;
+  return true;
+}
 
 /** Nîhithaw grants one Trader the first time a Cree civilization researches Pottery. */
 export function grantCreePotteryTrader(state: GameState, civ: Civ): boolean {

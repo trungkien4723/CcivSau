@@ -1,6 +1,9 @@
 import type { ContentPackId, GameState, ImprovementDef, RulesetId } from './types';
 
 export type ExpansionId = 'riseAndFall' | 'gatheringStorm';
+export const ALL_CONTENT_PACKS: ContentPackId[] = [
+  'vikings', 'mayaGranColombia', 'babylon', 'khmerIndonesia', 'byzantiumGaul', 'australia', 'vietnamKublai',
+];
 
 const RULESET_RANK: Record<RulesetId, number> = {
   base: 0,
@@ -28,9 +31,9 @@ export function rulesetIncludes(state: Pick<GameState, 'ruleset'>, required: Rul
   return RULESET_RANK[selected] >= RULESET_RANK[required];
 }
 
-/** Optional pack content is off in new games unless explicitly selected. */
-export function contentPackIncludes(state: Pick<GameState, 'enabledContentPacks'>, required: ContentPackId | undefined): boolean {
-  return !required || (state.enabledContentPacks ?? []).includes(required);
+/** Represented DLC content is always available; only ruleset mechanics are optional. */
+export function contentPackIncludes(_state: Pick<GameState, 'enabledContentPacks'>, required: ContentPackId | undefined): boolean {
+  return !required || ALL_CONTENT_PACKS.includes(required);
 }
 
 /** Resolves an improvement's unlock technology for the active ruleset. */

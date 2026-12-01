@@ -5,7 +5,7 @@ import { BELIEF_BY_ID } from './data/religions';
 import { WONDER_BY_ID } from './data/wonders';
 import { CITY_STATE_BY_ID, DIFFICULTY_BY_ID } from './data/cityStates';
 import { BUILDING_BY_ID } from './data/buildings';
-import { RESOURCE_BY_ID } from './data/terrain';
+import { RESOURCE_BY_ID, resourceImprovementForTile } from './data/terrain';
 import { DISTRICT_BY_ID } from './data/districts';
 import { getCiv, getTile, hasTech } from './map';
 import { effectiveEnvoyCount } from './governors';
@@ -20,7 +20,7 @@ const MOD_KEYS: NumericModKey[] = [
   'cityFood', 'cityProduction', 'cityGold', 'cityScience', 'cityCulture', 'cityFaith',
   'foodPct', 'productionPct', 'goldPct', 'sciencePct', 'culturePct', 'faithPct',
   'empireGold', 'empireScience', 'empireCulture', 'empireFaith',
-  'housing', 'amenities', 'amenityYieldBonusPct', 'combat', 'navalOceanAccess', 'vsDifferentReligion', 'pillageYieldPct', 'tradeRoutePlunderPct', 'seaTradeRoutePlunderPct', 'landFlankingBonusPct', 'navalFlankingBonusPct', 'tradeRouteYieldPct', 'rangedCombat', 'cityDefense', 'loyaltyIfGarrisoned', 'cityRangedCombat',
+  'housing', 'amenities', 'amenityYieldBonusPct', 'combat', 'navalOceanAccess', 'vsDifferentReligion', 'pillageYieldPct', 'tradeRoutePlunderPct', 'seaTradeRoutePlunderPct', 'landFlankingBonusPct', 'navalFlankingBonusPct', 'supportBonusPct', 'tradeRouteYieldPct', 'rangedCombat', 'cityDefense', 'loyaltyIfGarrisoned', 'cityRangedCombat',
   'unitProductionPct', 'militaryUnitProductionPct', 'rangedUnitProductionPct', 'navalRangedProductionPct', 'navalRaiderProductionPct', 'antiCavalryProductionPct', 'supportUnitProductionPct', 'settlerProductionPct', 'builderProductionPct',
   'districtProductionPct', 'wonderProductionPct', 'buildingProductionPct', 'projectProductionPct', 'districtProjectYieldPct',
   'tradeRoutes', 'tradeGold', 'tradeScience', 'tradeCulture', 'tradeFaith',
@@ -72,8 +72,14 @@ export function governmentUnitDefenseBonus(state: GameState, civ: Civ | undefine
 export function aztecLuxuryAttackBonus(state: GameState, civ: Civ): number {
   if (civ.civ !== 'aztec') return 0;
   const luxuries = new Set(state.tiles
-    .filter((tile) => tile.owner === civ.id && tile.improvement && !tile.improvementPillaged && tile.resource)
-    .filter((tile) => RESOURCE_BY_ID[tile.resource!]?.kind === 'luxury')
+    .filter((tile) => tile.owner === civ.id && tile.resource)
+    .filter((tile) => {
+      const resource = RESOURCE_BY_ID[tile.resource!];
+      return resource?.kind === 'luxury' &&
+        (!resource.revealTech || hasTech(civ, resource.revealTech)) &&
+        tile.improvement === resourceImprovementForTile(resource, tile) &&
+        !tile.improvementPillaged;
+    })
     .map((tile) => tile.resource!));
   return luxuries.size;
 }
@@ -82,7 +88,12 @@ export function civMods(state: GameState, civ: Civ): Mods {
   const mods: Mods = {};
   const def = CIV_BY_ID[civ.civ];
   addMods(mods, def?.mods);
-  if (civ.civ === 'england') {
+  if (civ.civ === 'arabia' && civ.leaderVariantId === 'saladinSultan') {
+    mods.landFlankingBonusPct = (mods.landFlankingBonusPct ?? 0) + 100;
+    mods.navalFlankingBonusPct = (mods.navalFlankingBonusPct ?? 0) + 100;
+    mods.supportBonusPct = (mods.supportBonusPct ?? 0) + 100;
+  }
+  if (civ.civ === 'england' && gameHasExpansion(state, 'gatheringStorm')) {
     mods.militaryEngineerCharges = (mods.militaryEngineerCharges ?? 0) + 2;
     mods.militaryEngineerProductionPct = (mods.militaryEngineerProductionPct ?? 0) + 100;
   }
@@ -94,6 +105,15 @@ export function civMods(state: GameState, civ: Civ): Mods {
   }
   if ((civ.flags['warlordsThroneProductionUntilTurn'] ?? 0) > state.turn) {
     mods.productionPct = (mods.productionPct ?? 0) + 20;
+  }
+  if ((civ.flags['bannockburnTurnsRemaining'] ?? 0) > 0) {
+    mods.productionPct = (mods.productionPct ?? 0) + 100;
+    mods.movement = (mods.movement ?? 0) + 2;
+  }
+  if (civ.civ === 'india' && civ.leaderVariantId === 'chandragupta' &&
+      (civ.flags['arthashastraTurnsRemaining'] ?? 0) > 0) {
+    mods.movement = (mods.movement ?? 0) + 2;
+    mods.combat = (mods.combat ?? 0) + 5;
   }
 
   if (civ.civ === 'persia' && civ.leader === 'Cyrus' && (civ.flags['cyrusSurpriseWarTurnsRemaining'] ?? 0) > 0) {

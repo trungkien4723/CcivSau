@@ -10,7 +10,7 @@ import { triggerBoost } from './boosts';
 import { addUnitExperience } from './experience';
 import { addEraScore } from './moments';
 import { effectiveEnvoyCount } from './governors';
-import { allianceAgreement } from './alliances';
+import { allianceAgreement, hasActiveAlliance } from './alliances';
 import { normalAgeDedicationApplies } from './dedications';
 import { addRelic } from './religion';
 import { receivesFounderBelief } from './beliefAccess';
@@ -113,12 +113,23 @@ export function canalPassageAllowed(from: Tile, to: Tile): boolean {
 export function embarkedDefenseStrength(state: GameState, unit: Unit): number {
   const civ = getCiv(state, unit.owner);
   const era = civ?.era ?? state.worldEra;
-  if (era === 'ancient') return 10;
-  if (era === 'classical' || era === 'medieval') return 15;
-  if (era === 'renaissance') return 30;
-  if (era === 'industrial') return 35;
-  if (era === 'modern') return 50;
-  return 55;
+  const maoriBonus = civ?.civ === 'maori' ? 5 : 0;
+  if (era === 'ancient') return 10 + maoriBonus;
+  if (era === 'classical' || era === 'medieval') return 15 + maoriBonus;
+  if (era === 'renaissance') return 30 + maoriBonus;
+  if (era === 'industrial') return 35 + maoriBonus;
+  if (era === 'modern') return 50 + maoriBonus;
+  return 55 + maoriBonus;
+}
+
+export function maoriToaAdjacencyPenalty(state: GameState, unit: Unit): number {
+  const tile = getTile(state, unit.q, unit.r);
+  if (!tile) return 0;
+  return state.units.some((other) => {
+    const otherTile = other.type === 'toa' && getCiv(state, other.owner)?.civ === 'maori'
+      ? getTile(state, other.q, other.r) : undefined;
+    return !!otherTile && other.owner !== unit.owner && tileDistance(tile, otherTile) === 1;
+  }) ? 5 : 0;
 }
 
 export function isLand(tile: Tile): boolean {
@@ -203,9 +214,26 @@ export function unitVisibleToCiv(state: GameState, unit: Unit, civId: number): b
   const civ = getCiv(state, civId);
   if (!civ) return true;
   if (!civ.visible[tileKey(unit.q, unit.r)]) return false;
+  const unitDef = UNIT_BY_ID[unit.type];
+  if (unitDef?.hiddenFromNonAdjacent || unitDef?.class === 'navalRaider') {
+    const detected = state.units.some((observer) => {
+      if (observer.owner !== civId || observer.hp <= 0) return false;
+      const observerDef = UNIT_BY_ID[observer.type];
+      const distance = hexDistance(observer.q, observer.r, unit.q, unit.r);
+      return distance <= 1 ||
+        (observerDef?.class === 'navalRaider' && distance <= (observerDef.sight ?? 1)) ||
+        (observerDef?.revealsStealthedUnits && distance <= (observerDef.sight ?? 1)) ||
+        (observerDef?.revealsUnitClass === unitDef.class && distance <= (observerDef.sight ?? 1));
+    });
+    if (!detected) return false;
+  }
   if (!unit.promotions.some((id) => PROMOTION_BY_ID[id]?.camouflage)) return true;
-  return state.units.some((observer) => observer.owner === civId && observer.hp > 0 &&
-    hexDistance(observer.q, observer.r, unit.q, unit.r) <= 1);
+  return state.units.some((observer) => {
+    if (observer.owner !== civId || observer.hp <= 0) return false;
+    const distance = hexDistance(observer.q, observer.r, unit.q, unit.r);
+    return distance <= 1 || (UNIT_BY_ID[observer.type]?.revealsStealthedUnits &&
+      distance <= (UNIT_BY_ID[observer.type]?.sight ?? 1));
+  });
 }
 
 export function getUnitDef(unit: Unit): UnitDef {
@@ -270,6 +298,7 @@ export function isEnemyUnit(state: GameState, unit: Unit, other: Unit): boolean 
 export function isTileInEnemyZoneOfControl(state: GameState, owner: number, tile: Tile, domain: Domain, movingUnit?: Unit): boolean {
   if ((domain === 'sea') !== isWater(tile)) return false;
   const unitProjectsControl = state.units.some((other) => {
+    if (movingUnit && UNIT_BY_ID[movingUnit.type]?.ignoresUnitZoneOfControl) return false;
     if (other.owner === owner || other.hp <= 0) return false;
     const def = UNIT_BY_ID[other.type];
     const movingReligious = movingUnit && UNIT_BY_ID[movingUnit.type]?.class === 'missionary';
@@ -285,7 +314,8 @@ export function isTileInEnemyZoneOfControl(state: GameState, owner: number, tile
       (def?.class === 'cavalry' && def.cavalryRole !== 'ranged');
     const navalClass = ['navalMelee', 'navalRanged', 'navalRaider'].includes(def?.class ?? '') &&
       !['submarine', 'nuclearSubmarine', 'uBoat'].includes(other.type);
-    const exertsControl = (def?.domain === 'land' && landMeleeClass) ||
+    const exertsControl = def?.exertsZoneOfControl === true ||
+      (def?.domain === 'land' && landMeleeClass) ||
       (def?.domain === 'sea' && navalClass) ||
       other.promotions.some((promotion) => PROMOTION_BY_ID[promotion]?.exertsZoneOfControl);
     if (!def || !exertsControl || def.domain !== domain) return false;
@@ -296,15 +326,19 @@ export function isTileInEnemyZoneOfControl(state: GameState, owner: number, tile
 
   // City Centers and active defensible districts exert ZOC into both domains,
   // including across rivers. This matters for both movement and siege rings.
-  const districtProjectsControl = state.cities.some((city) => city.owner !== owner && isAtWar(state, owner, city.owner) &&
+  const defensiveFeatureProjectsControl = state.cities.some((city) => city.owner !== owner && isAtWar(state, owner, city.owner) &&
     hexDistance(city.q, city.r, tile.q, tile.r) === 1) || state.tiles.some((source) => {
       const district = source.district;
       const type = district && String(DISTRICT_BY_ID[district.type]?.replaces ?? district.type);
-      return source.owner !== undefined && source.owner !== owner && isAtWar(state, owner, source.owner) &&
+      const hostileGreatWall = source.improvement === 'greatWall' && !source.improvementPillaged &&
+        source.owner !== undefined && source.owner !== owner && isAtWar(state, owner, source.owner) &&
+        tileDistance(source, tile) <= 1;
+      const hostileDefensiveDistrict = source.owner !== undefined && source.owner !== owner && isAtWar(state, owner, source.owner) &&
         !!district && district.complete && !district.pillaged &&
         (type === 'encampment' || type === 'oppidum') && tileDistance(source, tile) === 1;
+      return hostileGreatWall || hostileDefensiveDistrict;
     });
-  return districtProjectsControl;
+  return defensiveFeatureProjectsControl;
 }
 
 /** Whether a hostile combat unit controls this tile for the moving unit. */
@@ -315,7 +349,9 @@ export function isInEnemyZoneOfControl(state: GameState, unit: Unit, tile: Tile)
 }
 
 export function unitOccupiesTile(state: GameState, unit: Unit, tile: Tile): boolean {
-  const occupants = unitsAt(state, tile.q, tile.r).filter((other) => other.id !== unit.id);
+  const occupants = unitsAt(state, tile.q, tile.r).filter((other) => other.id !== unit.id &&
+    (UNIT_BY_ID[other.type]?.domain !== 'air' || other.airPatrolling) &&
+    (UNIT_BY_ID[other.type]?.domain !== 'air' || other.owner !== unit.owner));
   if (occupants.length === 0) return false;
   // Different civilizations cannot stack units. In particular, religious
   // units do not bypass this rule during war.
@@ -369,6 +405,7 @@ function canCrossForeignTerritory(state: GameState, unit: Unit, ownerId: number)
   const def = UNIT_BY_ID[unit.type];
   const ignoresBorders = def?.class === 'trader' || def?.class === 'missionary' || !!unit.ignoresClosedBorders;
   if (owner.isCityState && !relation?.war) {
+    if (visitor.civ === 'portugal') return true;
     const envoyCount = effectiveEnvoyCount(state, visitor.id, ownerId);
     const isSuzerain = envoyCount >= 3 && state.civs.every((other) =>
       other.isCityState || !other.alive || other.id === visitor.id || effectiveEnvoyCount(state, other.id, ownerId) < envoyCount);
@@ -385,8 +422,11 @@ export function canEnterTile(state: GameState, unit: Unit, tile: Tile, ignoreUni
   if (tile.owner !== unit.owner && tile.district?.complete && !tile.district.pillaged && districtType === 'encampment') return false;
   const def = UNIT_BY_ID[unit.type];
   if (!def) return false;
+  // Aircraft are based in Aerodromes; sorties use their separate air-operation
+  // actions and must never enter the ordinary map movement/pathfinding flow.
+  if (def.domain === 'air') return false;
   const ownerCiv = getCiv(state, unit.owner);
-  const hasOceanTech = ownerCiv && hasTech(ownerCiv, ownerCiv.civ === 'norway' ? 'shipbuilding' : 'cartography');
+  const hasOceanTech = ownerCiv && (ownerCiv.civ === 'maori' || hasTech(ownerCiv, ownerCiv.civ === 'norway' ? 'shipbuilding' : 'cartography'));
   const canSailOcean = !!hasOceanTech || !!ownerCiv && (ownerCiv.bonusMods.navalOceanAccess ?? 0) > 0;
   if (def.domain === 'sea') {
     if (!isNavigableWater(tile, state)) return false;
@@ -399,7 +439,7 @@ export function canEnterTile(state: GameState, unit: Unit, tile: Tile, ignoreUni
       const canEmbark = !!ownerCiv && (
         hasTech(ownerCiv, 'shipbuilding') ||
         (unitClass === 'builder' && hasTech(ownerCiv, 'sailing')) ||
-        (unitClass === 'trader' && hasTech(ownerCiv, 'celestialNavigation'))
+        (unitClass === 'trader' && (hasTech(ownerCiv, 'celestialNavigation') || ownerCiv?.civ === 'portugal'))
       );
       if (!alreadyEmbarked && !canEmbark) return false;
       if (tile.terrain === 'ocean' && !hasOceanTech) return false;
@@ -430,6 +470,11 @@ export function canEnterTile(state: GameState, unit: Unit, tile: Tile, ignoreUni
 export function embarkConsumesAllMovement(state: GameState, unit: Unit, from: Tile, to: Tile): boolean {
   if (isWater(from) || !isWater(to) || UNIT_BY_ID[unit.type]?.domain !== 'land' ||
     getCiv(state, unit.owner)?.civ === 'norway') return false;
+  // Gitarja's religious units pay no movement to embark. `tileMovementCost`
+  // already removes the extra transition cost; this helper handles the
+  // separate default rule that would otherwise consume all remaining moves.
+  if (getCiv(state, unit.owner)?.civ === 'indonesia' && UNIT_BY_ID[unit.type]?.class === 'missionary') return false;
+  if (getCiv(state, unit.owner)?.civ === 'phoenicia' && UNIT_BY_ID[unit.type]?.class === 'settler') return false;
   if ([from, to].some((tile) => tile.owner === unit.owner && tile.district?.type === 'royalDockyard' &&
     tile.district.complete && !tile.district.pillaged)) return false;
   const fromCity = cityAt(state, from.q, from.r)?.owner === unit.owner;
@@ -489,13 +534,17 @@ export function tileMovementCost(
   const toWaterDomain = naval ? isNavigableWater(to, state) : isWater(to);
   if (naval && !canalPassageAllowed(from, to)) return 999;
   if (fromWaterDomain !== toWaterDomain) {
+    const IndonesianReligiousUnit = civ?.civ === 'indonesia' && def.class === 'missionary';
+    const PhoenicianSettler = civ?.civ === 'phoenicia' && def.class === 'settler';
     const hasActiveRoyalDockyard = (tile: Tile) => tile.owner === unit.owner &&
       tile.district?.type === 'royalDockyard' && tile.district.complete && !tile.district.pillaged;
     const royalDockyardTransition = hasActiveRoyalDockyard(from) || hasActiveRoyalDockyard(to);
     if (opts.amphibiousAttack) cost = 1;
+    else if (IndonesianReligiousUnit || PhoenicianSettler) cost = 1;
     else if (civ?.civ === 'norway') cost = toWaterDomain ? 1 : cost;
     else if (royalDockyardTransition) cost = toWaterDomain ? 1 : cost;
     else if (toWaterDomain) cost = 1; // Embarking spends all remaining MP when the move is applied.
+    else if (def.ignoresDisembarkMovementPenalty) cost = 1;
     else cost += 1; // Disembarking has an additional movement cost.
   }
   else if (toWaterDomain) cost = 1;
@@ -846,7 +895,7 @@ export function computeVisibility(state: GameState, civId: number): void {
   }
 }
 
-/** Military Alliances of Level 2 or higher share each member's explored and currently visible map. */
+/** Military Alliances of Level 2+ share vision normally; Poundmaker shares it through every active Alliance type. */
 export function shareAllianceVisibility(state: GameState): void {
   for (let i = 0; i < state.civs.length; i++) {
     const a = state.civs[i];
@@ -855,8 +904,9 @@ export function shareAllianceVisibility(state: GameState): void {
       const b = state.civs[j];
       const relation = a.diplomacy[b.id];
       const militaryAlliance = allianceAgreement(relation, 'military');
-      if (!b.alive || b.isCityState || !militaryAlliance ||
-          militaryAlliance.turns <= 0 || militaryAlliance.level < 2) continue;
+      const creeAlliance = (a.civ === 'cree' || b.civ === 'cree') && hasActiveAlliance(relation);
+      const standardSharedVision = !!militaryAlliance && militaryAlliance.turns > 0 && militaryAlliance.level >= 2;
+      if (!b.alive || b.isCityState || !(creeAlliance || standardSharedVision)) continue;
       a.visible = { ...a.visible, ...b.visible };
       b.visible = { ...b.visible, ...a.visible };
       a.explored = { ...a.explored, ...b.explored };

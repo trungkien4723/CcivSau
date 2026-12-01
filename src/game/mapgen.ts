@@ -18,10 +18,20 @@ export interface MapGenOptions {
   ruleset: RulesetId;
   enabledContentPacks?: ContentPackId[];
   startCount: number;
+  /** Major-civilization ids in the same order as the first start positions. */
+  majorCivIds?: string[];
   /** Start-bias terrain preferences for major civilizations, in start order. */
   startBiases?: Terrain[][];
   /** Whether each major civilization has a Hills start bias, in start order. */
   startBiasHills?: boolean[];
+  /** Whether each major civilization has a River start bias, in start order. */
+  startBiasRivers?: boolean[];
+  /** Whether each major civilization has a Mountain start bias, in start order. */
+  startBiasMountains?: boolean[];
+  /** Resource preferences used as lower-priority start biases, in start order. */
+  startBiasResources?: string[][];
+  /** Feature preferences used as lower-priority start biases, in start order. */
+  startBiasFeatures?: Feature[][];
   naturalWonderCount?: number;
 }
 
@@ -43,8 +53,8 @@ function isWaterT(t: Terrain): boolean {
   return t === 'coast' || t === 'ocean' || t === 'lake';
 }
 
-function startBiasScore(tile: Tile, biases: Terrain[], hillsBias: boolean, map: Map<string, Tile>): number {
-  if (!biases.length && !hillsBias) return 0;
+function startBiasScore(tile: Tile, biases: Terrain[], hillsBias: boolean, riversBias: boolean, mountainsBias: boolean, resourceBiases: string[], featureBiases: Feature[], map: Map<string, Tile>): number {
+  if (!biases.length && !hillsBias && !riversBias && !mountainsBias && !resourceBiases.length && !featureBiases.length) return 0;
   const nearby: { tile: Tile; distance: number }[] = [{ tile, distance: 0 }];
   for (const first of neighborsOf(map, tile)) {
     nearby.push({ tile: first, distance: 1 });
@@ -64,6 +74,30 @@ function startBiasScore(tile: Tile, biases: Terrain[], hillsBias: boolean, map: 
     if (distance === 0) score += 12;
     else if (distance === 1) score += 8;
     else if (distance === 2) score += 3;
+  }
+  if (riversBias) {
+    const distance = Math.min(...nearby.filter((entry) => entry.tile.river || (entry.tile.riverEdges ?? 0) !== 0).map((entry) => entry.distance), Infinity);
+    if (distance === 0) score += 12;
+    else if (distance === 1) score += 8;
+    else if (distance === 2) score += 3;
+  }
+  if (mountainsBias) {
+    const distance = Math.min(...nearby.filter((entry) => entry.tile.terrain === 'mountain').map((entry) => entry.distance), Infinity);
+    if (distance === 0) score += 12;
+    else if (distance === 1) score += 8;
+    else if (distance === 2) score += 3;
+  }
+  for (const resource of resourceBiases) {
+    const distance = Math.min(...nearby.filter((entry) => entry.tile.resource === resource).map((entry) => entry.distance), Infinity);
+    if (distance === 0) score += 5;
+    else if (distance === 1) score += 3;
+    else if (distance === 2) score += 1;
+  }
+  for (const feature of featureBiases) {
+    const distance = Math.min(...nearby.filter((entry) => entry.tile.feature === feature).map((entry) => entry.distance), Infinity);
+    if (distance === 0) score += 5;
+    else if (distance === 1) score += 3;
+    else if (distance === 2) score += 1;
   }
   return score;
 }
@@ -443,6 +477,10 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
   while (starts.length < startCount) {
     const biases = opts.startBiases?.[starts.length] ?? [];
     const hillsBias = opts.startBiasHills?.[starts.length] ?? false;
+    const riversBias = opts.startBiasRivers?.[starts.length] ?? false;
+    const mountainsBias = opts.startBiasMountains?.[starts.length] ?? false;
+    const resourceBiases = opts.startBiasResources?.[starts.length] ?? [];
+    const featureBiases = opts.startBiasFeatures?.[starts.length] ?? [];
     let selected: StartPosition | undefined;
     while (minDist >= 3 && !selected) {
       const candidates = sortedStarts.flatMap(([key, baseScore]) => {
@@ -450,7 +488,7 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
         if (starts.some((start) => mapDistance(start, { q, r }) < minDist)) return [];
         const tile = map.get(key);
         if (!tile) return [];
-        return [{ q, r, score: baseScore + startBiasScore(tile, biases, hillsBias, map) }];
+        return [{ q, r, score: baseScore + startBiasScore(tile, biases, hillsBias, riversBias, mountainsBias, resourceBiases, featureBiases, map) }];
       });
       candidates.sort((a, b) => b.score - a.score);
       if (candidates.length) selected = { q: candidates[0].q, r: candidates[0].r };
@@ -548,6 +586,24 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
     if (t.goodyHut || t.barbCamp) continue;
     t.barbCamp = true;
     camps++;
+  }
+
+  // Antiquity Sites are seeded as historical map records and remain hidden
+  // until Natural History. Their source civilization is the nearest original
+  // major start; this is an approximation of Civ VI's world-history events.
+  if (opts.majorCivIds?.length) {
+    const siteCount = Math.min(Math.max(4, Math.floor(opts.startCount * 1.35)), Math.floor(tiles.length / 18));
+    const siteTiles = rng.shuffle(tiles.filter((tile) => !isWaterT(tile.terrain) && tile.terrain !== 'mountain' &&
+      !tile.naturalWonder && !tile.goodyHut && !tile.barbCamp && tile.elevation > landThreshold + 0.06 &&
+      mapDistance(tile, starts[0] ?? { q: 0, r: 0 }) >= 2));
+    const eras = ['ancient', 'classical', 'medieval', 'renaissance'] as const;
+    for (const tile of siteTiles.slice(0, siteCount)) {
+      const closest = starts.slice(0, opts.majorCivIds.length).reduce((best, start, index) => {
+        const distance = mapDistance(tile, start);
+        return distance < best.distance ? { distance, index } : best;
+      }, { distance: Infinity, index: 0 });
+      tile.antiquitySite = { era: rng.pick([...eras]), originCivId: closest.index };
+    }
   }
 
   // The procedural map has no Civ VI coastline script, so designate vulnerable

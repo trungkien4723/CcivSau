@@ -12,6 +12,7 @@ import { meetVisibleCivs } from './diplomacy';
 import { addBuildingToCity, claimInitialCityTiles } from './cities';
 import { gameSpeedCostMultiplier, gameSpeedTurnLimit, normalizeGameSpeed } from './speed';
 import { initializeBarbarianOutposts } from './ai';
+import { ALL_CONTENT_PACKS } from './ruleset';
 import { countClimateFeatures } from './climate';
 
 function emptyGreatPeoplePoints(): Record<GreatPersonClass, number> {
@@ -26,13 +27,16 @@ function makeCiv(
   isHuman: boolean,
   isCityState: boolean,
   csType?: Civ['cityStateType'],
+  leaderVariantId?: string,
 ): Civ {
   const def = CIV_BY_ID[civId];
+  const leaderVariant = def?.alternateLeaders?.find((entry) => entry.id === leaderVariantId);
   const cs = CITY_STATE_BY_ID[civId];
   return {
     id,
     civ: civId,
-    leader: def?.leader ?? cs?.name ?? civId,
+    leader: leaderVariant?.leader ?? def?.leader ?? cs?.name ?? civId,
+    leaderVariantId: leaderVariant?.id,
     color: def?.color ?? cs?.color ?? '#888888',
     color2: def?.color2 ?? '#ffffff',
     isHuman,
@@ -42,7 +46,7 @@ function makeCiv(
     alive: true,
     gold: isCityState ? 50 : 10,
     faith: 0,
-    techs: [],
+    techs: civId === 'maori' ? ['sailing', 'shipbuilding'] : [],
     futureTechCompletions: 0,
     civics: [],
     futureCivicCompletions: 0,
@@ -59,7 +63,8 @@ function makeCiv(
     civicProgress: 0,
     cultureOverflow: 0,
     civicProgressMap: {},
-    boosts: {},
+    // Phoenician Writing Eureka is present from turn one, as in Gathering Storm.
+    boosts: civId === 'phoenicia' ? { writing: true } : {},
     inspirations: {},
     era: 'ancient',
     eraScore: 0,
@@ -174,8 +179,18 @@ function makeCity(
 
 function startingUnits(state: GameState, civ: Civ, q: number, r: number, difficultyId: string, reservedStarts: ReadonlySet<string>): void {
   const diff = DIFFICULTY_BY_ID[difficultyId] ?? DIFFICULTY_BY_ID['prince'];
-  spawnUnit(state, civ.id, 'settler', q, r);
+  const kupeOceanStart = civ.civ === 'maori'
+    ? state.tiles.filter((tile) => tile.terrain === 'ocean' &&
+      state.tiles.some((land) => land.terrain !== 'ocean' && land.terrain !== 'coast' &&
+        hexDistance(tile.q, tile.r, land.q, land.r) <= 2))
+      .sort((a, b) => hexDistance(a.q, a.r, q, r) - hexDistance(b.q, b.r, q, r))[0]
+    : undefined;
+  spawnUnit(state, civ.id, 'settler', kupeOceanStart?.q ?? q, kupeOceanStart?.r ?? r);
   const warriorCount = civ.isHuman ? 1 : diff.aiStartingWarriors;
+  // Civ VI replaces the free starting Warrior for these two civilizations.
+  // Other early unique melee units (for example Babylon's Sabum Kibittum)
+  // are separate buildable units and do not replace the starting Warrior.
+  const startingWarrior = civ.civ === 'aztec' ? 'eagleWarrior' : civ.civ === 'gaul' ? 'gaesatae' : 'warrior';
   const available = (tile: Tile) => isLand(tile) && !isImpassable(tile) &&
     !reservedStarts.has(tileKey(tile.q, tile.r)) &&
     !state.units.some((unit) => unit.q === tile.q && unit.r === tile.r);
@@ -183,7 +198,7 @@ function startingUnits(state: GameState, civ: Civ, q: number, r: number, difficu
   for (let i = 0; i < warriorCount; i++) {
     const target = (start && tileNeighbors(state, start).find(available)) ??
       state.tiles.filter(available).sort((a, b) => hexDistance(q, r, a.q, a.r) - hexDistance(q, r, b.q, b.r))[0];
-    if (target) spawnUnit(state, civ.id, 'warrior', target.q, target.r);
+    if (target) spawnUnit(state, civ.id, startingWarrior, target.q, target.r);
   }
   if (civ.isHuman) {
     civ.gold += 20;
@@ -197,7 +212,7 @@ export function createGame(options: NewGameOptions = {}): GameState {
   const difficulty = options.difficulty ?? 'prince';
   const gameSpeed = normalizeGameSpeed(options.gameSpeed ?? 'standard');
   const ruleset = options.ruleset ?? 'base';
-  const enabledContentPacks = [...new Set(options.enabledContentPacks ?? [])];
+  const enabledContentPacks = [...ALL_CONTENT_PACKS];
   const cityStatePool = cityStatesForGame(ruleset, enabledContentPacks);
   const cityStateCount = Math.max(0, Math.min(cityStatePool.length, options.cityStateCount ?? 12));
   const mapType = options.mapType ?? 'continents';
@@ -207,6 +222,11 @@ export function createGame(options: NewGameOptions = {}): GameState {
   const aiCivIds = rng.shuffle(CIVS.filter((c) => c.id !== humanCivId).map((c) => c.id)).slice(0, civCount - 1);
   const majorStartBiases = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBias ?? []);
   const majorStartBiasHills = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasHills ?? false);
+  const majorStartBiasRivers = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasRivers ?? false);
+  const majorStartBiasMountains = [humanCivId, ...aiCivIds].map((civId, index) =>
+    CIV_BY_ID[civId]?.startBiasMountains ?? (index === 0 && civId === 'america' && options.humanLeaderVariantId === 'teddyBullMoose'));
+  const majorStartBiasResources = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasResources ?? []);
+  const majorStartBiasFeatures = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasFeatures ?? []);
   const turnLimit = options.turnLimit ?? gameSpeedTurnLimit(gameSpeed);
 
   const mapResult = generateMap({
@@ -217,8 +237,13 @@ export function createGame(options: NewGameOptions = {}): GameState {
     ruleset,
     enabledContentPacks,
     startCount: civCount + cityStateCount,
+    majorCivIds: [humanCivId, ...aiCivIds],
     startBiases: majorStartBiases,
     startBiasHills: majorStartBiasHills,
+    startBiasRivers: majorStartBiasRivers,
+    startBiasMountains: majorStartBiasMountains,
+    startBiasResources: majorStartBiasResources,
+    startBiasFeatures: majorStartBiasFeatures,
     naturalWonderCount: options.naturalWonderCount,
   });
 
@@ -242,6 +267,7 @@ export function createGame(options: NewGameOptions = {}): GameState {
     civs: [],
     religions: [],
     greatWorks: [],
+    luxuryResourceDeals: [],
     notifications: [],
     nextUnitId: 1,
     nextCityId: 1,
@@ -266,12 +292,16 @@ export function createGame(options: NewGameOptions = {}): GameState {
   state.climateRemovableFeatureTotal = countClimateFeatures(state);
   state.climateFeaturesCleared = 0;
 
-  const human = makeCiv(0, humanCivId, true, false);
+  const human = makeCiv(0, humanCivId, true, false, undefined,
+    CIV_BY_ID[humanCivId]?.alternateLeaders?.some((leader) => leader.id === options.humanLeaderVariantId)
+      ? options.humanLeaderVariantId : undefined);
   state.civs.push(human);
   state.humanCiv = human.id;
 
   for (const civId of aiCivIds) {
-    state.civs.push(makeCiv(state.civs.length, civId, false, false));
+    const alternateLeaders = CIV_BY_ID[civId]?.alternateLeaders ?? [];
+    const leaderVariantId = alternateLeaders.length && rng.chance(0.5) ? rng.pick(alternateLeaders).id : undefined;
+    state.civs.push(makeCiv(state.civs.length, civId, false, false, undefined, leaderVariantId));
   }
   const matchCityStatePool = cityStatesForMatch(ruleset, enabledContentPacks, new Set([humanCivId, ...aiCivIds]));
   const csIds = rng.shuffle(matchCityStatePool.map((c) => c.id)).slice(0, Math.min(cityStateCount, matchCityStatePool.length));

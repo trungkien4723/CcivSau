@@ -20,6 +20,7 @@ import { domesticTourists, visitingTouristsFrom } from './victory';
 import { goldenAgeDedicationApplies, normalAgeDedicationApplies } from './dedications';
 import { addEraScore } from './moments';
 import { gameHasExpansion } from './ruleset';
+import { claimCreeTraderTile } from './cree';
 
 const TRADE_ROUTE_ERA_EXTENSION: Record<GameState['worldEra'], number> = {
   ancient: 0, classical: 0, medieval: 10, renaissance: 10, industrial: 20,
@@ -69,7 +70,20 @@ function estimatedRouteTurnsLeft(state: GameState, route: TradeRoute): number {
 export function tradeRouteCapacity(state: GameState, civ: Civ): number {
   const mods = civMods(state, civ);
   let cap = (hasCivic(civ, 'foreignTrade') ? 1 : 0) + (mods.tradeRoutes ?? 0);
+  if (civ.civ === 'persia' && hasCivic(civ, 'politicalPhilosophy')) cap += 1;
+  // Sahel Merchants permanently adds one route slot per Golden/Heroic Age entered.
+  if (civ.civ === 'mali' && civ.leaderVariantId !== 'sundiataKeita') cap += civ.goldenAgesEntered ?? 0;
   if (civ.civ === 'cree' && hasTech(civ, 'pottery')) cap += 1;
+  // Porta do Cerco permanently grants capacity when a major civilization is met;
+  // eliminating that civilization does not undo the first-contact reward.
+  if (civ.civ === 'portugal') cap += state.civs.filter((other) => !other.isCityState && other.id !== civ.id && civ.diplomacy[other.id]?.met).length;
+  if (civ.civ === 'phoenicia' && civ.leader === 'Dido') {
+    cap += state.tiles.filter((tile) => tile.owner === civ.id && tile.district?.complete && !tile.district.pillaged &&
+      tile.district.type === 'governmentPlaza').length;
+    const governmentBuildings = new Set(state.cities.filter((city) => city.owner === civ.id)
+      .flatMap((city) => cityBuildings(state, city)).filter((id) => BUILDING_BY_ID[id]?.governmentBuildingTier));
+    cap += governmentBuildings.size;
+  }
   // Merchant Republic grants +2 capacity in Standard Rules only; the
   // expansion rulesets replace that bonus with the Governor legacy effect.
   if (!gameHasExpansion(state, 'riseAndFall') && hasActiveGovernment(civ, 'merchantRepublic')) cap += 2;
@@ -102,7 +116,7 @@ export function activeTradeRoutes(state: GameState, civ: Civ): number {
   return civ.tradeRoutes.length;
 }
 
-function tradeRoutePath(state: GameState, civ: Civ, from: City, to: City): Tile[] | null {
+function tradeRoutePath(state: GameState, civ: Civ, from: City, to: City, requireWater = false): Tile[] | null {
   const startTile = getTile(state, from.q, from.r);
   if (!startTile) return null;
   const trader: Unit = {
@@ -111,8 +125,9 @@ function tradeRoutePath(state: GameState, civ: Civ, from: City, to: City): Tile[
     hasAttacked: false, xp: 0, level: 1, promotions: [],
   };
   type Domain = 'land' | 'water';
-  type Node = { key: string; tile: Tile; domain: Domain; steps: number; cost: number };
-  const nodeKey = (tile: Tile, domain: Domain, steps: number) => `${tile.q},${tile.r}|${domain}|${steps}`;
+  type Node = { key: string; tile: Tile; domain: Domain; steps: number; hasWater: boolean; cost: number };
+  const nodeKey = (tile: Tile, domain: Domain, steps: number, hasWater: boolean) =>
+    `${tile.q},${tile.r}|${domain}|${steps}|${hasWater ? 1 : 0}`;
   const heap: Node[] = [];
   const push = (node: Node) => {
     let index = heap.push(node) - 1;
@@ -145,7 +160,11 @@ function tradeRoutePath(state: GameState, civ: Civ, from: City, to: City): Tile[
   };
 
   const startDomain: Domain = tradeRouteWater(startTile) ? 'water' : 'land';
-  const start: Node = { key: nodeKey(startTile, startDomain, 0), tile: startTile, domain: startDomain, steps: 0, cost: 0 };
+  const startHasWater = requireWater && tradeRouteWater(startTile);
+  const start: Node = {
+    key: nodeKey(startTile, startDomain, 0, startHasWater), tile: startTile,
+    domain: startDomain, steps: 0, hasWater: startHasWater, cost: 0,
+  };
   const distance = new Map<string, number>([[start.key, 0]]);
   const previous = new Map<string, string>();
   const nodes = new Map<string, Node>([[start.key, start]]);
@@ -155,7 +174,7 @@ function tradeRoutePath(state: GameState, civ: Civ, from: City, to: City): Tile[
   while (heap.length) {
     const current = pop()!;
     if (current.cost !== distance.get(current.key)) continue;
-    if (current.tile.q === to.q && current.tile.r === to.r) {
+    if (current.tile.q === to.q && current.tile.r === to.r && (!requireWater || current.hasWater)) {
       destinationKey = current.key;
       break;
     }
@@ -165,20 +184,21 @@ function tradeRoutePath(state: GameState, civ: Civ, from: City, to: City): Tile[
           nextTile.district?.type === 'canal' || nextTile.wonder === 'panamaCanal') &&
           !canalPassageAllowed(current.tile, nextTile)) continue;
       const nextDomain: Domain = tradeRouteWater(nextTile) ? 'water' : 'land';
+      const hasWater = current.hasWater || (requireWater && nextDomain === 'water');
       const changedDomain = current.domain !== nextDomain;
       if (changedDomain) {
         if (!tradeRoutePort(state, current.tile) && !tradeRoutePort(state, nextTile)) continue;
       }
       let steps = (changedDomain ? 0 : current.steps) + 1;
-      const limit = nextDomain === 'water' ? 30 : 15;
+      const limit = nextDomain === 'water' && civ.civ === 'portugal' ? 45 : nextDomain === 'water' ? 30 : 15;
       if (steps > limit) continue;
       const city = state.cities.find((candidate) => candidate.q === nextTile.q && candidate.r === nextTile.r);
       if (city?.tradingPostOwners?.includes(civ.id)) steps = 0;
       const movementCost = tileMovementCost(state, trader, current.tile, nextTile);
       if (movementCost >= 999) continue;
       const next: Node = {
-        key: nodeKey(nextTile, nextDomain, steps), tile: nextTile, domain: nextDomain,
-        steps, cost: current.cost + movementCost,
+        key: nodeKey(nextTile, nextDomain, steps, hasWater), tile: nextTile, domain: nextDomain,
+        steps, hasWater, cost: current.cost + movementCost,
       };
       if (next.cost >= (distance.get(next.key) ?? Infinity)) continue;
       distance.set(next.key, next.cost);
@@ -206,10 +226,6 @@ function tradeRoutePort(state: GameState, tile: Tile): boolean {
     tile.wonder === 'panamaCanal';
 }
 
-function tradeRouteIsInRange(state: GameState, civ: Civ, from: City, to: City): boolean {
-  return tradeRoutePath(state, civ, from, to) !== null;
-}
-
 /** Rome connects a newly founded or conquered city to its Capital when in route range. */
 export function connectRomanCityToCapital(state: GameState, civ: Civ, city: City): void {
   if (civ.civ !== 'rome') return;
@@ -222,9 +238,12 @@ export function connectRomanCityToCapital(state: GameState, civ: Civ, city: City
 
 export function tradeRouteTargets(state: GameState, civ: Civ, fromCity: City): City[] {
   const out: City[] = [];
+  const portugalCoastalOrigin = civ.civ === 'portugal' && state.tiles.some((tile) => tile.q === fromCity.q && tile.r === fromCity.r &&
+    (tile.terrain === 'coast' || tile.terrain === 'lake' || tileNeighbors(state, tile).some((neighbor) => ['coast', 'lake'].includes(neighbor.terrain))));
   for (const city of state.cities) {
     if (city.id === fromCity.id) continue;
-    if (!tradeRouteIsInRange(state, civ, fromCity, city)) continue;
+    const path = tradeRoutePath(state, civ, fromCity, city, civ.civ === 'portugal' && city.owner !== civ.id);
+    if (!path) continue;
     if (civ.tradeRoutes.some((route) => route.toCity === city.id)) continue;
     if (city.owner === civ.id) {
       out.push(city);
@@ -234,6 +253,13 @@ export function tradeRouteTargets(state: GameState, civ: Civ, fromCity: City): C
     if (!other || !other.alive) continue;
     if (civ.diplomacy[city.owner]?.war) continue;
     if (!civ.diplomacy[city.owner]?.met) continue;
+    if (civ.civ === 'portugal') {
+      const coastalDestination = state.tiles.some((tile) => tile.q === city.q && tile.r === city.r &&
+        (tile.terrain === 'coast' || tile.terrain === 'lake' || tileNeighbors(state, tile).some((neighbor) => ['coast', 'lake'].includes(neighbor.terrain))));
+      const hasHarbor = state.tiles.some((tile) => tile.cityId === city.id && tile.district?.complete && !tile.district.pillaged &&
+        (tile.district.type === 'harbor' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'harbor'));
+      if (!portugalCoastalOrigin || !(coastalDestination || hasHarbor)) continue;
+    }
     out.push(city);
   }
   return out;
@@ -250,10 +276,6 @@ export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: 
   const toTile = getTile(state, toCity.q, toCity.r);
   const intercontinental = fromTile?.continent !== undefined && toTile?.continent !== undefined &&
     fromTile.continent !== toTile.continent;
-  if (civ.civ === 'cree') {
-    y.food += state.tiles.filter((tile) => tile.cityId === toCity.id && !tile.improvementPillaged &&
-      (tile.improvement === 'camp' || tile.improvement === 'pasture')).length;
-  }
   if (state.civs.some((cityState) => cityState.isCityState && cityState.civ === 'hunza'
     && hasSuzerainBonus(state, civ.id, cityState.id))) {
     const pathLength = routePath?.length ? routePath.length - 1 : hexDistance(fromCity.q, fromCity.r, toCity.q, toCity.r);
@@ -298,6 +320,12 @@ export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: 
         RESOURCE_BY_ID[tile.resource ?? '']?.kind === 'luxury').length;
       y.gold += originWonder.foreignTradeRouteLuxuryGold * destinationLuxuries;
     }
+    if (civ.civ === 'portugal') {
+      const feitoriasInDestination = state.tiles.filter((tile) => tile.cityId === toCity.id &&
+        tile.improvement === 'feitoria' && !tile.improvementPillaged).length;
+      y.gold += feitoriasInDestination * 4;
+      y.production += feitoriasInDestination;
+    }
     for (const [type] of activeAllianceAgreements(civ.diplomacy[toCity.owner])) {
       if (type === 'research') y.science += 2;
       if (type === 'cultural') y.culture += 2;
@@ -315,12 +343,12 @@ export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: 
         !!tile.improvement && !tile.improvementPillaged &&
         ['luxury', 'strategic'].includes(RESOURCE_BY_ID[tile.resource ?? '']?.kind ?? '')).length;
     }
-    if (civ.civ === 'egypt' && civ.leader === 'Cleopatra') y.gold += 4;
+    if (civ.civ === 'egypt' && !civ.leaderVariantId) y.gold += 4;
     const destinationOwner = getCiv(state, toCity.owner);
     if (destinationOwner && !destinationOwner.isCityState && destinationOwner.alive &&
       visitingTouristsFrom(state, civ, destinationOwner) > domesticTourists(destinationOwner)) y.gold += 4;
     if (destinationOwner?.isCityState && civ.policies.includes('raj')) y.gold += 2;
-    if (destinationOwner?.civ === 'egypt' && destinationOwner.leader === 'Cleopatra') y.food += 2;
+    if (destinationOwner?.civ === 'egypt' && !destinationOwner.leaderVariantId) y.food += 2;
     const alliedDestination = destinationOwner && hasActiveAlliance(civ.diplomacy[destinationOwner.id]);
     const suzerainedCityStateDestination = destinationOwner?.isCityState && getSuzerain(state, destinationOwner.id) === civ.id;
     if (hasGovernmentEffect(civ, 'democracy') && (alliedDestination || suzerainedCityStateDestination)) {
@@ -335,6 +363,12 @@ export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: 
       y.science += Math.floor(Math.max(0, destinationOwner.techs.length - civ.techs.length) / 3);
       y.culture += Math.floor(Math.max(0, destinationOwner.civics.length - civ.civics.length) / 3);
     }
+  }
+  if (civ.civ === 'cree') {
+    // Add after the domestic/foreign baseline is assigned so domestic routes
+    // retain Poundmaker's Food bonus instead of having it overwritten.
+    y.food += state.tiles.filter((tile) => tile.cityId === toCity.id && !tile.improvementPillaged &&
+      (tile.improvement === 'camp' || tile.improvement === 'pasture')).length;
   }
   if (civ.civ === 'spain') {
     const multiplier = intercontinental ? 3 : 1;
@@ -361,6 +395,12 @@ export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: 
   y.science += routeMods.tradeScience ?? 0;
   y.culture += routeMods.tradeCulture ?? 0;
   y.faith += routeMods.tradeFaith ?? 0;
+  if (civ.civ === 'ethiopia' && !domestic) {
+    y.faith += state.tiles.filter((tile) => tile.cityId === fromCity.id && tile.owner === civ.id && !!tile.resource).length * 0.5;
+  }
+  if (civ.civ === 'mali' && civ.leaderVariantId !== 'sundiataKeita' && !domestic) {
+    y.gold += state.tiles.filter((tile) => tile.cityId === fromCity.id && tile.terrain === 'desert' && !tile.hills).length;
+  }
   const districts = new Set<string>(state.tiles
     .filter((tile) => tile.cityId === toCity.id && tile.district?.complete && !tile.district.pillaged)
     .map((tile) => DISTRICT_BY_ID[tile.district!.type]?.replaces ?? tile.district!.type));
@@ -372,6 +412,10 @@ export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: 
     if (districts.has('governmentPlaza')) y.gold += 2;
     if (districts.has('campus')) y.science += 1;
     if (districts.has('holySite')) y.faith += 1;
+    const destinationOwner = getCiv(state, toCity.owner);
+    if (destinationOwner?.civ === 'brazil' && (districts.has('entertainmentComplex') || districts.has('waterPark'))) y.food += 1;
+    if (destinationOwner?.civ === 'byzantium' && state.tiles.some((tile) => tile.cityId === toCity.id &&
+        tile.district?.type === 'hippodrome' && tile.district.complete && !tile.district.pillaged)) y.food += 1;
     y.culture += countDistricts('theaterSquare', 'diplomaticQuarter');
     y.gold += countDistricts('commercialHub', 'harbor') * 3;
     if (goldenAgeDedicationApplies(civ, 'reformCoinage')) {
@@ -437,6 +481,9 @@ export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: 
     const multiplier = Math.max(0, 1 + routeYieldPct / 100);
     for (const key of Object.keys(y) as Array<keyof typeof y>) y[key] *= multiplier;
   }
+  if (civ.civ === 'portugal' && !domestic) {
+    for (const key of Object.keys(y) as Array<keyof typeof y>) y[key] *= 1.5;
+  }
   return { yields: y, turns: 30, domestic };
 }
 
@@ -486,7 +533,7 @@ export function establishTradeRoute(
     });
     toCity = targets[0];
   }
-  const tiles = tradeRoutePath(state, civ, fromCity, toCity);
+  const tiles = tradeRoutePath(state, civ, fromCity, toCity, civ.civ === 'portugal' && toCity.owner !== owner);
   if (!tiles) return { ok: false, reason: 'No valid path exists for this Trade Route.' };
   const routePath = tiles.map(({ q, r }) => ({ q, r }));
   const calc = routeYields(state, civ, fromCity, toCity, routePath);
@@ -551,6 +598,7 @@ export function processTradeRoutes(state: GameState): void {
         trader.q = step.q;
         trader.r = step.r;
         trader.moves = 0;
+        claimCreeTraderTile(state, civ, trader.type, step.q, step.r);
         const tile = getTile(state, step.q, step.r);
         if (tile) layRoadForCiv(state, tile, civ);
       } else {

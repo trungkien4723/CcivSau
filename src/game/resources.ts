@@ -11,9 +11,10 @@ import { hasActiveGovernment } from './government';
 import { recordUnitFuelCO2 } from './climate';
 import { gameHasExpansion, rulesetIncludes } from './ruleset';
 import { DISTRICT_BY_ID } from './data/districts';
+import { BUILDING_BY_ID } from './data/buildings';
 
 // Ordu replaces the Stable and contributes the same stockpile capacity.
-const STOCKPILE_BUILDINGS = new Set(['barracks', 'stable', 'armory', 'militaryAcademy', 'ordu']);
+const STOCKPILE_BUILDINGS = new Set(['barracks', 'basilikoiPaides', 'stable', 'armory', 'militaryAcademy', 'ordu']);
 
 export function strategicResourceStockpileCap(state: GameState, civ: Civ): number {
   const buildings = new Set<string>();
@@ -28,6 +29,24 @@ export function strategicResourceStockpileCap(state: GameState, civ: Civ): numbe
         buildings.add(`${tile.cityId ?? `${tile.q},${tile.r}`}:${id}`);
       }
     }
+  }
+  // Gathering Storm England's Workshop of the World adds +10 stockpile
+  // capacity for each Harbor building (scaled with game speed).
+  if (civ.civ === 'england' && gameHasExpansion(state, 'gatheringStorm')) {
+    const harborBuildings = new Set<string>();
+    for (const city of state.cities) {
+      if (city.owner !== civ.id) continue;
+      for (const id of city.buildings) {
+        if (BUILDING_BY_ID[id]?.district === 'harbor' && !cityBuildingIsPillaged(city, id)) harborBuildings.add(`${city.id}:${id}`);
+      }
+    }
+    for (const tile of state.tiles) {
+      if (tile.owner !== civ.id || !tile.district?.complete || tile.district.pillaged) continue;
+      for (const id of tile.district.buildings) {
+        if (BUILDING_BY_ID[id]?.district === 'harbor' && !tile.district.pillagedBuildings?.includes(id)) harborBuildings.add(`${tile.cityId ?? `${tile.q},${tile.r}`}:${id}`);
+      }
+    }
+    return 50 + buildings.size * 10 + harborBuildings.size * 10 * gameSpeedCostMultiplier(state.gameSpeed);
   }
   return 50 + buildings.size * 10;
 }
@@ -125,6 +144,16 @@ export function strategicResourceIncome(state: GameState, civ: Civ): Map<string,
     const baseIncome = (resource.extractionRate ?? 2) + canadaColdResourceBonus + englandMineBonus + resourceManagementBonus + equestrianOrdersBonus + drillManualsBonus + corporateLibertarianismBonus + victorBonus;
     income.set(resource.id, (income.get(resource.id) ?? 0) + baseIncome * (foreignInvestorTile && suzerainTile ? 2 : 1));
   }
+  // The Grand Bazaar adds one copy of each improved Strategic Resource type
+  // represented in its city, rather than multiplying duplicate copies.
+  if (civ.civ === 'ottomans') for (const city of state.cities) {
+    if (city.owner !== civ.id || !city.buildings.includes('grandBazaar') || cityBuildingIsPillaged(city, 'grandBazaar')) continue;
+    const types = new Set(state.tiles.filter((tile) => tile.cityId === city.id && tile.owner === civ.id && tile.resource &&
+      tile.improvement && !tile.improvementPillaged && RESOURCE_BY_ID[tile.resource]?.kind === 'strategic' &&
+      (!RESOURCE_BY_ID[tile.resource]?.revealTech || civ.techs.includes(RESOURCE_BY_ID[tile.resource]!.revealTech!)) &&
+      tile.improvement === resourceImprovementForTile(RESOURCE_BY_ID[tile.resource]!, tile)).map((tile) => tile.resource!));
+    for (const resourceId of types) income.set(resourceId, (income.get(resourceId) ?? 0) + 1);
+  }
   if (goldenAgeDedicationApplies(civ, 'automatonWarfare')) {
     let uraniumBonus = 3;
     uraniumBonus += state.tiles.filter((tile) => tile.owner === civ.id && tile.resource === 'uranium' &&
@@ -174,7 +203,7 @@ export function processStrategicResourceMaintenance(state: GameState, civ: Civ):
   const available = new Map(Object.entries(civ.strategicStockpile));
   let unpaidUnits = 0;
   for (const unit of state.units) {
-    if (unit.owner !== civ.id || unit.greatPersonNoResourceMaintenance) continue;
+    if (unit.owner !== civ.id || unit.greatPersonNoResourceMaintenance || unit.noResourceMaintenance) continue;
     const requirement = UNIT_BY_ID[unit.type]?.resourceMaintenance;
     if (!requirement || requirement.amount <= 0) continue;
     const remaining = available.get(requirement.resource) ?? 0;

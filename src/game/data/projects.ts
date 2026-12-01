@@ -2,6 +2,11 @@ import type { ProjectDef } from '../types';
 
 export const PROJECTS: ProjectDef[] = [
   {
+    id: 'moveCapital', name: 'Move Capital', cost: 25, costProgression: 'game', costProgressionParam: 1000,
+    district: 'cothon', uniqueTo: 'phoenicia', effect: 'moveCapital',
+    desc: 'Phoenician project: move the original Capital to this city. Requires a Cothon in a city founded by Phoenicia.',
+  },
+  {
     id: 'carbonRecapture', requiresRuleset: 'gatheringStorm', name: 'Carbon Recapture', cost: 400, costProgression: 'game', costProgressionParam: 1000,
     civic: 'globalWarmingMitigation', district: 'industrialZone', effect: 'carbonRecapture', repeatable: true,
     desc: 'Reduces lifetime civilization CO₂ emissions by 50,000 and grants 30 Diplomatic Favor.',
@@ -9,8 +14,14 @@ export const PROJECTS: ProjectDef[] = [
   {
     id: 'carnival', name: 'Carnival', cost: 25, costProgression: 'game', costProgressionParam: 1000,
     civic: 'gamesRecreation', uniqueTo: 'brazil', repeatable: true,
-    effect: 'carnival', activeAmenities: 1, greatPersonPointRate: 0.11,
+    effect: 'carnival', activeAmenities: 1,
     desc: 'Brazilian project: +1 Amenity while active and Great Engineer, Merchant, Writer, Artist and Musician points on completion.',
+  },
+  {
+    id: 'courtFestival', name: 'Court Festival', cost: 65, costProgression: 'game', costProgressionParam: 1000,
+    district: 'theaterSquare', uniqueTo: 'france', uniqueToLeaderVariantId: 'catherineMagnificence',
+    effect: 'courtFestival', repeatable: true,
+    desc: 'Catherine de Medici (Magnificence): on completion, gain 50 Culture and 50 Tourism per excess Luxury copy France possesses (Standard Speed).',
   },
   {
     id: 'repairOuterDefenses', name: 'Repair Outer Defenses', cost: 1,

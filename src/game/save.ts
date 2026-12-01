@@ -18,11 +18,11 @@ import { WONDER_BY_ID } from './data/wonders';
 import { GREAT_PERSON_BY_ID } from './data/greatPeople';
 import { restoreGreatWorks } from './greatWorks';
 import { RESOURCE_BY_ID } from './data/terrain';
-import { contentPackIncludes, rulesetIncludes } from './ruleset';
+import { ALL_CONTENT_PACKS, contentPackIncludes, rulesetIncludes } from './ruleset';
 import { grantCatherineCastleSpy, migrateBlackQueenSpyPromotions } from './espionage';
 import { outerDefenseMaxHp } from './cityDefense';
 
-export const SAVE_VERSION = 89;
+export const SAVE_VERSION = 91;
 const SAVE_KEY = 'civsau-save-v1';
 const AUTOSAVE_KEY = 'civsau-autosave-v1';
 
@@ -34,6 +34,7 @@ export function deserializeGame(raw: string): GameState {
   const parsed = JSON.parse(raw) as { version?: number; state?: GameState };
   if (!parsed.state) throw new Error('Invalid save file.');
   const state = parsed.state;
+  state.luxuryResourceDeals ??= [];
   const saveVersion = parsed.version ?? 1;
   if (!Number.isInteger(saveVersion) || saveVersion < 1) throw new Error('Invalid save version.');
   if (saveVersion > SAVE_VERSION) throw new Error('This save was created by a newer version of CivSau.');
@@ -76,19 +77,7 @@ export function deserializeGame(raw: string): GameState {
   }
   state.mapSize ??= inferMapSize(state.width, state.height);
   state.ruleset ??= 'gatheringStorm';
-  // Saves created before pack selection represented the full currently modeled roster.
-  state.enabledContentPacks ??= ['babylon'];
-  if (saveVersion < 89) {
-    // Preserve content was always available in earlier project saves. Keep it
-    // enabled for those worlds when it was already built or queued.
-    const hasPreserveContent = state.tiles.some((tile) => tile.district?.type === 'preserve' ||
-      tile.district?.buildings.some((building) => building === 'grove' || building === 'sanctuary')) ||
-      state.cities.some((city) => city.buildings?.some((building) => building === 'grove' || building === 'sanctuary') ||
-        city.production?.some((item) => item.id === 'preserve' || item.id === 'grove' || item.id === 'sanctuary'));
-    if (hasPreserveContent && !state.enabledContentPacks.includes('vietnamKublai')) {
-      state.enabledContentPacks.push('vietnamKublai');
-    }
-  }
+  state.enabledContentPacks = [...ALL_CONTENT_PACKS];
   if (saveVersion < 85) {
     // Remove resources that were incorrectly generated in a ruleset or pack
     // where Civ VI does not include them. Remove only their resource improvement.
@@ -231,11 +220,11 @@ export function deserializeGame(raw: string): GameState {
       }
     }
   }
-  // Gathering Storm Encampments have 100 HP. Older project saves initialized
-  // them as 200 HP, so preserve damage but clamp their remaining health.
+  // Defensible districts use a 100 HP pool. Normalize older project saves that
+  // initialized Encampments with 200 HP, and include Gaul's Oppidum.
   for (const tile of state.tiles) {
     const district = tile.district;
-    if (!district || !(district.type === 'encampment' || DISTRICT_BY_ID[district.type]?.replaces === 'encampment')) continue;
+    if (!district || !(district.type === 'encampment' || DISTRICT_BY_ID[district.type]?.replaces === 'encampment' || district.type === 'oppidum')) continue;
     district.hp = Math.min(100, district.hp ?? 100);
   }
   if (saveVersion < 78) {
@@ -295,6 +284,13 @@ export function deserializeGame(raw: string): GameState {
     }
   }
   state.version = SAVE_VERSION;
+  for (const passenger of state.units) {
+    if (passenger.escortedBy === undefined) continue;
+    const escort = state.units.find((unit) => unit.id === passenger.escortedBy);
+    if (!escort || !(escort.type === 'keshig' || escort.type === 'jong') || escort.owner !== passenger.owner || escort.q !== passenger.q || escort.r !== passenger.r) {
+      delete passenger.escortedBy;
+    }
+  }
   for (const civ of state.civs) {
     civ.governmentAdoptions ??= civ.government ? { [civ.government]: 1 } : {};
     civ.governmentHistory ??= civ.government ? [civ.government] : [];
@@ -327,6 +323,8 @@ export function deserializeGame(raw: string): GameState {
   state.worldEraCountdown ??= null;
   state.disasterIntensity ??= 2;
   state.riverFloodsByRiver ??= {};
+  state.activeHurricanes ??= [];
+  state.activeBlizzards ??= [];
   for (const civ of state.civs) {
     civ.flags ??= {};
     if (saveVersion < 54 && !civ.isCityState) {

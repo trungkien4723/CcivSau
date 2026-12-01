@@ -1,0 +1,424 @@
+import type { Civ, GameState, Tile, Unit } from './types';
+import { GREAT_PERSON_CLASSES } from './types';
+import { UNIT_BY_ID } from './data/units';
+import { cityBuildings, civYields } from './yields';
+import { getSuzerain } from './mods';
+import { getTile, tileNeighbors } from './map';
+import { hexDistance } from './hex';
+import { RESOURCE_BY_ID } from './data/terrain';
+import { BELIEF_BY_ID } from './data/religions';
+import { tileAppeal } from './appeal';
+import { diplomaticVisibilityLevel } from './diplomacy';
+
+function ownedCities(state: GameState, civ: Civ) {
+  return state.cities.filter((city) => city.owner === civ.id);
+}
+
+function ownedTiles(state: GameState, civ: Civ): Tile[] {
+  return state.tiles.filter((tile) => tile.owner === civ.id);
+}
+
+function militaryUnits(state: GameState, civ: Civ): Unit[] {
+  return state.units.filter((unit) => {
+    if (unit.owner !== civ.id) return false;
+    const def = UNIT_BY_ID[unit.type];
+    return !!def && !['settler', 'builder', 'trader', 'missionary', 'naturalist', 'archaeologist', 'greatPerson', 'support'].includes(def.class) &&
+      !!(def.strength || def.rangedStrength || def.bombardStrength);
+  });
+}
+
+function cityMajorityReligion(state: GameState, civ: Civ): number | null {
+  const cities = ownedCities(state, civ);
+  const counts = new Map<number, number>();
+  for (const city of cities) if (city.religion !== null) counts.set(city.religion, (counts.get(city.religion) ?? 0) + 1);
+  for (const [religion, count] of counts) if (count > cities.length / 2) return religion;
+  return null;
+}
+
+function suzerainCount(state: GameState, civ: Civ): number {
+  return state.civs.filter((other) => other.isCityState && getSuzerain(state, other.id) === civ.id).length;
+}
+
+function unitCount(state: GameState, civ: Civ, predicate: (unit: Unit) => boolean): number {
+  return state.units.filter((unit) => unit.owner === civ.id && predicate(unit)).length;
+}
+
+function districtProfile(state: GameState, civ: Civ): { count: number; kinds: Set<string>; average: number } {
+  const districts = state.tiles.filter((tile) => tile.owner === civ.id && tile.district?.complete && tile.district.type !== 'cityCenter');
+  const cities = ownedCities(state, civ);
+  const perCity = cities.map((city) => districts.filter((tile) => tile.cityId === city.id).length);
+  return { count: districts.length, kinds: new Set(districts.map((tile) => tile.district!.type)), average: perCity.length ? perCity.reduce((a, b) => a + b, 0) / perCity.length : 0 };
+}
+
+const landmassSizeCache = new WeakMap<GameState, { tiles: Tile[]; sizes: Map<number, number> }>();
+
+function landmassSizes(state: GameState): Map<number, number> {
+  const cached = landmassSizeCache.get(state);
+  if (cached?.tiles === state.tiles) return cached.sizes;
+  const sizes = new Map<number, number>();
+  for (const tile of state.tiles) {
+    if (['coast', 'lake', 'ocean'].includes(tile.terrain)) continue;
+    sizes.set(tile.continent, (sizes.get(tile.continent) ?? 0) + 1);
+  }
+  landmassSizeCache.set(state, { tiles: state.tiles, sizes });
+  return sizes;
+}
+
+function exploration(state: GameState, civ: Civ): number {
+  return Object.keys(civ.explored).length / Math.max(1, state.tiles.length);
+}
+
+/**
+ * Signed target-specific opinion from the acting AI's historic agenda.
+ * Zero means the represented agenda has no current reason to react. This is
+ * deliberately a small modifier to the existing relationship score, not a
+ * replacement for grievances, promises, wars, or direct diplomatic actions.
+ */
+export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCache = new Map<number, ReturnType<typeof civYields>>()): number {
+  if (actor.isCityState || target.isCityState || actor.id === target.id) return 0;
+  const ours = ownedCities(state, actor);
+  const theirs = ownedCities(state, target);
+  const ourArmy = militaryUnits(state, actor);
+  const theirArmy = militaryUnits(state, target);
+  const getYield = (civ: Civ) => {
+    let yields = yieldCache.get(civ.id);
+    if (!yields) {
+      yields = civYields(state, civ);
+      yieldCache.set(civ.id, yields);
+    }
+    return yields;
+  };
+  const ourYield = () => getYield(actor);
+  const theirYield = () => getYield(target);
+  const ourDistricts = districtProfile(state, actor);
+  const theirDistricts = districtProfile(state, target);
+  const cityStateCompetition = state.civs.some((cityState) => cityState.isCityState && cityState.alive &&
+    (actor.envoysSent[cityState.id] ?? 0) > 0 && (target.envoysSent[cityState.id] ?? 0) > 0);
+  const sameReligion = cityMajorityReligion(state, actor) !== null && cityMajorityReligion(state, actor) === cityMajorityReligion(state, target);
+  const armyRatio = theirArmy.length / Math.max(1, ourArmy.length);
+  const ourCoasts = ours.filter((city) => {
+    const tile = getTile(state, city.q, city.r);
+    return !!tile && tileNeighbors(state, tile).some((neighbor) => ['coast', 'lake'].includes(neighbor.terrain));
+  }).length;
+  const theirCoasts = theirs.filter((city) => {
+    const tile = getTile(state, city.q, city.r);
+    return !!tile && tileNeighbors(state, tile).some((neighbor) => ['coast', 'lake'].includes(neighbor.terrain));
+  }).length;
+  const result = (likes: boolean, dislikes: boolean): number => likes === dislikes ? 0 : likes ? 14 : -14;
+
+  switch (actor.civ) {
+    case 'rome': return result(ownedTiles(state, target).length > ownedTiles(state, actor).length,
+      ownedTiles(state, target).length < ownedTiles(state, actor).length);
+    case 'egypt': {
+      if (actor.leaderVariantId === 'ramsesII') {
+        const improvedShare = (civ: Civ) => {
+          const tiles = ownedTiles(state, civ).filter((tile) => !tile.cityId || tile.q !== state.cities.find((city) => city.id === tile.cityId)?.q || tile.r !== state.cities.find((city) => city.id === tile.cityId)?.r);
+          return tiles.length ? tiles.filter((tile) => !!tile.improvement && !tile.improvementPillaged).length / tiles.length : 0;
+        };
+        const nationalParks = (civ: Civ) => ownedTiles(state, civ).filter((tile) => tile.nationalParkId !== undefined).length;
+        return result(improvedShare(target) > improvedShare(actor) && nationalParks(target) === 0,
+          improvedShare(target) < improvedShare(actor) || nationalParks(target) > 0);
+      }
+      if (actor.leaderVariantId === 'cleopatraPtolemaic') {
+        return result(theirYield().yields.food > ourYield().yields.food,
+          theirYield().yields.food < ourYield().yields.food);
+      }
+      return result(armyRatio >= 0.9, armyRatio < 0.65);
+    }
+    case 'greece': {
+      // Gorgo's agenda reacts to items surrendered in peace negotiations.
+      // This project has no peace concessions yet, but can still recognize
+      // civilizations that have participated in at least one war.
+      if (actor.leaderVariantId === 'gorgo') {
+        const foughtWar = !!target.flags['warsParticipated'] || Object.values(target.diplomacy).some((entry) => entry.war);
+        const capitulated = (target.flags['peaceConcessionsGiven'] ?? 0) > 0;
+        return result(foughtWar && !capitulated, !foughtWar || capitulated);
+      }
+      return result(!cityStateCompetition, cityStateCompetition);
+    }
+    case 'china': {
+      if (actor.leaderVariantId === 'qinUnifier') {
+        const destroyedBarbarianCamp = (target.flags['clearedBarbCamp'] ?? 0) > 0;
+        return result(!destroyedBarbarianCamp, destroyedBarbarianCamp);
+      }
+      const plannedWonders = (civ: Civ) => new Set(state.cities
+        .filter((city) => city.owner === civ.id)
+        .flatMap((city) => [...city.production, ...(city.productionBank ?? [])])
+        .filter((order) => order.kind === 'wonder')
+        .map((order) => order.id));
+      const ourPlans = plannedWonders(actor);
+      const theirPlans = plannedWonders(target);
+      const directCompetition = [...ourPlans].some((wonderId) => theirPlans.has(wonderId));
+      const lostWonderToTarget = (actor.flags[`qinWonderLostTo:${target.id}`] ?? 0) > 0;
+      return result(!directCompetition && !lostWonderToTarget, directCompetition || lostWonderToTarget);
+    }
+    case 'japan': {
+      const strong = theirArmy.length >= ourArmy.length;
+      const balanced = theirYield().faithIncome + theirYield().culture >= (ourYield().faithIncome + ourYield().culture) * 0.75;
+      return result(strong && balanced, strong && !balanced);
+    }
+    case 'america': {
+      if (actor.leaderVariantId === 'abrahamLincoln') {
+        return result(actor.government === target.government, actor.government !== target.government);
+      }
+      if (actor.leaderVariantId === 'teddyBullMoose') {
+        const avgAppeal = (civ: Civ) => {
+          const tiles = ownedTiles(state, civ);
+          return tiles.length ? tiles.reduce((sum, tile) => sum + tileAppeal(state, tile), 0) / tiles.length : 0;
+        };
+        return result(avgAppeal(target) > avgAppeal(actor), avgAppeal(target) < avgAppeal(actor));
+      }
+      const capital = ours.find((city) => city.isCapital);
+      const homeContinent = capital ? getTile(state, capital.q, capital.r)?.continent : undefined;
+      const hasHomeCity = homeContinent !== undefined && theirs.some((city) => getTile(state, city.q, city.r)?.continent === homeContinent);
+      const startedBadWar = state.civs.some((other) => {
+        const otherCapital = state.cities.find((city) => city.owner === other.id && city.isCapital);
+        const sameContinent = homeContinent !== undefined && !!otherCapital &&
+          getTile(state, otherCapital.q, otherCapital.r)?.continent === homeContinent;
+        return sameContinent && target.diplomacy[other.id]?.warDeclaredBy === target.id;
+      });
+      return result(hasHomeCity && !startedBadWar, startedBadWar);
+    }
+    case 'england': {
+      const settlesOutsideOurContinents = theirs.some((city) => {
+      const tile = getTile(state, city.q, city.r);
+      return !!tile && ours.length > 0 && ours.every((own) => getTile(state, own.q, own.r)?.continent !== tile.continent);
+      });
+      const sharesOurContinent = theirs.some((city) => {
+        const tile = getTile(state, city.q, city.r);
+        return !!tile && ours.some((own) => getTile(state, own.q, own.r)?.continent === tile.continent);
+      });
+      return result(sharesOurContinent && !settlesOutsideOurContinents, settlesOutsideOurContinents);
+    }
+    case 'france': {
+      if (actor.leaderVariantId === 'catherineMagnificence') {
+        const tradesLuxuryToFrance = (state.luxuryResourceDeals ?? []).some((deal) =>
+          deal.sellerId === target.id && deal.buyerId === actor.id && deal.turnsRemaining > 0);
+        return result(tradesLuxuryToFrance, !tradesLuxuryToFrance);
+      }
+      const espionageScore = (civ: Civ) => {
+        const knownMajors = state.civs.filter((other) => other.alive && !other.isCityState && other.id !== civ.id &&
+          civ.diplomacy[other.id]?.met);
+        const visibility = knownMajors.reduce((sum, other) => sum + diplomaticVisibilityLevel(state, civ, other.id), 0);
+        return (civ.spies?.length ?? 0) + visibility;
+      };
+      return result(espionageScore(target) > espionageScore(actor), espionageScore(target) < espionageScore(actor));
+    }
+    case 'germany': return result(suzerainCount(state, target) === 0, suzerainCount(state, target) > 0);
+    case 'hungary': {
+      const levied = (civ: Civ) => unitCount(state, civ, (unit) => unit.leviedFrom !== undefined);
+      return result(levied(target) > 0, levied(target) === 0 && levied(actor) > 0);
+    }
+    case 'russia': {
+      const ahead = target.techs.length > actor.techs.length && target.civics.length > actor.civics.length;
+      const behind = target.techs.length < actor.techs.length && target.civics.length < actor.civics.length;
+      return result(ahead, behind);
+    }
+    case 'india': {
+      if (actor.leaderVariantId === 'chandragupta') {
+        const neighboring = ours.some((city) => theirs.some((other) =>
+          hexDistance(city.q, city.r, other.q, other.r) <= 10));
+        return result(!neighboring, neighboring);
+      }
+      return result(!Object.values(target.diplomacy).some((d) => d.war), Object.values(target.diplomacy).filter((d) => d.war).length >= 2);
+    }
+    case 'aztec': {
+      const luxuries = (civ: Civ) => new Set(ownedTiles(state, civ)
+        .filter((tile) => RESOURCE_BY_ID[tile.resource ?? '']?.kind === 'luxury')
+        .map((tile) => tile.resource!));
+      const ourLuxuries = luxuries(actor);
+      const targetLuxuries = luxuries(target);
+      const sharesLuxury = [...targetLuxuries].some((resource) => ourLuxuries.has(resource));
+      const hasLuxuryWeLack = [...targetLuxuries].some((resource) => !ourLuxuries.has(resource));
+      return result(sharesLuxury, hasLuxuryWeLack);
+    }
+    case 'mongolia': {
+      const cavalryCount = (civ: Civ) => unitCount(state, civ, (unit) => UNIT_BY_ID[unit.type]?.class === 'cavalry');
+      return result(cavalryCount(target) <= cavalryCount(actor), cavalryCount(target) > cavalryCount(actor));
+    }
+    case 'brazil': {
+      const greatPersonPointStock = (civ: Civ) => GREAT_PERSON_CLASSES.reduce((sum, cls) =>
+        sum + (civ.greatPeoplePoints[cls] ?? 0), 0);
+      return result(greatPersonPointStock(target) < greatPersonPointStock(actor),
+        greatPersonPointStock(target) > greatPersonPointStock(actor));
+    }
+    case 'arabia': {
+      if (actor.leaderVariantId === 'saladinSultan') {
+        const foundedReligion = state.religions.find((religion) => religion.founder === target.id);
+        const broughtReligion = !!foundedReligion && ours.some((city) => city.religion === foundedReligion.id);
+        return result(!!foundedReligion && !broughtReligion, broughtReligion);
+      }
+      const religion = state.religions.find((entry) => entry.id === actor.religion);
+      const worshipBuilding = religion?.beliefs.map((beliefId) => BELIEF_BY_ID[beliefId])
+        .find((belief) => belief?.kind === 'worship')?.worshipBuilding;
+      const hasOurWorshipBuilding = !!worshipBuilding && theirs.some((city) =>
+        cityBuildings(state, city).includes(worshipBuilding));
+      const attacksOurFollowers = actor.religion !== null && state.civs.some((followerCiv) => followerCiv.id !== target.id &&
+        state.cities.some((city) => city.owner === followerCiv.id && city.religion === actor.religion) &&
+        !!target.diplomacy[followerCiv.id]?.war);
+      const targetReligion = cityMajorityReligion(state, target);
+      const followsDifferentReligion = actor.religion !== null && targetReligion !== null && targetReligion !== actor.religion;
+      return result(hasOurWorshipBuilding, followsDifferentReligion || attacksOurFollowers);
+    }
+    case 'norway': {
+      const oursNaval = unitCount(state, actor, (u) => UNIT_BY_ID[u.type]?.domain === 'sea');
+      const theirsNaval = unitCount(state, target, (u) => UNIT_BY_ID[u.type]?.domain === 'sea');
+      return result(theirsNaval >= oursNaval, theirsNaval < oursNaval * 0.6);
+    }
+    case 'babylon': return result(theirDistricts.kinds.size >= ourDistricts.kinds.size, theirDistricts.kinds.size < Math.max(2, ourDistricts.kinds.size - 1));
+    case 'spain': return result(sameReligion, cityMajorityReligion(state, target) !== null && !sameReligion);
+    case 'sumeria': {
+      const allianceCount = (civ: Civ) => Object.values(civ.diplomacy).filter((d) =>
+        Object.values(d.alliances ?? {}).some((alliance) => alliance.turns > 0)).length;
+      const ourAlliances = allianceCount(actor);
+      const theirAlliances = allianceCount(target);
+      return result(theirAlliances >= ourAlliances, theirAlliances === 0 && ourAlliances > 0);
+    }
+    case 'scythia': return result(!!target.diplomacy[actor.id]?.friendship,
+      (target.flags[`surpriseWarAgainstFriend:${actor.id}`] ?? 0) > 0);
+    case 'persia': {
+      const surpriseDeclarations = target.flags['surpriseWarDeclarations'] ?? 0;
+      // A calendar-turn cutoff is not part of the agenda. Treat a recorded
+      // ordinary declaration as evidence that the leader has chosen war
+      // without using a Surprise War; otherwise absence of a declaration is
+      // not enough information to judge the target.
+      const declaredOrdinaryWar = Object.values(target.diplomacy).some((d) => d.war && d.warDeclaredBy === target.id);
+      return result(surpriseDeclarations > 0, surpriseDeclarations === 0 && declaredOrdinaryWar);
+    }
+    case 'kongo': {
+      if (actor.leaderVariantId === 'nzingaMbande') {
+        const ourContinents = new Set(ours.flatMap((city) => {
+          const tile = getTile(state, city.q, city.r);
+          return tile ? [tile.continent] : [];
+        }));
+        const capital = ours.find((city) => city.isCapital);
+        const homeContinent = capital ? getTile(state, capital.q, capital.r)?.continent : undefined;
+        const targetContinents = theirs.flatMap((city) => {
+          const tile = getTile(state, city.q, city.r);
+          return tile ? [tile.continent] : [];
+        });
+        return result(targetContinents.some((continent) => !ourContinents.has(continent)),
+          homeContinent !== undefined && targetContinents.includes(homeContinent));
+      }
+      return result(target.religion !== null && ours.some((city) => city.religion === target.religion),
+        target.religion !== null && !ours.some((city) => city.religion === target.religion));
+    }
+    case 'vietnam': {
+      const relation = target.diplomacy[actor.id];
+      // `warDeclaredBy` also identifies the aggressor for defensive-alliance
+      // entrants; only declareWar writes the permanent agenda history.
+      const hasDeclaredAgainstVietnam = (actor.flags[`vietnamAgendaDeclaredBy:${target.id}`] ?? 0) > 0 ||
+        (!!relation?.war && relation.warDeclaredBy === target.id && relation.warStartedWithAlliance !== undefined);
+      if (!hasDeclaredAgainstVietnam) return 14;
+      // Civilopedia specifies a worsening opinion each turn of war and that
+      // the grudge never decays, but does not publish its numeric rate. Use a
+      // one-point-per-turn project heuristic while retaining the full history.
+      const warTurns = actor.flags[`vietnamAgendaWarTurns:${target.id}`] ?? 0;
+      return -14 - warTurns;
+    }
+    case 'inca': {
+      const mountainCities = (cities: typeof ours) => cities.filter((city) => {
+        const tile = getTile(state, city.q, city.r);
+        return !!tile && (tile.terrain === 'mountain' || tileNeighbors(state, tile).some((neighbor) => neighbor.terrain === 'mountain'));
+      }).length;
+      const ourHillCities = mountainCities(ours);
+      const theirHillCities = mountainCities(theirs);
+      return result(theirHillCities >= ourHillCities, theirHillCities < ourHillCities);
+    }
+    case 'korea': return actor.leaderVariantId === 'sejong'
+      ? result(theirYield().science < ourYield().science && theirYield().culture < ourYield().culture,
+        theirYield().science > ourYield().science && theirYield().culture > ourYield().culture)
+      : result(theirYield().science >= ourYield().science, theirYield().science < ourYield().science * 0.7);
+    case 'zulu': return result(theirArmy.some((unit) => (unit.formationSize ?? 1) > 1), !theirArmy.some((unit) => (unit.formationSize ?? 1) > 1) && ourArmy.some((unit) => (unit.formationSize ?? 1) > 1));
+    case 'poland': return result(theirYield().faithIncome >= ourYield().faithIncome, theirYield().faithIncome < ourYield().faithIncome * 0.6);
+    case 'cree': {
+      const count = (civ: Civ) => Object.values(civ.diplomacy).filter((d) =>
+        Object.values(d.alliances ?? {}).some((alliance) => alliance.turns > 0)).length;
+      return result(count(target) >= count(actor), count(target) < count(actor));
+    }
+    case 'netherlands': {
+      const routes = state.civs.flatMap((civ) => civ.tradeRoutes);
+      return result(routes.some((route) => route.owner === target.id &&
+      (state.cities.find((city) => city.id === route.fromCity)?.owner === actor.id || state.cities.find((city) => city.id === route.toCity)?.owner === actor.id)),
+      state.turn > 30 && !routes.some((route) => route.owner === target.id &&
+        (state.cities.find((city) => city.id === route.fromCity)?.owner === actor.id || state.cities.find((city) => city.id === route.toCity)?.owner === actor.id)));
+    }
+    case 'georgia': {
+      const avgWalls = (cities: typeof ours) => cities.length ? cities.reduce((sum, city) => sum + city.walls, 0) / cities.length : 0;
+      return result(avgWalls(theirs) >= avgWalls(ours), avgWalls(theirs) < avgWalls(ours));
+    }
+    case 'mapuche': {
+      const loyalty = (cities: typeof ours) => cities.length ? cities.reduce((sum, city) => sum + (city.loyalty ?? 100), 0) / cities.length : 100;
+      return result(loyalty(theirs) >= 80, loyalty(theirs) < 55);
+    }
+    case 'macedon': {
+      const fightsOtherMajor = state.civs.some((other) => !other.isCityState && other.id !== actor.id && other.id !== target.id &&
+        other.alive && !!target.diplomacy[other.id]?.war);
+      return result(fightsOtherMajor, !fightsOtherMajor);
+    }
+    case 'nubia': return result(theirDistricts.average >= ourDistricts.average, theirDistricts.average < ourDistricts.average * 0.6);
+    case 'khmer': return result(theirDistricts.kinds.has('holySite') && theirs.reduce((s, c) => s + c.pop, 0) / Math.max(1, theirs.length) >= 5,
+      !theirDistricts.kinds.has('holySite') || theirs.reduce((s, c) => s + c.pop, 0) / Math.max(1, theirs.length) < 3);
+    case 'indonesia': {
+      const sizes = landmassSizes(state);
+      const citiesOnSmallLandmasses = theirs.filter((city) => {
+        const tile = getTile(state, city.q, city.r);
+        return !!tile && (sizes.get(tile.continent) ?? Number.POSITIVE_INFINITY) <= 5;
+      }).length;
+      return result(citiesOnSmallLandmasses === 0, citiesOnSmallLandmasses >= 2);
+    }
+    case 'maori': {
+      const natural = (civ: Civ) => ownedTiles(state, civ).filter((tile) => !!tile.feature || !!tile.naturalWonder).length;
+      return result(natural(target) >= natural(actor), natural(target) < natural(actor) * 0.7);
+    }
+    case 'mali': return actor.leaderVariantId === 'sundiataKeita'
+      ? result(theirYield().tourism < ourYield().tourism, theirYield().tourism > ourYield().tourism)
+      : result(theirYield().goldIncome >= ourYield().goldIncome, theirYield().goldIncome < ourYield().goldIncome * 0.65);
+    case 'sweden': return result(target.greatWorks < actor.greatWorks, target.greatWorks > actor.greatWorks);
+    case 'ottomans': {
+      const avgLoyalty = theirs.length ? theirs.reduce((sum, city) => sum + (city.loyalty ?? 100), 0) / theirs.length : 100;
+      return result(avgLoyalty >= 80, avgLoyalty < 55);
+    }
+    case 'phoenicia': return result(theirCoasts >= theirs.length * 0.8, theirCoasts < theirs.length * 0.4);
+    case 'portugal': return result(exploration(state, target) >= exploration(state, actor), exploration(state, target) < exploration(state, actor) * 0.6);
+    case 'scotland': {
+      const targetsNeighbors = state.civs.some((other) => {
+        if (other.id === target.id || other.id === actor.id || other.isCityState || !other.alive) return false;
+        const otherCapital = state.cities.find((city) => city.owner === other.id && city.isCapital);
+        const targetCapital = theirs.find((city) => city.isCapital);
+        const distance = otherCapital && targetCapital ? hexDistance(otherCapital.q, otherCapital.r, targetCapital.q, targetCapital.r) : Infinity;
+        return distance <= 10 && target.diplomacy[other.id]?.war;
+      });
+      return result(!targetsNeighbors, targetsNeighbors);
+    }
+    case 'ethiopia': {
+      const hillCities = (cities: typeof ours) => cities.filter((city) => {
+        const tile = getTile(state, city.q, city.r);
+        return !!tile && (tile.hills || tileNeighbors(state, tile).some((neighbor) => neighbor.hills));
+      }).length;
+      return result(hillCities(theirs) <= hillCities(ours), hillCities(theirs) > hillCities(ours));
+    }
+    case 'maya': {
+      const capital = ours.find((city) => city.isCapital);
+      if (!capital) return 0;
+      const proximity = (cities: typeof ours) => cities.length ? cities.reduce((sum, city) =>
+        sum + hexDistance(capital.q, capital.r, city.q, city.r), 0) / cities.length : 0;
+      return result(proximity(theirs) >= 8, proximity(theirs) < 5);
+    }
+    case 'granColombia': {
+      const promoted = (units: Unit[]) => units.filter((unit) => unit.promotions.length > 0).length / Math.max(1, units.length);
+      return result(promoted(theirArmy) >= promoted(ourArmy), promoted(theirArmy) < promoted(ourArmy) * 0.6);
+    }
+    case 'byzantium': return result(sameReligion, cityMajorityReligion(state, target) !== null && !sameReligion);
+    case 'gaul': return result(theirArmy.length >= ourArmy.length, theirArmy.length < ourArmy.length * 0.65);
+    case 'australia': {
+      const hasLiberatedCity = (target.flags['citiesLiberatedCount'] ?? 0) > 0;
+      const occupiesEnemyCityAtWar = theirs.some((city) => {
+        const capturedFrom = city.lastCapturedFromOwner ?? city.occupiedBy;
+        return capturedFrom !== undefined && capturedFrom !== target.id && !!target.diplomacy[capturedFrom]?.war;
+      });
+      return result(hasLiberatedCity, occupiesEnemyCityAtWar);
+    }
+    default: return 0;
+  }
+}

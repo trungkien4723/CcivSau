@@ -472,6 +472,18 @@ a { color: var(--teal); }
   gap: 6px;
 }
 .attack-preview-buttons { display: flex; gap: 4px; }
+.attack-mode-options { display: flex; gap: 5px; }
+.attack-mode-option {
+  flex: 1;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 4px 6px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+}
+.attack-mode-option.selected { border-color: #ef8376; background: rgba(184, 69, 57, 0.3); }
 .attack-health { min-width: 0; font-size: 11px; --hp-fill: #78ce8b; }
 .attack-health-1 { --hp-fill: #f0877c; }
 .attack-health-2 { --hp-fill: #e1b367; }

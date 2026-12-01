@@ -1,4 +1,5 @@
 import type { CityStateDef, DifficultyDef } from '../types';
+import { ALL_CONTENT_PACKS } from '../ruleset';
 
 export const CITY_STATES: CityStateDef[] = [
   {
@@ -290,13 +291,13 @@ export const CITY_STATE_BY_ID: Record<string, CityStateDef> = Object.fromEntries
   [...CITY_STATES, ...BASE_REPLACEMENT_CITY_STATES, ...RISE_AND_FALL_REPLACEMENT_CITY_STATES, ...PACK_REPLACEMENT_CITY_STATES].map((cityState) => [cityState.id, cityState]),
 );
 
-export function cityStatesForGame(ruleset: import('../types').RulesetId, packs: readonly import('../types').ContentPackId[] = []): CityStateDef[] {
+export function cityStatesForGame(ruleset: import('../types').RulesetId, packs: readonly import('../types').ContentPackId[] = ALL_CONTENT_PACKS): CityStateDef[] {
   return cityStatesForMatch(ruleset, packs);
 }
 
 export function cityStatesForMatch(
   ruleset: import('../types').RulesetId,
-  packs: readonly import('../types').ContentPackId[] = [],
+  packs: readonly import('../types').ContentPackId[] = ALL_CONTENT_PACKS,
   activeCivs?: ReadonlySet<string>,
 ): CityStateDef[] {
   const rank = { base: 0, riseAndFall: 1, gatheringStorm: 2 } as const;

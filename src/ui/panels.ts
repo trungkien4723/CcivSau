@@ -14,8 +14,11 @@ import { BELIEFS, BELIEF_BY_ID, RELIGION_NAMES } from '../game/data/religions';
 import { CITY_STATE_BY_ID, DIFFICULTY_BY_ID } from '../game/data/cityStates';
 import { effectiveEnvoyCount, hasGovernorPromotion } from '../game/governors';
 import { CIV_BY_ID } from '../game/data/civs';
+import { civAbilityForRuleset } from '../game/data/civs';
 import { GREAT_PERSON_BY_ID } from '../game/data/greatPeople';
-import { IMPROVEMENT_BY_ID, NATURAL_WONDER_BY_ID } from '../game/data/terrain';
+import { IMPROVEMENT_BY_ID, NATURAL_WONDER_BY_ID, RESOURCE_BY_ID } from '../game/data/terrain';
+import { luxuryTradeOptions } from '../game/luxuryDeals';
+import { aircraftBaseCapacity, aircraftAtBase } from '../game/aircraft';
 import {
   availableBuildingsForCity, availableDistrictsForCity, availableProjectsForCity, availableUnitsForCiv,
   districtCountForCity, districtPlacementValid, faithDistrictPurchaseAvailable, goldDistrictPurchaseAvailable, maxDistricts, productionCost, productionPerTurn, queueItem, purchaseCostGold,
@@ -34,7 +37,7 @@ import { currentGreatPersonOffer } from '../game/greatPersonOffers';
 import { canMoveGreatWorkToCity, moveGreatWorkToCity } from '../game/greatWorks';
 import { currentGovernment, assignedPolicySlots, availableGovernments, unlockedPolicies } from '../game/politics';
 import { governmentInherentText } from '../game/government';
-import { attitudeLabel, canDeclareFormalWar, canDeclareGoldenAgeWar, canDeclareProtectorateWar, canDeclareWar, canMakePeace, canLevyCityState, cityStateLevyCost, diplomaticVisibilityLevel, diplomaticVisibilityName, relationshipSummary, suzerainOf, previewEnvoyAssignment } from '../game/diplomacy';
+import { attitudeLabel, canDeclareFormalWar, canDeclareGoldenAgeWar, canDeclareLiberationWar, canDeclareProtectorateWar, canDeclareTerritorialExpansionWar, canDeclareWar, canMakePeace, canLevyCityState, cityStateLevyCost, diplomaticVisibilityLevel, diplomaticVisibilityName, relationshipSummary, suzerainOf, previewEnvoyAssignment } from '../game/diplomacy';
 import { allianceAgreements, hasActiveAlliance } from '../game/alliances';
 import { scoreCiv, victoryProgress, victoryName } from '../game/victory';
 import { tradeRouteCapacity, tradeRouteTargets, tradeSummary, routeYields } from '../game/trade';
@@ -50,7 +53,7 @@ import {
   buyGoldAction, buyFaithAction, buyFaithDistrictAction, buyGoldDistrictAction, denounceAction, declareFriendshipAction, declareWarAction,
   formAllianceAction, giftGoldAction, greetAction, levyCityStateAction, makePeaceAction, openBordersAction, confirmEnvoyAssignmentsAction,
   recruitGovernorAction, promoteGovernorAction, assignGovernorAction,
-  tradeAgreementAction,
+  tradeAgreementAction, luxuryResourceDealAction,
   adoptGovernmentAction, togglePolicyAction, foundPantheonAction,
   recruitGreatPersonAction, setCityProductionAction, cancelProductionAction, moveProductionAction,
   passGreatPersonAction,
@@ -74,7 +77,16 @@ export function civName(civ: Civ): string {
 
 export function civLeader(civ: Civ): string {
   if (civ.isCityState) return CITY_STATE_BY_ID[civ.civ]?.name ?? civ.civ;
-  return CIV_BY_ID[civ.civ]?.leader ?? civ.leader;
+  return civ.leader || CIV_BY_ID[civ.civ]?.leader || civ.civ;
+}
+
+export function civLeaderAbility(civ: Civ): { name: string; desc: string } | undefined {
+  const definition = CIV_BY_ID[civ.civ];
+  const variant = definition?.alternateLeaders?.find((entry) => entry.id === civ.leaderVariantId);
+  if (variant) return { name: variant.abilityName, desc: variant.abilityDesc };
+  return definition?.leaderAbilityName
+    ? { name: definition.leaderAbilityName, desc: definition.leaderAbilityDesc ?? '' }
+    : undefined;
 }
 
 export function civAdjective(civ: Civ): string {
@@ -302,11 +314,10 @@ export function openCityPanel(app: GameApp, cityId: number): void {
       Object.keys(st.specialistSlots).length === 0 ? el('div', { className: 'small muted', text: 'Build a building in a specialty district to unlock specialist slots.' }) : null,
     );
     const cityDistricts = state.tiles.filter((tile) => tile.cityId === live.id && tile.district);
-    const aircraftCapacity = cityDistricts.filter((tile) => tile.district?.type === 'aerodrome' &&
-      tile.district.complete && !tile.district.pillaged).reduce((sum, tile) => sum +
-        (DISTRICT_BY_ID.aerodrome?.aircraftCapacity ?? 2) + (tile.district?.buildings ?? [])
-          .filter((id) => !tile.district?.pillagedBuildings?.includes(id))
-          .reduce((buildingSlots, id) => buildingSlots + (BUILDING_BY_ID[id]?.aircraftSlots ?? 0), 0), 0);
+    const aircraftBases = state.tiles.filter((tile) => tile.cityId === live.id ||
+      tile.q === live.q && tile.r === live.r).filter((tile) => aircraftBaseCapacity(state, tile, live.owner) > 0);
+    const aircraftCapacity = aircraftBases.reduce((sum, tile) => sum + aircraftBaseCapacity(state, tile, live.owner), 0);
+    const aircraftBased = aircraftBases.reduce((sum, tile) => sum + aircraftAtBase(state, live.owner, tile), 0);
     const current = live.production[0];
     const buyTiles = button('Buy Tiles on Map', 'btn btn-gold btn-sm', () => { m.close(); app.enterTilePurchase(cityId); });
     overview.append(
@@ -317,7 +328,7 @@ export function openCityPanel(app: GameApp, cityId: number): void {
       el('div', { className: 'city-management' },
         el('div', { className: 'detail-list' },
           detailLine('Buildings', st.buildings.map((b) => BUILDING_BY_ID[b]?.name ?? b).join(', ') || 'None'),
-          aircraftCapacity > 0 ? detailLine('Aircraft capacity', `${aircraftCapacity} slots`) : null,
+          aircraftCapacity > 0 ? detailLine('Aircraft capacity', `${aircraftBased}/${aircraftCapacity} slots`) : null,
           detailLine('Districts', cityDistricts.map((tile) => DISTRICT_BY_ID[tile.district!.type]?.name ?? tile.district!.type).join(', ') || 'None'),
           detailLine('Religion', live.religion !== null ? religionById(state, live.religion)?.name ?? '—' : 'None'),
           detailLine('Maintenance', `${fmt(st.maintenance, 1)} Gold/turn`),
@@ -878,8 +889,11 @@ export function openGovernmentPanel(app: GameApp): void {
 
     const governorCards = el('div', { className: 'gov-list' });
     const governorCities = state.cities.filter((city) => city.owner === civ.id ||
-      (getCiv(state, city.owner)?.isCityState && civ.diplomacy[city.owner]?.met));
+      (getCiv(state, city.owner)?.isCityState && civ.diplomacy[city.owner]?.met) ||
+      (gameHasExpansion(state, 'gatheringStorm') && civ.civ === 'ottomans' && civ.leader === 'Suleiman' && city.isCapital &&
+        !getCiv(state, city.owner)?.isCityState && civ.diplomacy[city.owner]?.met && !civ.diplomacy[city.owner]?.war));
     for (const definition of GOVERNORS) {
+      if (definition.id === 'ibrahim' && (!gameHasExpansion(state, 'gatheringStorm') || civ.civ !== 'ottomans' || civ.leader !== 'Suleiman')) continue;
       const governor = civ.governors?.find((entry) => entry.id === definition.id);
       if (!governor) {
         governorCards.append(el('div', { className: 'gov-card' },
@@ -895,10 +909,11 @@ export function openGovernmentPanel(app: GameApp): void {
       }
       const currentCity = state.cities.find((city) => city.id === governor.assignedCityId);
       const targetCities = governorCities.filter((city) =>
-        city.owner === civ.id || (definition.id === 'amani' && getCiv(state, city.owner)?.isCityState));
+        city.owner === civ.id || (definition.id === 'amani' && getCiv(state, city.owner)?.isCityState) ||
+        (definition.id === 'ibrahim' && city.isCapital && !getCiv(state, city.owner)?.isCityState));
       const citySelect = el('select', { className: 'input' });
       for (const city of targetCities) {
-        const option = el('option', { text: city.name + (city.owner === civ.id ? '' : ' (City-State)') });
+        const option = el('option', { text: city.name + (city.owner === civ.id ? '' : getCiv(state, city.owner)?.isCityState ? ' (City-State)' : ' (Foreign Capital)') });
         option.value = String(city.id);
         if (city.id === governor.assignedCityId) option.selected = true;
         citySelect.append(option);
@@ -954,9 +969,13 @@ export function openGovernmentPanel(app: GameApp): void {
       });
     }
 
-    m.body.append(head, section('Governments', govs),
-      ...(gameHasExpansion(state, 'riseAndFall') ? [section('Governors (' + civ.governorTitles + ' Titles available)', governorCards)] : []),
-      section('Policy Cards (' + used + '/' + slots.length + ' slots)', policyBox));
+    // Keep the active configuration and cards near the top. The long
+    // Government/Governor lists previously pushed policy assignment below
+    // the fold, hiding the main interaction from players.
+    m.body.append(head,
+      section('Policy Cards (' + used + '/' + slots.length + ' slots)', policyBox),
+      section('Governments', govs),
+      ...(gameHasExpansion(state, 'riseAndFall') ? [section('Governors (' + civ.governorTitles + ' Titles available)', governorCards)] : []));
   };
   render();
 }
@@ -1209,6 +1228,8 @@ export function openDiplomacyPanel(app: GameApp): void {
       const checkFormalWar = canDeclareFormalWar(state, civ.id, other.id);
       const checkGoldenAgeWar = canDeclareGoldenAgeWar(state, civ.id, other.id);
       const checkProtectorateWar = canDeclareProtectorateWar(state, civ.id, other.id);
+      const checkLiberationWar = canDeclareLiberationWar(state, civ.id, other.id);
+      const checkTerritorialExpansionWar = canDeclareTerritorialExpansionWar(state, civ.id, other.id);
       const canPeace = canMakePeace(state, civ.id, other.id);
       const actions = el('div', { className: 'diplo-actions' });
       if (war) {
@@ -1247,6 +1268,20 @@ export function openDiplomacyPanel(app: GameApp): void {
               app.refresh(); render();
             }, 'Protectorate War');
           }, { disabled: !checkProtectorateWar.ok, title: checkProtectorateWar.reason ?? 'Uses the Protectorate War Casus Belli.' }),
+          ...(civ.civ === 'scotland' && civ.leader === 'Robert the Bruce' ? [button('Liberation War', 'btn btn-sm btn-danger', () => {
+            confirmDialog(`Declare a Liberation War on ${civLeader(other)} of ${civName(other)}?`, () => {
+              const r = declareWarAction(state, other.id, 'liberation');
+              if (!r.ok) toast(r.reason ?? 'Cannot declare a Liberation War.', 'bad');
+              app.refresh(); render();
+            }, 'Liberation War');
+          }, { disabled: !checkLiberationWar.ok, title: checkLiberationWar.reason ?? 'Uses Bannockburn: +100% Production and +2 Movement for 10 turns.' })] : []),
+          ...(civ.civ === 'india' && civ.leaderVariantId === 'chandragupta' ? [button('Territorial Expansion War', 'btn btn-sm btn-danger', () => {
+            confirmDialog(`Declare a Territorial Expansion War on ${civLeader(other)} of ${civName(other)}?`, () => {
+              const r = declareWarAction(state, other.id, 'territorialExpansion');
+              if (!r.ok) toast(r.reason ?? 'Cannot declare a Territorial Expansion War.', 'bad');
+              app.refresh(); render();
+            }, 'Territorial Expansion War');
+          }, { disabled: !checkTerritorialExpansionWar.ok, title: checkTerritorialExpansionWar.reason ?? 'Uses Arthashastra: +2 Movement and +5 Combat Strength for 10 turns.' })] : []),
           button('Friendship', 'btn btn-sm btn-ghost', () => {
             const r = declareFriendshipAction(state, other.id);
             if (!r.ok) toast(r.reason ?? 'Cannot declare friendship.', 'bad');
@@ -1303,7 +1338,7 @@ export function openDiplomacyPanel(app: GameApp): void {
             else toast(`You greet ${civLeader(other)}. Relations improve.`, 'good');
             app.refresh(); render();
           }, { disabled: !!d.greeted }),
-          button(d.tradeAgreement ? `Trade Deal (${d.tradeTurns ?? 0}t)` : 'Trade Deal', 'btn btn-sm btn-ghost', () => {
+          button(d.tradeAgreement ? `Mutual Gold Agreement (${d.tradeTurns ?? 0}t)` : 'Mutual Gold Agreement', 'btn btn-sm btn-ghost', () => {
             const r = tradeAgreementAction(state, other.id);
             if (!r.ok) toast(r.reason ?? 'Cannot trade.', 'bad');
             app.refresh(); render();
@@ -1321,17 +1356,47 @@ export function openDiplomacyPanel(app: GameApp): void {
             app.refresh(); render();
           }, { disabled: !civ.civics.includes('earlyEmpire') || !other.civics.includes('earlyEmpire') }),
         );
+        const sellOptions = luxuryTradeOptions(state, civ.id);
+        const buyOptions = luxuryTradeOptions(state, other.id);
+        const activeLuxuryDeals = (state.luxuryResourceDeals ?? []).filter((deal) =>
+          deal.turnsRemaining > 0 && ((deal.sellerId === civ.id && deal.buyerId === other.id) ||
+            (deal.sellerId === other.id && deal.buyerId === civ.id)));
+        if (sellOptions.length || buyOptions.length || activeLuxuryDeals.length) {
+          const resourceDeals = el('details', { className: 'luxury-deal-options' });
+          resourceDeals.append(el('summary', { text: 'Luxury resource deals' }));
+          for (const deal of activeLuxuryDeals) {
+            const direction = deal.sellerId === civ.id ? 'You provide' : 'You receive';
+            resourceDeals.append(el('div', { className: 'small muted', text:
+              `${direction} ${RESOURCE_BY_ID[deal.resourceId]?.name ?? deal.resourceId} · ${deal.turnsRemaining} turns · ${deal.sellerId === civ.id ? '+2' : '−2'} Gold/turn` }));
+          }
+          for (const option of sellOptions) {
+            resourceDeals.append(button(`Sell ${option.name} (+2 Gold/turn)`, 'btn btn-sm btn-ghost', () => {
+              const result = luxuryResourceDealAction(state, other.id, option.resourceId, 'sell');
+              if (!result.ok) toast(result.reason ?? 'Luxury trade was refused.', 'bad');
+              app.refresh(); render();
+            }, { disabled: (otherRelation?.attitude ?? 0) < -10, title: `${option.availableCopies} spare copy/copies available.` }));
+          }
+          for (const option of buyOptions) {
+            resourceDeals.append(button(`Buy ${option.name} (costs 2 Gold/turn)`, 'btn btn-sm btn-ghost', () => {
+              const result = luxuryResourceDealAction(state, other.id, option.resourceId, 'buy');
+              if (!result.ok) toast(result.reason ?? 'Luxury trade was refused.', 'bad');
+              app.refresh(); render();
+            }, { disabled: (otherRelation?.attitude ?? 0) < -10, title: `${option.availableCopies} spare copy/copies available.` }));
+          }
+          actions.append(resourceDeals);
+        }
       }
       majorList.append(el('div', { className: `diplo-card ${war ? 'at-war' : ''}` },
         el('div', { className: 'diplo-head' },
           civDot(other, 14),
           el('div', { className: 'diplo-name' },
             el('strong', { text: `${civLeader(other)} of ${civName(other)}` }),
-            el('div', { className: 'small muted', text: `${CIV_BY_ID[other.civ]?.abilityName ?? ''} · ${status} · Visibility ${diplomaticVisibilityName(ourVisibility)} (${ourVisibility}) vs ${diplomaticVisibilityName(theirVisibility)} (${theirVisibility}) · attitude ${Math.round(d.attitude)} · ${grievanceLabel}` }),
+            el('div', { className: 'small muted', text: `${civAbilityForRuleset(other.civ, state.ruleset ?? 'gatheringStorm').name} · ${status} · Visibility ${diplomaticVisibilityName(ourVisibility)} (${ourVisibility}) vs ${diplomaticVisibilityName(theirVisibility)} (${theirVisibility}) · attitude ${Math.round(d.attitude)} · ${grievanceLabel}` }),
           ),
           war ? el('span', { className: 'pill pill-red', text: 'AT WAR' }) : d.friendship ? el('span', { className: 'pill pill-green', text: 'FRIENDS' }) : el('span', { className: 'pill', text: attitudeLabel(d.attitude).toUpperCase() }),
         ),
-        el('div', { className: 'small muted', text: CIV_BY_ID[other.civ]?.abilityDesc ?? '' }),
+        el('div', { className: 'small muted', text: civAbilityForRuleset(other.civ, state.ruleset ?? 'gatheringStorm').desc }),
+        civLeaderAbility(other) ? el('div', { className: 'small muted', text: `${civLeaderAbility(other)!.name}: ${civLeaderAbility(other)!.desc}` }) : null,
         actions,
       ));
     }

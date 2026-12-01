@@ -21,14 +21,14 @@ import { hexDistance } from './hex';
 import { promotionsForFreeLevel, promoteUnit } from './units';
 import { effectiveEnvoyCount } from './governors';
 import { syncSuzerainWars } from './diplomacy';
-import { expandCityStateBordersForEnvoys } from './borders';
+import { claimNextBorderTile, expandCityStateBordersForEnvoys } from './borders';
 import { hasActiveGovernment } from './government';
 
 function strongestBuildableMilitaryUnit(state: GameState, civ: Civ, origin?: { q: number; r: number }): UnitDef | undefined {
   const cities = state.cities.filter((city) => city.owner === civ.id);
   if (!cities.length) return undefined;
   return availableUnitsForCiv(state, civ)
-    .filter((def) => !!(def.strength || def.rangedStrength || def.bombardStrength) && def.class !== 'support')
+    .filter((def) => def.domain === 'land' && !!(def.strength || def.rangedStrength || def.bombardStrength) && def.class !== 'support')
     .filter((def) => cities.some((city) => !unitBuildBlocker(state, civ, def, city, false, 1)))
     .filter((def) => !origin || !!findUnitSpawnTile(state, civ.id, def.id, origin.q, origin.r))
     .sort((a, b) => Math.max(b.strength ?? 0, b.rangedStrength ?? 0, b.bombardStrength ?? 0) -
@@ -205,6 +205,9 @@ export function passGreatPerson(state: GameState, civ: Civ, personId: string): {
 export function greatPersonPatronageCost(state: GameState, civ: Civ, def: GreatPersonDef, currency: 'gold' | 'faith'): number {
   const remaining = Math.max(0, Math.ceil(greatPersonCost(state, civ, def) - greatPersonPoints(state, civ, def.class)));
   let price = currency === 'gold' ? 200 + 15 * remaining : 150 + 10 * remaining;
+  if (currency === 'gold' && civ.civ === 'mali' && civ.leaderVariantId === 'sundiataKeita') {
+    price = Math.round(price * 0.8);
+  }
   if (currency === 'gold' && !gameHasExpansion(state, 'riseAndFall') && hasActiveGovernment(civ, 'democracy')) {
     price = Math.round(price * 0.5);
   }
@@ -279,6 +282,9 @@ export function recruitGreatPerson(
     addEraScore(state, civ, 1, `Earned or purchased a Great Person for Sky and Stars (${def.name})`);
   }
   civ.greatPeopleRecruited.push(`${def.class}:${def.id}`);
+  if (civ.civ === 'sweden' && gameHasExpansion(state, 'gatheringStorm')) {
+    civ.diplomaticFavor += Math.round(50 * gameSpeedCostMultiplier(state.gameSpeed));
+  }
   progressCityStateQuests(state, civ.id, 'recruitGreatPerson', def.class);
   if (def.class === 'scientist') {
     for (const libraryOwner of state.civs) {
@@ -652,6 +658,14 @@ export function activateGreatPersonUnit(state: GameState, unit: Unit): { ok: boo
     }
   }
   if (def.retireEnvoys) civ.envoys += def.retireEnvoys;
+  if (def.retireAircraftSlots) {
+    const tile = getTile(state, unit.q, unit.r);
+    if (!tile?.district || tile.district.pillaged ||
+        (DISTRICT_BY_ID[tile.district.type]?.replaces ?? tile.district.type) !== 'aerodrome') {
+      return { ok: false, reason: 'Retire Marina Raskova on a completed, unpillaged Aerodrome.' };
+    }
+    tile.district.greatPersonAircraftSlotsBonus = (tile.district.greatPersonAircraftSlotsBonus ?? 0) + def.retireAircraftSlots;
+  }
   if (def.retireGoldStandardSpeed) civ.gold += Math.round(def.retireGoldStandardSpeed * gameSpeedCostMultiplier(state.gameSpeed));
   if (def.retireRandomTechBoostEras) {
     grantRandomTechBoosts(state, civ, def.name, def.retireRandomTechBoostEras,
@@ -698,6 +712,20 @@ export function activateGreatPersonUnit(state: GameState, unit: Unit): { ok: boo
     grantRandomTechBoosts(state, civ, def.name, def.randomTechBoostEras, def.randomTechBoostCount ?? 1);
   }
   if (def.randomTechBoostEra) grantRandomTechBoost(state, civ, def.name, def.randomTechBoostEra);
+  if (civ.civ === 'russia' && city && tile && state.tiles.some((districtTile) =>
+    districtTile.cityId === city.id && districtTile.owner === civ.id && districtTile.district?.type === 'lavra' &&
+    districtTile.district.complete && !districtTile.district.pillaged)) {
+    const expandedTile = claimNextBorderTile(state, city);
+    if (expandedTile) {
+      city.culturePlotsAcquired = (city.culturePlotsAcquired ?? 0) + 1;
+      city.cultureThreshold = (10 + Math.pow(6 * city.culturePlotsAcquired, 1.3)) * gameSpeedCostMultiplier(state.gameSpeed);
+      state.notifications.push({
+        id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+        text: `${city.name}'s Lavra claims an additional tile after a Great Person is expended.`,
+        type: 'city', q: expandedTile.q, r: expandedTile.r,
+      });
+    }
+  }
   // Each charge is a separate activation. A Great Engineer can have an extra
   // charge from the Mausoleum, and additive permanent effects (for example
   // James Watt's Factory Production) must stack once per spent charge.

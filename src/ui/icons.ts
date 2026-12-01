@@ -61,6 +61,9 @@ export const DISTRICT_ICON: Record<DistrictType, string> = {
   holySite: '⛪',
   lavra: '⛪',
   acropolis: '🏛️',
+  suguba: '💰',
+  cothon: '⚓',
+  hippodrome: '🏇',
   encampment: '🛡️',
   ikanda: '🛡️',
   thanh: '🏯',
@@ -86,6 +89,8 @@ export const DISTRICT_ICON: Record<DistrictType, string> = {
   spaceport: '🚀',
   diplomaticQuarter: '🏛️',
   seowon: '🔬',
+  observatory: '🔭',
+  oppidum: '🏰',
 };
 
 export const SPEAR_ICON = '➶';
@@ -166,14 +171,18 @@ const UNIT_ICON_BY_CLASS: Record<UnitClass, string> = {
   navalMelee: '⛵',
   navalRanged: '🚢',
   navalRaider: '🛥️',
+  carrier: '🛳️',
   scout: '🧭',
   settler: '🚩',
   builder: '🔨',
   trader: '🐫',
   missionary: '⛪',
   naturalist: '🌲',
+  archaeologist: '🧭',
   spy: '🕵️',
   greatPerson: '🕊️',
+  airFighter: '🛩️',
+  airBomber: '🛫',
 };
 
 export function unitIcon(id: string, cls?: UnitClass): string {

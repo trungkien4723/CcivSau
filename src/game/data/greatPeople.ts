@@ -194,6 +194,13 @@ export const GREAT_PEOPLE: GreatPersonDef[] = [
     militaryAura: { range: 2, unitEras: ['modern', 'atomic'], combatStrength: 5, movement: 1 },
   },
   {
+    id: 'marinaRaskova', name: 'Marina Raskova', class: 'general', era: 'modern', cost: 660,
+    effect: 'Modern and Atomic land units within 2 tiles gain +5 Combat Strength and +1 Movement. Retire on an Aerodrome to permanently add 1 aircraft slot to it.',
+    desc: 'Provides +5 Combat Strength and +1 Movement to Modern and Atomic land units within 2 tiles. Retire on an Aerodrome to add one aircraft slot to that district.',
+    activationDistrict: 'aerodrome', activationUnitType: 'greatGeneral', activationCharges: 1, retireAircraftSlots: 1,
+    militaryAura: { range: 2, unitEras: ['modern', 'atomic'], combatStrength: 5, movement: 1 },
+  },
+  {
     id: 'sudirman', name: 'Sudirman', class: 'general', era: 'atomic', cost: 960,
     effect: 'Atomic and Information era land units within 2 tiles gain +5 Combat Strength and +1 Movement. Retire to grant 1 promotion level and +100% combat experience to a military land unit.',
     desc: 'Provides +5 Combat Strength and +1 Movement to Atomic and Information era land units within 2 tiles. Retire to grant one promotion level and +100% combat experience to an eligible military land unit within 2 tiles.',

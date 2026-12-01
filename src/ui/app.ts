@@ -12,9 +12,9 @@ import {
   openReligionPanel, openResearchPanel, openSavePanel,
 } from './panels';
 import {
-  activateGreatPersonAction, activateGreatWorkAction, attackCityAction, attackDefensibleDistrictAction, attackUnitAction, buildImprovementAction, buildMilitaryRoadAction, canLiberateCityAction, canRazeCityAction, condemnHereticAction, convertAdjacentBarbariansAction, disbandAction, endTurnAction, formMilitaryFormationAction, liberateCityAction, razeCityAction, retireGreatGeneralAction, retireGreatGeneralForPromotionAction, retireGreatGeneralForCombatStrengthAction, retireGreatAdmiralAction, retireGreatAdmiralForPromotionAction, retireGreatAdmiralToCityStateAction, evangelizeBeliefAction, foundReligionWithProphetAction, harvestFeatureAction, harvestResourceAction, healReligiousUnitsAction, launchInquisitionAction, plantWoodsAction, pillageImprovementAction, removeHeresyAction, repairImprovementAction, royalSocietyAction, rushDistrictAction, rushEngineeringDistrictAction, theologicalCombatAction, upgradeUnitAction,
-  establishTradeRouteAction, fortifyAction, foundCityAction, moveUnitAction, paradropUnitAction, promoteAction,
-  cityBombardAction, encampmentBombardAction, declareWarAction, purchaseCityTileAction,
+  activateGreatPersonAction, activateGreatWorkAction, airPillageAction, attackCityAction, attackDefensibleDistrictAction, attackUnitAction, buildImprovementAction, buildMilitaryRoadAction, canLiberateCityAction, canRazeCityAction, condemnHereticAction, convertAdjacentBarbariansAction, disbandAction, endTurnAction, formMilitaryFormationAction, formMovementEscortAction, releaseMovementEscortAction, liberateCityAction, razeCityAction, retireGreatGeneralAction, retireGreatGeneralForPromotionAction, retireGreatGeneralForCombatStrengthAction, retireGreatAdmiralAction, retireGreatAdmiralForPromotionAction, retireGreatAdmiralToCityStateAction, evangelizeBeliefAction, foundReligionWithProphetAction, harvestFeatureAction, harvestResourceAction, healReligiousUnitsAction, launchInquisitionAction, plantWoodsAction, pillageImprovementAction, removeHeresyAction, repairImprovementAction, royalSocietyAction, rushDistrictAction, rushEngineeringDistrictAction, rushWonderAction, theologicalCombatAction, upgradeUnitAction, excavateAntiquitySiteAction,
+  establishTradeRouteAction, fortifyAction, foundCityAction, moveUnitAction, paradropUnitAction, promoteAction, rebaseAircraftAction, patrolAircraftAction,
+  cityBombardAction, encampmentBombardAction, oppidumBombardAction, declareWarAction, purchaseCityTileAction,
   greetAction, openBordersAction, tradeAgreementAction,
   setCityProductionAction, buyFaithDistrictAction, buyGoldDistrictAction, setCivicAction, setResearchAction, spreadReligionAction, designateNationalParkAction,
   unitActionView, selectDedicationsAction,
@@ -23,11 +23,12 @@ import { dedicationsAvailableInEra, requiredDedicationCount } from '../game/dedi
 import { gameHasExpansion, improvementRequiredCivic, improvementRequiredTech } from '../game/ruleset';
 import { canActivateGreatPersonUnit, greatAdmiralCityStateTakeoverTargets, greatAdmiralPromotionTargets } from '../game/greatPeople';
 import { GREAT_PERSON_BY_ID } from '../game/data/greatPeople';
+import { aircraftAtBase, aircraftBaseCapacity } from '../game/aircraft';
 import { greatGeneralFormationTargets, greatAdmiralFormationTargets } from '../game/formations';
 import {
-  availablePromotions, promotionsForFreeLevel, canFortifyUnit, canPillageCurrent, coastalRaidTargets, movementTiles, paradropTargets, validImprovementsForTile, unitAwaitsOrders, unitIsCivilian,
+  availablePromotions, promotionsForFreeLevel, canFortifyUnit, canPillageCurrent, canExcavateAntiquitySite, coastalRaidTargets, movementTiles, paradropTargets, aircraftRebaseTiles, aircraftPatrolTiles, validImprovementsForTile, unitAwaitsOrders, unitIsCivilian, movementEscortBlocker,
 } from '../game/units';
-import { attackRange, attackTargets, canAttackCity, canAttackDefensibleDistrict, canAttackUnit, cityBombardTargets, combatPrediction, defensibleDistrictCombatPreview, encampmentBombardTargets, isRangedUnit, theologicalCombatPrediction, unitCaptureChance } from '../game/combat';
+import { airPillageTargets, attackRange, attackTargets, attackUsesRanged, canAttackCity, canAttackDefensibleDistrict, canAttackUnit, cityBombardTargets, combatPrediction, defensibleDistrictCombatPreview, encampmentBombardTargets, oppidumBombardTargets, isRangedUnit, theologicalCombatPrediction, unitCaptureChance, type UnitAttackMode } from '../game/combat';
 import {
   canFoundCity, cityTilePurchaseBlocker, cityTilePurchaseCost, districtPlacementValid, productionCost, wonderPlacementValid,
 } from '../game/cities';
@@ -102,6 +103,11 @@ interface PendingAttack {
   q: number;
   r: number;
   health: AttackHealth[];
+  missionLabel?: string;
+  icon?: string;
+  mode?: UnitAttackMode;
+  modeOptions?: UnitAttackMode[];
+  selectMode?: (mode: UnitAttackMode) => void;
   note?: string;
   warWarning?: string;
   execute: () => void;
@@ -120,6 +126,9 @@ export class GameApp {
   placement: Placement | null = null;
   /** Naval raider waiting for the player to choose an adjacent Coastal Raid plot. */
   coastalRaidUnitId: number | null = null;
+  rebaseUnitId: number | null = null;
+  patrolUnitId: number | null = null;
+  airPillageUnitId: number | null = null;
 
   pendingMove: { unitId: number; q: number; r: number } | null = null;
   private pendingAttack: PendingAttack | null = null;
@@ -225,6 +234,8 @@ export class GameApp {
     this.selectedTileKey = null;
     this.placement = null;
     this.coastalRaidUnitId = null;
+    this.rebaseUnitId = null;
+    this.patrolUnitId = null;
     this.renderer.setState(state);
     this.lastNotificationId = state.notifications.filter((n) => n.civ === state.humanCiv).reduce((max, n) => Math.max(max, n.id), 0);
     this.unread = 0;
@@ -420,6 +431,8 @@ export class GameApp {
     this.pendingMove = null;
     this.tileChoice = null;
     this.coastalRaidUnitId = null;
+    this.rebaseUnitId = null;
+    this.patrolUnitId = null;
     this.updateOverlays();
     this.refresh();
   }
@@ -427,10 +440,13 @@ export class GameApp {
   /** Deselect the current unit without advancing to another unit. */
   private deselectUnit(): void {
     this.pendingAttack = null;
+    this.rebaseUnitId = null;
+    this.patrolUnitId = null;
     const unit = this.selectedUnitId === null
       ? undefined
       : this.state.units.find((u) => u.id === this.selectedUnitId);
     this.selectedUnitId = null;
+    this.rebaseUnitId = null;
     this.selectedCityId = null;
     this.coastalRaidUnitId = null;
     if (unit) this.selectedTileKey = tileKey(unit.q, unit.r);
@@ -445,6 +461,7 @@ export class GameApp {
     this.tileChoice = null;
     this.tilePurchase = null;
     this.pendingAttack = null;
+    this.rebaseUnitId = null;
     const unit = this.state.units.find((u) => u.id === unitId && u.owner === this.state.humanCiv);
     if (!unit) return;
     unit.fortifyOrder = undefined;
@@ -472,6 +489,7 @@ export class GameApp {
     if (!city) return;
     this.selectedCityId = cityId;
     this.selectedUnitId = null;
+    this.rebaseUnitId = null;
     this.coastalRaidUnitId = null;
     this.selectedTileKey = tileKey(city.q, city.r);
     this.updateOverlays();
@@ -486,6 +504,7 @@ export class GameApp {
     this.selectedUnitId = null;
     this.selectedCityId = null;
     this.coastalRaidUnitId = null;
+    this.rebaseUnitId = null;
     this.selectedTileKey = tileKey(tile.q, tile.r);
     this.updateOverlays();
     this.refresh();
@@ -530,10 +549,13 @@ export class GameApp {
     sel.hoverKey = this.hoverKey;
     sel.moveTiles = new Set();
     sel.paradropTiles = new Set();
+    sel.rebaseTiles = new Set();
+    sel.patrolTiles = new Set();
     sel.rangeTiles = new Set();
     sel.attackUnits = new Set();
     sel.attackCities = new Set();
     sel.attackDistricts = new Set();
+    sel.airPillageTiles = new Set();
     sel.placementTiles = new Set();
     sel.placementYields = new Map();
     sel.buyingTiles = !!this.tilePurchase;
@@ -549,6 +571,21 @@ export class GameApp {
     if (unit && unit.moves > 0) {
       sel.moveTiles = movementTiles(this.state, unit);
       for (const tile of paradropTargets(this.state, unit)) sel.paradropTiles.add(tileKey(tile.q, tile.r));
+    }
+    if (this.rebaseUnitId !== null) {
+      const rebasingUnit = this.state.units.find((candidate) => candidate.id === this.rebaseUnitId);
+      if (!rebasingUnit) this.rebaseUnitId = null;
+      else for (const target of aircraftRebaseTiles(this.state, rebasingUnit)) sel.rebaseTiles.add(tileKey(target.q, target.r));
+    }
+    if (this.patrolUnitId !== null) {
+      const patrollingUnit = this.state.units.find((candidate) => candidate.id === this.patrolUnitId);
+      if (!patrollingUnit) this.patrolUnitId = null;
+      else for (const target of aircraftPatrolTiles(this.state, patrollingUnit)) sel.patrolTiles.add(tileKey(target.q, target.r));
+    }
+    if (this.airPillageUnitId !== null) {
+      const bomber = this.state.units.find((candidate) => candidate.id === this.airPillageUnitId);
+      if (!bomber) this.airPillageUnitId = null;
+      else for (const target of airPillageTargets(this.state, bomber)) sel.airPillageTiles.add(tileKey(target.q, target.r));
     }
     if (unit) {
       // Attack envelope: every tile the selected unit could shoot into right now.
@@ -613,6 +650,15 @@ export class GameApp {
       this.refresh();
       return;
     }
+
+    if (this.airPillageUnitId !== null) {
+      const bomber = this.state.units.find((candidate) => candidate.id === this.airPillageUnitId);
+      if (bomber && this.renderer.selection.airPillageTiles.has(tileKey(tile.q, tile.r))) this.previewAirPillage(bomber, tile);
+      this.airPillageUnitId = null;
+      this.updateOverlays();
+      this.refresh();
+      return;
+    }
     if (this.pendingAttack) this.cancelAttack();
     if (this.placement) {
       this.tryPlace(tile);
@@ -622,6 +668,32 @@ export class GameApp {
     const selected = this.selectedUnitId !== null ? this.state.units.find((u) => u.id === this.selectedUnitId) : undefined;
     const cityHere = cityAt(this.state, tile.q, tile.r);
     const unitsHere = unitsAt(this.state, tile.q, tile.r).filter((u) => unitVisibleToCiv(this.state, u, human.id));
+
+    if (this.rebaseUnitId !== null) {
+      const rebasingUnit = this.state.units.find((candidate) => candidate.id === this.rebaseUnitId);
+      if (rebasingUnit && this.renderer.selection.rebaseTiles.has(tileKey(tile.q, tile.r))) {
+        const result = rebaseAircraftAction(this.state, rebasingUnit.id, tile.q, tile.r);
+        if (!result.ok) toast(result.reason ?? 'Cannot rebase aircraft there.', 'bad');
+        else this.selectedTileKey = tileKey(tile.q, tile.r);
+      }
+      this.rebaseUnitId = null;
+      this.updateOverlays();
+      this.refresh();
+      return;
+    }
+
+    if (this.patrolUnitId !== null) {
+      const patrollingUnit = this.state.units.find((candidate) => candidate.id === this.patrolUnitId);
+      if (patrollingUnit && this.renderer.selection.patrolTiles.has(tileKey(tile.q, tile.r))) {
+        const result = patrolAircraftAction(this.state, patrollingUnit.id, tile.q, tile.r);
+        if (!result.ok) toast(result.reason ?? 'Cannot deploy fighter on Patrol.', 'bad');
+        else this.selectedTileKey = tileKey(tile.q, tile.r);
+      }
+      this.patrolUnitId = null;
+      this.updateOverlays();
+      this.refresh();
+      return;
+    }
 
     if (selected && selected.hp > 0) {
       if (this.coastalRaidUnitId === selected.id) {
@@ -717,13 +789,18 @@ export class GameApp {
     this.selectTile(tile);
   }
 
-  private previewAttack(unit: Unit, target: Unit | City | Tile): void {
+  private previewAttack(unit: Unit, target: Unit | City | Tile, requestedMode?: UnitAttackMode): void {
     const owner = target.owner;
     if (owner === undefined) return;
     const isDistrict = 'terrain' in target;
     const isCity = 'pop' in target;
     const from = getTile(this.state, unit.q, unit.r);
-    const range = attackRange(this.state, unit);
+    const unitDef = UNIT_BY_ID[unit.type];
+    const hybridAttack = unitDef?.class === 'melee' && !!unitDef.strength && !!unitDef.rangedStrength;
+    const mode = hybridAttack ? requestedMode ?? 'ranged' : undefined;
+    const modeOptions: UnitAttackMode[] = hybridAttack && hexDistance(unit.q, unit.r, target.q, target.r) === 1
+      ? ['melee', 'ranged'] : hybridAttack ? ['ranged'] : [];
+    const range = attackRange(this.state, unit, mode);
     if (!from || !range) return;
 
     let warWarning: string | undefined;
@@ -753,9 +830,9 @@ export class GameApp {
       return;
     }
 
-    const canAttack = () => isDistrict ? canAttackDefensibleDistrict(this.state, unit, target, true)
-      : isCity ? canAttackCity(this.state, unit, target, true)
-      : canAttackUnit(this.state, unit, target, true);
+    const canAttack = () => isDistrict ? canAttackDefensibleDistrict(this.state, unit, target, true, mode)
+      : isCity ? canAttackCity(this.state, unit, target, true, mode)
+      : canAttackUnit(this.state, unit, target, true, mode);
     if (!canAttack()) {
       toast('That unit cannot attack this target from its current position.', 'info');
       return;
@@ -763,31 +840,39 @@ export class GameApp {
 
     const attacker: AttackHealth = { name: UNIT_BY_ID[unit.type]?.name ?? unit.type, current: unit.hp, remaining: unit.hp, max: 100 };
     const health = [attacker];
-    const minimumHp = isRangedUnit(unit) && (isCity || isDistrict) ? 1 : 0;
+    const minimumHp = attackUsesRanged(unit, mode) && (isCity || isDistrict) ? 1 : 0;
     let note: string | undefined;
     if (isDistrict) {
-      const prediction = defensibleDistrictCombatPreview(this.state, unit, target);
+      const prediction = defensibleDistrictCombatPreview(this.state, unit, target, mode);
       const district = target.district!;
       const hp = district.hp ?? 100;
       const city = target.cityId === undefined ? undefined : getCity(this.state, target.cityId);
       const wallHp = district.outerDefenseHp ?? (city ? outerDefenseHp(city) : 0);
-      attacker.remaining = Math.max(0, unit.hp - prediction.retaliation);
+      attacker.remaining = Math.max(0, unit.hp - prediction.retaliation - prediction.interceptionDamage);
+      if (UNIT_BY_ID[unit.type]?.class === 'airBomber' && attacker.remaining < 50) {
+        note = 'The bomber would finish below 50 HP, so it cannot damage the target.';
+      }
       health.push({ name: DISTRICT_BY_ID[district.type]?.name ?? 'Encampment', current: hp, remaining: Math.max(minimumHp, hp - prediction.districtDamage), max: Math.max(100, hp) });
       if (wallHp > 0) health.push({ name: 'Defenses', current: wallHp, remaining: Math.max(0, wallHp - prediction.wallDamage), max: city ? outerDefenseMaxHp(city) : wallHp });
     } else {
-      const prediction = combatPrediction(this.state, unit, target);
+      const prediction = combatPrediction(this.state, unit, target, mode);
       const def = isCity ? undefined : UNIT_BY_ID[target.type];
       const directSupportAttack = def?.class === 'support' && UNIT_BY_ID[unit.type]?.canAttackSupportDirectly;
       const combatTarget = isCity || directSupportAttack || !!(def?.strength || def?.rangedStrength || def?.bombardStrength);
       let remaining = Math.max(minimumHp, target.hp - (isCity ? prediction.estimatedCityDamage : prediction.estimatedDamage));
+      attacker.remaining = Math.max(0, unit.hp - prediction.estimatedRetaliation - prediction.estimatedInterceptionDamage);
+      if (UNIT_BY_ID[unit.type]?.class === 'airBomber' && attacker.remaining < 50) {
+        note = 'The bomber would finish below 50 HP, so it cannot damage the target.';
+      }
       if (combatTarget) {
-        attacker.remaining = Math.max(0, unit.hp - prediction.estimatedRetaliation);
-        const captureChance = !isCity && unit.type === 'eagleWarrior' ? unitCaptureChance(unit, target) : 0;
-        if (captureChance > 0) note = `${captureChance}% chance to create a Builder on defeat`;
+        const captureChance = !isCity ? unitCaptureChance(unit, target, this.state) : 0;
+        if (captureChance > 0) note = unit.type === 'eagleWarrior'
+          ? `${captureChance}% chance to create a Builder on defeat`
+          : `${captureChance}% chance to capture the Cavalry unit on defeat`;
       } else if (def?.class === 'settler' || def?.class === 'builder') {
         remaining = 100;
         note = 'Civilian will be captured';
-      } else if (!isCity && (def?.class === 'greatPerson' || def?.class === 'naturalist')) {
+      } else if (!isCity && (def?.class === 'greatPerson' || def?.class === 'naturalist' || def?.class === 'archaeologist')) {
         remaining = nearestCityRefuge(this.state, target) ? target.hp : 0;
         note = remaining ? 'Civilian will retreat' : 'Civilian will be destroyed';
       } else {
@@ -802,7 +887,8 @@ export class GameApp {
     }
 
     this.showAttackPreview({
-      q: target.q, r: target.r, health, note, warWarning,
+      q: target.q, r: target.r, health, note, warWarning, mode, modeOptions,
+      selectMode: hybridAttack ? (selectedMode) => this.previewAttack(unit, target, selectedMode) : undefined,
       execute: () => {
         if (target.owner !== owner || !canAttack()) {
           toast('That target is no longer available.', 'info');
@@ -812,14 +898,46 @@ export class GameApp {
           const result = declareWarAction(this.state, owner);
           if (!result.ok) { toast(result.reason ?? 'Could not declare war.', 'bad'); return; }
         }
-        const result = isDistrict ? attackDefensibleDistrictAction(this.state, unit.id, target.q, target.r)
-          : isCity ? attackCityAction(this.state, unit.id, target.id)
-          : attackUnitAction(this.state, unit.id, target.id);
+        const result = isDistrict ? attackDefensibleDistrictAction(this.state, unit.id, target.q, target.r, mode)
+          : isCity ? attackCityAction(this.state, unit.id, target.id, mode)
+          : attackUnitAction(this.state, unit.id, target.id, mode);
         if (!result.ok) toast(result.reason ?? 'Cannot attack that target.', 'bad');
         else if (isCity && target.owner === unit.owner && owner !== unit.owner &&
           (canLiberateCityAction(this.state, target.id).ok || canRazeCityAction(this.state, target.id).ok)) {
           this.openCityCaptureChoice(target.id);
         }
+        this.selectedTileKey = tileKey(unit.q, unit.r);
+      },
+    });
+  }
+
+  private previewAirPillage(unit: Unit, target: Tile): void {
+    const owner = target.owner;
+    if (owner === undefined) return;
+    const targetCiv = owner >= 0 ? getCiv(this.state, owner) : undefined;
+    const warWarning = targetCiv && !this.human.diplomacy[owner]?.war
+      ? `Declares war on ${civName(targetCiv)}` : undefined;
+    const building = target.district?.buildings
+      .filter((id) => !(target.district?.pillagedBuildings ?? []).includes(id))
+      .sort((a, b) => (BUILDING_BY_ID[b]?.cost ?? 0) - (BUILDING_BY_ID[a]?.cost ?? 0))[0];
+    const label = building ? BUILDING_BY_ID[building]?.name ?? building :
+      target.improvement ? (IMPROVEMENT_BY_ID[target.improvement]?.name ?? target.improvement) : 'District improvement';
+    const hasSuperfortress = unit.promotions.includes('superfortress');
+    this.showAttackPreview({
+      q: target.q, r: target.r, health: [], missionLabel: 'Strategic Bombing', icon: '💣',
+      note: `${label} will be pillaged with no material reward.${hasSuperfortress ? '' : ' The Bomber must remain at 50 HP or more after interception.'}`,
+      warWarning,
+      execute: () => {
+        if (!airPillageTargets(this.state, unit).some((tile) => tile.q === target.q && tile.r === target.r)) {
+          toast('That tile can no longer be pillaged by air.', 'info');
+          return;
+        }
+        if (warWarning && !this.human.diplomacy[owner]?.war) {
+          const result = declareWarAction(this.state, owner);
+          if (!result.ok) { toast(result.reason ?? 'Could not declare war.', 'bad'); return; }
+        }
+        const result = airPillageAction(this.state, unit.id, target.q, target.r);
+        if (!result.ok) toast(result.reason ?? 'Air pillage failed.', 'bad');
         this.selectedTileKey = tileKey(unit.q, unit.r);
       },
     });
@@ -1179,11 +1297,13 @@ export class GameApp {
       });
       this.tileActions.append(
         el('div', { className: 'attack-preview-head' },
-          el('span', { className: 'small muted', text: 'Estimated HP after attack' }),
+          el('span', { className: 'small muted', text: attack.health.length
+            ? `Estimated HP after attack${attack.mode ? ` · ${attack.mode} attack` : ''}`
+            : `Confirm ${attack.missionLabel ?? 'attack'}` }),
           el('div', { className: 'attack-preview-buttons' },
             el('button', {
-              className: 'tile-action-btn attack', title: attack.warWarning ? 'Declare war and attack' : 'Confirm attack',
-              attrs: { 'aria-label': attack.warWarning ? 'Declare war and attack' : 'Confirm attack' },
+              className: 'tile-action-btn attack', title: attack.warWarning ? 'Declare war and attack' : `Confirm ${attack.missionLabel ?? 'attack'}`,
+              attrs: { 'aria-label': attack.warWarning ? 'Declare war and attack' : `Confirm ${attack.missionLabel ?? 'attack'}` },
               onclick: () => {
                 if (this.busy || this.pendingAttack !== attack) return;
                 this.pendingAttack = null;
@@ -1191,13 +1311,24 @@ export class GameApp {
                 this.updateOverlays();
                 this.refresh();
               },
-            }, '⚔️'),
+            }, attack.icon ?? '⚔️'),
             el('button', {
               className: 'tile-action-btn', title: 'Cancel attack',
               attrs: { 'aria-label': 'Cancel attack' }, onclick: () => this.cancelAttack(),
             }, '✕'),
           ),
         ),
+        ...(attack.modeOptions && attack.modeOptions.length > 1 && attack.selectMode
+          ? [el('div', { className: 'attack-mode-options', attrs: { 'aria-label': 'Choose attack mode' } },
+            ...attack.modeOptions.map((mode) => el('button', {
+              className: `attack-mode-option ${attack.mode === mode ? 'selected' : ''}`,
+              attrs: { 'aria-pressed': attack.mode === mode, 'aria-label': `${mode === 'melee' ? 'Melee' : 'Ranged'} attack` },
+              onclick: () => {
+                if (this.busy || this.pendingAttack !== attack || attack.mode === mode) return;
+                attack.selectMode?.(mode);
+              },
+            }, `${mode === 'melee' ? '⚔️ Melee' : '🏹 Ranged'}`)),
+          )] : []),
         ...health,
       );
       if (attack.note) this.tileActions.append(el('div', { className: 'small muted attack-preview-note', text: attack.note }));
@@ -1440,8 +1571,8 @@ export class GameApp {
     const header = el('div', { className: 'unit-head' },
       el('div', { className: 'unit-portrait', style: { '--civ-color': civ.color } }, iconGlyph(unitIcon(unit.type, def.class))),
       el('div', { className: 'unit-title' },
-        el('div', { className: 'unit-name' }, el('strong', { text: `${def.name}${formationKind(unit) ? ` · ${formationKind(unit)![0].toUpperCase()}${formationKind(unit)!.slice(1)}` : ''}` }), span('pill', unit.fortified ? 'Fortified' : `${Math.round(unit.hp)} HP`)),
-        el('div', { className: 'small muted', text: `${tileInfo} · ${def.desc}` }),
+        el('div', { className: 'unit-name' }, el('strong', { text: `${def.name}${formationKind(unit) ? ` · ${formationKind(unit)![0].toUpperCase()}${formationKind(unit)!.slice(1)}` : ''}` }), span('pill', unit.airPatrolling ? 'Patrolling' : unit.fortified ? 'Fortified' : `${Math.round(unit.hp)} HP`)),
+        el('div', { className: 'small muted', text: `${unit.escortedBy !== undefined ? `Escorted by ${this.state.units.find((candidate) => candidate.id === unit.escortedBy)?.type === 'jong' ? 'Jong' : 'Keshig'} · ` : ''}${tileInfo} · ${def.desc}` }),
       ),
       el('div', { className: 'unit-hp' },
         el('div', { className: 'hp-bar', style: { '--hp': `${unit.hp}%`, '--hp-color': hpColor } }),
@@ -1451,6 +1582,9 @@ export class GameApp {
     const stats = el('div', { className: 'unit-stats' },
       el('div', { className: 'unit-stat' }, span('muted small', 'Moves'), el('strong', { text: `${fmt(unit.moves, 1)} / ${fmt(unit.maxMoves, 1)}` })),
       el('div', { className: 'unit-stat' }, span('muted small', 'XP'), el('strong', { text: `${Math.round(unit.xp)}` })),
+      def.class === 'carrier' && tile
+        ? el('div', { className: 'unit-stat' }, span('muted small', 'Aircraft'), el('strong', { text: `${aircraftAtBase(this.state, unit.owner, tile)}/${aircraftBaseCapacity(this.state, tile, unit.owner)}` }))
+        : null,
       unit.charges !== undefined ? el('div', { className: 'unit-stat' }, span('muted small', 'Charges'), el('strong', { text: String(unit.charges) })) : null,
     );
     const march = unit.destination
@@ -1486,6 +1620,81 @@ export class GameApp {
     }
 
     const actions = el('div', { className: 'unit-actions' });
+    if (def.domain === 'air') {
+      const destinations = aircraftRebaseTiles(this.state, unit);
+      if (def.class === 'airBomber') {
+        const targets = airPillageTargets(this.state, unit);
+        if (this.airPillageUnitId === unit.id) {
+          actions.append(button('✕ Cancel Strategic Bombing', 'btn btn-sm btn-ghost', () => {
+            this.airPillageUnitId = null;
+            this.updateOverlays();
+            this.refresh();
+          }));
+        } else if (targets.length) {
+          actions.append(button(`💣 Strategic Bombing (${targets.length})`, 'btn btn-sm btn-danger', () => {
+            this.airPillageUnitId = unit.id;
+            this.updateOverlays();
+            this.refresh();
+          }, { title: 'Choose a visible enemy improvement or district building within range. Air defenses may intercept.' }));
+        }
+      }
+      if (def.class === 'airFighter' && !unit.airPatrolling) {
+        const patrolTargets = aircraftPatrolTiles(this.state, unit);
+        if (this.patrolUnitId === unit.id) {
+          actions.append(button('✕ Cancel Patrol', 'btn btn-sm btn-ghost', () => {
+            this.patrolUnitId = null;
+            this.updateOverlays();
+            this.refresh();
+          }));
+        } else if (patrolTargets.length) {
+          actions.append(button(`🛡 Patrol (${patrolTargets.length})`, 'btn btn-sm btn-primary', () => {
+            this.patrolUnitId = unit.id;
+            this.updateOverlays();
+            this.refresh();
+          }, { title: 'Deploy this Fighter from a friendly air base to a hex within its Movement. It will intercept air attacks within 1 hex until ordered otherwise.' }));
+        }
+      }
+      if (this.rebaseUnitId === unit.id) {
+        actions.append(button('✕ Cancel Rebase', 'btn btn-sm btn-ghost', () => {
+          this.rebaseUnitId = null;
+          this.updateOverlays();
+          this.refresh();
+        }));
+      } else if (destinations.length) {
+        actions.append(button(`${unit.airPatrolling ? '↩ Return to Base' : '↗ Rebase'} (${destinations.length})`, 'btn btn-sm btn-primary', () => {
+          this.rebaseUnitId = unit.id;
+          this.updateOverlays();
+          this.refresh();
+        }, { title: unit.airPatrolling ? 'Return this patrolling Fighter to a friendly air base within twice its Movement.' : 'Choose a friendly Airbase within twice this aircraft’s Movement. Rebase uses its turn.' }));
+      }
+    }
+    if (unit.escortedBy !== undefined) {
+      actions.append(button('↗ Release Escort', 'btn btn-sm', () => {
+        const result = releaseMovementEscortAction(this.state, unit.id);
+        if (!result.ok) toast(result.reason ?? 'Cannot release this escort.', 'bad');
+        this.updateOverlays();
+        this.refresh();
+      }));
+    } else {
+      const escort = unit.type === 'keshig' || unit.type === 'jong'
+        ? unit
+        : this.state.units.find((candidate) => candidate.owner === unit.owner && (candidate.type === 'keshig' || candidate.type === 'jong') &&
+          candidate.q === unit.q && candidate.r === unit.r && !this.state.units.some((passenger) => passenger.escortedBy === candidate.id));
+      const passenger = unit.type === 'keshig' || unit.type === 'jong'
+        ? this.state.units.find((candidate) => candidate.owner === unit.owner && candidate.id !== unit.id &&
+          candidate.q === unit.q && candidate.r === unit.r && (unitIsCivilian(candidate) || UNIT_BY_ID[candidate.type]?.class === 'support') &&
+          candidate.escortedBy === undefined)
+        : escort ? unit : undefined;
+      if (escort && passenger) {
+        const escortBlocker = movementEscortBlocker(this.state, escort, passenger);
+        actions.append(button(`🛡 Escort ${UNIT_BY_ID[passenger.type]?.name ?? passenger.type}`, 'btn btn-sm', () => {
+          const result = formMovementEscortAction(this.state, escort.id, passenger.id);
+          if (!result.ok) toast(result.reason ?? 'Cannot form this escort.', 'bad');
+          this.updateOverlays();
+          this.refresh();
+        }, { disabled: !!escortBlocker, title: escortBlocker ?? `Form an escort; the passenger inherits the ${escort.type === 'keshig' ? 'Keshig' : 'Jong'}’s movement each turn.` }));
+      }
+    }
     const formationReason = formationBlocker(this.state, unit);
     if ((def.strength || def.rangedStrength || def.bombardStrength) && unit.leviedFrom === undefined) {
       const formationSize = unit.formationSize ?? 1;
@@ -1499,11 +1708,10 @@ export class GameApp {
         this.refresh();
       }, { disabled: !!formationReason, title: formationReason ?? 'Combine a matching unit on this or an adjacent tile.' }));
     }
-    if (view.upgrade) {
-      const upgrade = view.upgrade;
+    for (const upgrade of view.upgrades ?? []) {
       const resourceCost = upgrade.resourceCost > 0 ? ` + ${upgrade.resourceCost} ${upgrade.resourceName}` : '';
       actions.append(button(`⬆ Upgrade to ${upgrade.targetName} · ${fmt(upgrade.goldCost)} Gold`, 'btn btn-sm btn-primary', () => {
-        const result = upgradeUnitAction(this.state, unit.id);
+        const result = upgradeUnitAction(this.state, unit.id, upgrade.targetId);
         if (!result.ok) toast(result.reason ?? 'Cannot upgrade this unit.', 'bad');
         this.updateOverlays();
         this.refresh();
@@ -1588,6 +1796,12 @@ export class GameApp {
       }, { title: 'Destroy the enemy Missionary and reduce its Religion’s pressure in nearby cities.' }));
     }
     if (unit.type === 'builder') {
+      actions.append(button('🏛 Rush Wonder (15%)', 'btn btn-sm', () => {
+        const result = rushWonderAction(this.state, unit.id);
+        if (!result.ok) toast(result.reason ?? 'Cannot add Production to this Wonder.', 'bad');
+        this.updateOverlays();
+        this.refresh();
+      }, { disabled: !view.canRushWonder, title: view.canRushWonder ? 'Spend one Builder charge to add 15% of the Wonder’s cost to its active construction order.' : 'Requires Qin Shi Huang’s charged Builder on the active Wonder construction site.' }));
       actions.append(button('🏛 Royal Society Project Boost', 'btn btn-sm', () => {
         const result = royalSocietyAction(this.state, unit.id);
         if (!result.ok) toast(result.reason ?? 'Cannot boost this project.', 'bad');
@@ -1615,6 +1829,14 @@ export class GameApp {
         }, { disabled: !view.canPlantWoods, title: view.canPlantWoods ? 'Spend one Builder charge to plant second-growth Woods.' : 'Requires Conservation and a legal resource-free Grassland, Plains or Tundra tile.' }));
       }
     }
+    if (unit.type === 'toa' && this.human.civ === 'maori') {
+      actions.append(button('🌿 Clear Feature', 'btn btn-sm', () => {
+        const result = harvestFeatureAction(this.state, unit.id);
+        if (!result.ok) toast(result.reason ?? 'Cannot remove this feature.', 'bad');
+        this.updateOverlays();
+        this.refresh();
+      }, { disabled: !view.canHarvestFeature, title: view.canHarvestFeature ? 'Spend the Toa’s build charge to clear Woods, Rainforest or Marsh and receive the feature’s city yield.' : 'Requires an eligible feature in your territory, its technology, and an unused Toa build charge.' }));
+    }
     if (unit.type === 'builder' && (view.canHarvestResource || getTile(this.state, unit.q, unit.r)?.resource)) {
       actions.append(button('⛏️ Harvest Resource', 'btn btn-sm', () => {
         const r = harvestResourceAction(this.state, unit.id);
@@ -1623,22 +1845,25 @@ export class GameApp {
         this.refresh();
       }, { disabled: !view.canHarvestResource, title: view.canHarvestResource ? 'Remove this Bonus resource and receive its city yield.' : 'Only eligible Bonus resources can be harvested after their technology.' }));
     }
-    const canBuildAdjacentSkiResort = unit.type === 'builder' && this.state.tiles.some((target) =>
+    const canBuildAdjacentMountainImprovement = unit.type === 'builder' && this.state.tiles.some((target) =>
       target.terrain === 'mountain' && hexDistance(target.q, target.r, unit.q, unit.r) === 1 &&
-      validImprovementsForTile(this.state, unit, target).some((imp) => imp.id === 'skiResort'));
-    if (view.improvements.length > 0 || canBuildAdjacentSkiResort) {
+      validImprovementsForTile(this.state, unit, target).some((imp) => ['skiResort', 'qhapaqNan'].includes(imp.id)));
+    if (view.improvements.length > 0 || canBuildAdjacentMountainImprovement) {
       actions.append(button('🔨 Build', 'btn btn-sm', () => this.openImprovementPicker(unit.id)));
     }
     if (unit.type === 'missionary' || unit.type === 'apostle') {
       actions.append(button('⛪ Spread', 'btn btn-sm', () => this.openSpreadPicker(unit.id), { disabled: !view.canSpreadReligion }));
     }
-    if (unit.type === 'apostle' && unit.promotions.includes('heathenConversion')) {
-      actions.append(button('✝️ Convert Barbarians', 'btn btn-sm', () => {
+    if (view.canConvertBarbarians) {
+      const qinSacrifice = getCiv(this.state, unit.owner)?.leaderVariantId === 'qinUnifier';
+      actions.append(button('⚑ Convert Barbarians', 'btn btn-sm', () => {
         const result = convertAdjacentBarbariansAction(this.state, unit.id);
         if (!result.ok) toast(result.reason ?? 'Cannot convert Barbarians.', 'bad');
         this.updateOverlays();
         this.refresh();
-      }, { disabled: !view.canConvertBarbarians, title: 'Spend one Spread charge to convert all adjacent Barbarian units.' }));
+      }, { title: qinSacrifice
+        ? 'Sacrifice this Melee unit to convert all adjacent Barbarian units.'
+        : 'Spend one Spread charge to convert all adjacent Barbarian units.' }));
     }
     if (unit.type === 'greatProphet') {
       actions.append(button('🕊️ Found Religion', 'btn btn-sm btn-primary', () => this.openFoundReligionPicker(unit.id), {
@@ -1862,10 +2087,10 @@ export class GameApp {
         this.refresh();
       }, { disabled: !canRetire, title: canRetire ? `Retire ${person.name} to create a ${created}${person.retireFreeUnitPromotionLevels ? ` with ${person.retireFreeUnitPromotionLevels} free promotion level` : ''}.` : `No legal tile is available to create a ${created}, or this Great General has no movement or charge remaining.` }));
     }
-    if (unit.type === 'greatGeneral' && GREAT_PERSON_BY_ID[unit.greatPersonId ?? '']?.retireMods) {
+    if (unit.type === 'greatGeneral' && (GREAT_PERSON_BY_ID[unit.greatPersonId ?? '']?.retireMods || GREAT_PERSON_BY_ID[unit.greatPersonId ?? '']?.retireAircraftSlots)) {
       const person = GREAT_PERSON_BY_ID[unit.greatPersonId ?? '']!;
       const canRetire = canActivateGreatPersonUnit(this.state, unit);
-      actions.append(button(`🎖️ Retire ${person.name} · Apply ability`, 'btn btn-sm btn-primary', () => {
+      actions.append(button(`🎖️ Retire ${person.name} · ${person.retireAircraftSlots ? `Add ${person.retireAircraftSlots} Aerodrome aircraft slot` : 'Apply ability'}`, 'btn btn-sm btn-primary', () => {
         const result = activateGreatPersonAction(this.state, unit.id);
         if (!result.ok) toast(result.reason ?? 'Cannot retire this Great General.', 'bad');
         if (!this.state.units.some((candidate) => candidate.id === unit.id)) this.selectedUnitId = null;
@@ -1933,6 +2158,17 @@ export class GameApp {
         disabled: view.theologicalTargets.length === 0,
         title: view.theologicalTargets.length ? 'Attack an adjacent religious unit without declaring war.' : 'Requires an adjacent unit of another Religion and available movement.',
       }));
+    }
+    if (unit.type === 'archaeologist') {
+      const canExcavate = canExcavateAntiquitySite(this.state, unit);
+      actions.append(button('🏺 Excavate Artifact', 'btn btn-sm btn-gold', () => {
+        const result = excavateAntiquitySiteAction(this.state, unit.id);
+        if (!result.ok) toast(result.reason ?? 'Cannot excavate this site.', 'bad');
+        if (!this.state.units.some((candidate) => candidate.id === unit.id)) this.selectedUnitId = null;
+        this.refresh();
+      }, { disabled: !canExcavate, title: canExcavate
+        ? 'Excavate this Antiquity Site and place the Artifact in the Archaeological Museum that trained this unit.'
+        : 'Requires Natural History, an Antiquity Site, movement, charges and a free slot in the home Museum.' }));
     }
     if (unit.type === 'naturalist' || unit.type === 'mountie') {
       const sites = validNationalParkFootprints(this.state, unit);
@@ -2212,8 +2448,9 @@ export class GameApp {
     const placements = [{ tile, imp: validImprovementsForTile(this.state, unit, tile, { ignoreTech: true }) }];
     if (unit.type === 'builder') {
       for (const target of this.state.tiles.filter((candidate) => candidate.terrain === 'mountain' && hexDistance(candidate.q, candidate.r, unit.q, unit.r) === 1)) {
-        const resort = validImprovementsForTile(this.state, unit, target, { ignoreTech: true }).filter((imp) => imp.id === 'skiResort');
-        if (resort.length) placements.push({ tile: target, imp: resort });
+        const mountainImprovements = validImprovementsForTile(this.state, unit, target, { ignoreTech: true })
+          .filter((imp) => ['skiResort', 'qhapaqNan'].includes(imp.id));
+        if (mountainImprovements.length) placements.push({ tile: target, imp: mountainImprovements });
       }
     }
     const imps = placements.flatMap(({ tile: target, imp }) => imp.map((definition) => ({ tile: target, imp: definition })));
@@ -2242,7 +2479,8 @@ export class GameApp {
           el('div', { className: 'small muted', text: techName ? `Requires ${techName}` : civicName ? `Requires ${civicName}` : 'No technology required' }),
           el('div', { className: 'small', text: shownYields ? Object.entries(shownYields).filter(([, v]) => v).map(([k, v]) => `${YIELD_ICON[k as keyof typeof YIELD_ICON] ?? k}${v && v > 0 ? '+' : ''}${v}`).join(' ') : '' }),
         ),
-        button(imp.id === 'skiResort' && (target.q !== tile.q || target.r !== tile.r) ? `Build at ${target.q}, ${target.r}` : 'Build', 'btn btn-sm btn-primary', () => {
+        button(['skiResort', 'qhapaqNan'].includes(imp.id) && (target.q !== tile.q || target.r !== tile.r)
+          ? `Build at ${target.q}, ${target.r}` : 'Build', 'btn btn-sm btn-primary', () => {
           const r = buildImprovementAction(this.state, unitId, imp.id, { q: target.q, r: target.r });
           if (!r.ok) toast(r.reason ?? 'Cannot build that here.', 'bad');
           m.close();
@@ -2479,6 +2717,7 @@ export class GameApp {
     const growth = el('div', { className: 'small muted', text: `🌱 ${st.foodSurplus >= 0 ? '+' : ''}${st.foodSurplus.toFixed(1)} food · growth in ${st.turnsToGrow > 0 ? `${st.turnsToGrow} turns` : '—'} · 🏠 ${st.housing} housing · 🎭 ${st.amenities} amenities` });
     const encampment = this.state.tiles.find((tile) => tile.cityId === city.id && tile.district?.complete && !tile.district.pillaged &&
       (tile.district.type === 'encampment' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'encampment'));
+    const oppidum = this.state.tiles.find((tile) => tile.cityId === city.id && tile.district?.type === 'oppidum' && tile.district.complete && !tile.district.pillaged);
     const prod = el('div', { className: 'city-compact-prod' },
       el('div', { className: 'small muted', text: item ? 'Producing' : 'Idle' }),
       el('div', { className: 'city-prod-title' }, el('strong', { text: item ? itemName(item) : 'Nothing' })),
@@ -2489,18 +2728,19 @@ export class GameApp {
       button('Buy Tiles', 'btn btn-sm', () => this.enterTilePurchase(city.id)),
       outerDefenseHp(city) > 0 ? button(city.cityAttackUsed ? 'Bombard Used' : '🏹 Bombard', 'btn btn-sm', () => this.openCityBombard(city.id), { disabled: city.cityAttackUsed || cityBombardTargets(this.state, city).filter((u) => this.human.visible[tileKey(u.q, u.r)]).length === 0 }) : null,
       encampment && outerDefenseMaxHp(city) > 0 ? button(encampment.district?.bombardUsed ? 'Encampment Used' : '🏹 Encampment', 'btn btn-sm', () => this.openCityBombard(city.id, true), { disabled: !!encampment.district?.bombardUsed || encampmentBombardTargets(this.state, city).filter((u) => this.human.visible[tileKey(u.q, u.r)]).length === 0 }) : null,
+      oppidum && outerDefenseMaxHp(city) > 0 ? button(oppidum.district?.bombardUsed ? 'Oppidum Used' : '🏹 Oppidum', 'btn btn-sm', () => this.openCityBombard(city.id, 'oppidum'), { disabled: !!oppidum.district?.bombardUsed || oppidumBombardTargets(this.state, city).filter((u) => this.human.visible[tileKey(u.q, u.r)]).length === 0 }) : null,
       item ? null : button('Choose Production', 'btn btn-gold btn-sm', () => openCityPanel(this, city.id)),
     );
     this.cityPanel.append(header, yields, growth, prod, actions);
   }
 
-  private openCityBombard(cityId: number, fromEncampment = false): void {
+  private openCityBombard(cityId: number, fromEncampment: boolean | 'oppidum' = false): void {
     const city = getCity(this.state, cityId);
     if (!city || city.owner !== this.state.humanCiv) return;
-    const targets = (fromEncampment ? encampmentBombardTargets(this.state, city) : cityBombardTargets(this.state, city))
+    const targets = (fromEncampment === 'oppidum' ? oppidumBombardTargets(this.state, city) : fromEncampment ? encampmentBombardTargets(this.state, city) : cityBombardTargets(this.state, city))
       .filter((unit) => this.human.visible[tileKey(unit.q, unit.r)]);
     if (!targets.length) return;
-    const dialog = modal(`Bombard from ${fromEncampment ? 'Encampment' : 'City Center'} · ${city.name}`);
+    const dialog = modal(`Bombard from ${fromEncampment === 'oppidum' ? 'Oppidum' : fromEncampment ? 'Encampment' : 'City Center'} · ${city.name}`);
     for (const target of targets) {
       const name = UNIT_BY_ID[target.type]?.name ?? target.type;
       dialog.body.append(el('div', { className: 'option-row' },
@@ -2509,9 +2749,11 @@ export class GameApp {
           el('div', { className: 'small muted', text: `At ${target.q}, ${target.r}` }),
         ),
         button('Fire', 'btn btn-sm btn-danger', () => {
-          const result = fromEncampment
-            ? encampmentBombardAction(this.state, city.id, target.id)
-            : cityBombardAction(this.state, city.id, target.id);
+          const result = fromEncampment === 'oppidum'
+            ? oppidumBombardAction(this.state, city.id, target.id)
+            : fromEncampment
+              ? encampmentBombardAction(this.state, city.id, target.id)
+              : cityBombardAction(this.state, city.id, target.id);
           dialog.close();
           if (!result.ok) toast(result.reason ?? 'Cannot bombard that target.', 'bad');
           this.refresh();
@@ -2563,6 +2805,11 @@ export class GameApp {
     const owner = tile.owner !== undefined ? this.state.civs[tile.owner] : undefined;
     const res = tile.resource ? RESOURCE_BY_ID[tile.resource] : undefined;
     const visibleRes = res && (!res.revealTech || hasTech(human, res.revealTech)) ? res : undefined;
+    const droughtFoodProtected = !!city && this.state.tiles.some((candidate) => candidate.cityId === city.id && (
+      candidate.improvement === 'stepwell' ||
+      candidate.district?.complete && !candidate.district.pillaged &&
+        ['aqueduct', 'dam', 'bath'].includes(candidate.district.type)
+    ));
     const rows: HTMLElement[] = [
       el('div', { className: 'tile-head' },
         el('div', {},
@@ -2576,6 +2823,20 @@ export class GameApp {
     if (tile.coastalLowland) rows.push(el('div', { className: 'tile-line' }, span('tile-ico', '🌊'), span('',
       tile.coastalSubmerged ? `Coastal Lowland ${tile.coastalLowland}m · permanently submerged` :
         `Coastal Lowland ${tile.coastalLowland}m${tile.coastalFlooded ? ' · flooded (unworkable)' : ''}`)));
+    if ((tile.droughtTurns ?? 0) > 0) rows.push(el('div', { className: 'tile-line' },
+      span('tile-ico', '🌵'), span('', `Drought · ${droughtFoodProtected ? 'Food loss prevented' : '−1 Food'} · ${tile.droughtTurns} turns remaining`)));
+    for (const hurricane of this.state.activeHurricanes ?? []) {
+      const center = getTile(this.state, hurricane.q, hurricane.r);
+      const radius = hurricane.category === 4 ? 1 : 2;
+      if (center && tileDistance(tile, center) <= radius) rows.push(el('div', { className: 'tile-line' },
+        span('tile-ico', '🌀'), span('', `Category ${hurricane.category} Hurricane · ${hurricane.turnsRemaining} turns remaining`)));
+    }
+    for (const blizzard of this.state.activeBlizzards ?? []) {
+      const center = getTile(this.state, blizzard.q, blizzard.r);
+      const radius = blizzard.severity === 'significant' ? 1 : 2;
+      if (center && tileDistance(tile, center) <= radius) rows.push(el('div', { className: 'tile-line' },
+        span('tile-ico', '❄️'), span('', `${blizzard.severity === 'crippling' ? 'Crippling' : 'Significant'} Blizzard · ${blizzard.turnsRemaining} turns remaining`)));
+    }
     if (visibleRes) rows.push(el('div', { className: 'tile-line' }, span('tile-ico', resourceIcon(visibleRes.id)), span('', `${visibleRes.name} (${visibleRes.kind})`)));
     if (tile.nationalParkId !== undefined) rows.push(el('div', { className: 'tile-line' }, span('tile-ico', '🌲'), span('', 'National Park')));
     if (tile.improvement) {
@@ -2593,6 +2854,9 @@ export class GameApp {
     }
     if (tile.wonder) rows.push(el('div', { className: 'tile-line' }, span('tile-ico', wonderIcon(tile.wonder)), span('', WONDER_BY_ID[tile.wonder]?.name ?? tile.wonder)));
     if (tile.naturalWonder) rows.push(el('div', { className: 'tile-line' }, span('tile-ico', '✨'), span('', 'Natural Wonder')));
+    if (human.civics.includes('naturalHistory') && tile.antiquitySite) {
+      rows.push(el('div', { className: 'tile-line' }, span('tile-ico', '🏺'), span('', 'Antiquity Site — an Archaeologist can excavate an Artifact here.')));
+    }
 
     if (enemy) {
       const edef = UNIT_BY_ID[enemy.type];

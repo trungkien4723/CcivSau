@@ -18,6 +18,8 @@ import { hasSuzerainBonus } from './mods';
 import { grantCatherineCastleSpy } from './espionage';
 import { grantComandanteGeneral } from './granColombia';
 import { grantCreePotteryTrader } from './cree';
+import { spawnUnit } from './spawn';
+import { civYields } from './yields';
 export { addEraScore } from './moments';
 
 /** Standard Rules and Rise & Fall Future Tech has these four direct prerequisites. */
@@ -344,7 +346,9 @@ export function processWorldEraTransition(state: GameState): void {
       // The free policy change granted above lets the player refill that slot.
       civ.policies = civ.policies.filter((policyId) => !POLICY_BY_ID[policyId]?.darkAgeOnly);
     }
-    if (age === 'golden' || age === 'heroic') civ.goldenAgesEntered = (civ.goldenAgesEntered ?? 0) + 1;
+    if (age === 'golden' || age === 'heroic') {
+      civ.goldenAgesEntered = (civ.goldenAgesEntered ?? 0) + 1;
+    }
     else if (age === 'dark') civ.darkAgesEntered = (civ.darkAgesEntered ?? 0) + 1;
     civ.ageTurns = 0;
     civ.ageStartCityCount = currentCityCount;
@@ -383,9 +387,33 @@ export function completeTech(state: GameState, civ: Civ, techId: string, overflo
   const repeatable = isRepeatableTech(techId);
   const firstCompletion = !hasTech(civ, techId);
   if (!firstCompletion && !repeatable) return;
+  const sejongFirstTechOfEra = firstCompletion && civ.civ === 'korea' && civ.leaderVariantId === 'sejong' &&
+    t.era !== 'ancient' && (t.era !== 'future' || gameHasExpansion(state, 'gatheringStorm')) &&
+    !hasResearchFromEra(civ, t.era, 'tech');
   if (firstCompletion) awardFirstResearchOfEra(state, civ, t.era, 'tech');
   if (firstCompletion) civ.techs.push(techId);
+  if (sejongFirstTechOfEra) {
+    const cultureReward = 2 * civYields(state, civ).science;
+    civ.cultureOverflow += cultureReward;
+    if (civ.isHuman) state.notifications.push({
+      id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+      text: `Hangul: gained ${cultureReward} Culture for completing your first ${t.era} Technology.`, type: 'culture',
+    });
+  }
   if (firstCompletion && techId === 'pottery') grantCreePotteryTrader(state, civ);
+  if (firstCompletion && techId === 'sailing' && civ.civ === 'norway' && civ.leader === 'Harald Hardrada') {
+    const capital = state.cities.find((city) => city.owner === civ.id && city.isCapital);
+    if (capital) spawnUnit(state, civ.id, 'vikingLongship', capital.q, capital.r);
+  }
+  const ottomanGunpowderCapital = firstCompletion && techId === 'gunpowder' && civ.civ === 'ottomans'
+    ? state.cities.find((city) => city.owner === civ.id && city.isCapital) ?? state.cities.find((city) => city.owner === civ.id)
+    : undefined;
+  const freeJanissary = ottomanGunpowderCapital
+    ? spawnUnit(state, civ.id, 'janissary', ottomanGunpowderCapital.q, ottomanGunpowderCapital.r)
+    : null;
+  const ottomanGovernorTitle = firstCompletion && techId === 'gunpowder' && civ.civ === 'ottomans' &&
+    gameHasExpansion(state, 'riseAndFall');
+  if (ottomanGovernorTitle) civ.governorTitles += 1;
   if (firstCompletion && techId === 'castles') grantCatherineCastleSpy(state, civ);
   if (firstCompletion) upgradeObsoleteUnitProduction(state, civ);
   if (firstCompletion) failObsoleteUnitCityStateQuests(state, civ);
@@ -397,7 +425,7 @@ export function completeTech(state: GameState, civ: Civ, techId: string, overflo
     for (const tile of state.tiles) {
       const district = tile.district;
       if (tile.owner === civ.id && district?.complete && !district.pillaged &&
-          (district.type === 'encampment' || DISTRICT_BY_ID[district.type]?.replaces === 'encampment')) {
+          (district.type === 'encampment' || DISTRICT_BY_ID[district.type]?.replaces === 'encampment' || district.type === 'oppidum')) {
         district.outerDefenseHp = 400;
         district.wallLastDamagedTurn = undefined;
       }
@@ -412,7 +440,7 @@ export function completeTech(state: GameState, civ: Civ, techId: string, overflo
   if (civ.isHuman) {
     state.notifications.push({
       id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
-      text: `Research complete: ${t.name}.`, type: 'science',
+      text: `Research complete: ${t.name}.${freeJanissary || ottomanGovernorTitle ? ` Suleiman receives${freeJanissary ? ' a free Janissary' : ''}${freeJanissary && ottomanGovernorTitle ? ' and' : ''}${ottomanGovernorTitle ? ' a Governor Title' : ''}.` : ''}`, type: 'science',
     });
   }
   if (firstCompletion) updateEra(state, civ);
@@ -433,6 +461,12 @@ export function completeCivic(state: GameState, civ: Civ, civicId: string, overf
   const repeatable = isRepeatableCivic(civicId);
   const firstCompletion = !hasCivic(civ, civicId);
   if (!firstCompletion && !repeatable) return;
+  const byzantineCapital = civicId === 'divineRight' && civ.civ === 'byzantium' && civ.leader === 'Basil II'
+    ? state.cities.find((city) => city.owner === civ.id && city.isCapital) ?? state.cities.find((city) => city.owner === civ.id)
+    : undefined;
+  const byzantineFreeTagma = firstCompletion && byzantineCapital
+    ? spawnUnit(state, civ.id, 'tagma', byzantineCapital.q, byzantineCapital.r)
+    : null;
   const newlyUnlockedGovernmentOrPolicy = firstCompletion && (
     GOVERNMENTS.some((government) => government.civic === civicId && rulesetIncludes(state, government.requiresRuleset)) ||
     POLICIES.some((policy) => policy.civic === civicId &&
@@ -447,6 +481,21 @@ export function completeCivic(state: GameState, civ: Civ, civicId: string, overf
   );
   if (firstCompletion) awardFirstResearchOfEra(state, civ, c.era, 'civic');
   if (firstCompletion) civ.civics.push(civicId);
+  // Code of Laws is the first Civic: completing it establishes the default
+  // Chiefdom government so the newly unlocked Military/Economic cards can be
+  // equipped immediately, as in Civ VI. Requiring a separate Government
+  // adoption left human players with no slots and made the whole system look
+  // unavailable after researching the starting Civic.
+  if (firstCompletion && civicId === 'codeOfLaws' && !civ.government) {
+    civ.government = 'chiefdom';
+    civ.governmentAdoptions ??= {};
+    civ.governmentAdoptions.chiefdom = Math.max(1, civ.governmentAdoptions.chiefdom ?? 0);
+    civ.governmentTenureTurns ??= {};
+    civ.governmentTenureTurns.chiefdom ??= 0;
+    civ.governmentHistory ??= [];
+    if (!civ.governmentHistory.includes('chiefdom')) civ.governmentHistory.push('chiefdom');
+    civ.policies = [];
+  }
   if (newlyUnlockedGovernmentOrPolicy) civ.freePolicyChangeAvailable = true;
   if (firstCompletion) upgradeObsoleteUnitProduction(state, civ);
   if (firstCompletion) failObsoleteUnitCityStateQuests(state, civ);
@@ -484,6 +533,7 @@ export function completeCivic(state: GameState, civ: Civ, civicId: string, overf
       civicId === 'futureCivic' && gameHasExpansion(state, 'gatheringStorm') ? '+1 Governor Title, +50 Diplomatic Favor' : '',
       civicId === 'nearFutureGovernance' ? '+1 Governor Title' : '',
       civicId === 'globalWarmingMitigation' ? '+1 Diplomatic Victory point' : '',
+      byzantineFreeTagma ? 'Basil II receives a free Tagma' : '',
     ].filter(Boolean).join('; ');
     state.notifications.push({
       id: state.nextNotificationId++, turn: state.turn, civ: civ.id,

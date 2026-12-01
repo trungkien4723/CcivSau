@@ -15,11 +15,13 @@ import { BUILDING_BY_ID } from './data/buildings';
 import { expandCityStateBordersForEnvoys } from './borders';
 import { baseGovernmentLegacyPct } from './government';
 import { gameHasExpansion } from './ruleset';
-import { effectiveEnvoyCount } from './governors';
+import { effectiveEnvoyCount, envoyAssignmentMultiplier } from './governors';
+import { hasIbrahimForeignCapitalPromotion } from './governors';
 import { assignCityStateQuest, cancelCityStateQuest, refreshCityStateQuests } from './cityStateQuests';
 import { reduceWarWearinessForPeace } from './warWeariness';
 import { hasAgeDedication } from './dedications';
 import { hasActiveGovernment, hasGovernmentEffect } from './government';
+import { processLuxuryResourceDeals } from './luxuryDeals';
 
 export function emptyDiplomacy(): Diplomacy {
   return {
@@ -44,14 +46,32 @@ export function diplomaticVisibilityLevel(state: GameState, civ: Civ, otherId: n
   const relation = civ.diplomacy[otherId];
   if (!relation?.met) return 0;
   const printing = civ.techs.includes('printing') ? 1 : 0;
-  const blackQueen = civ.civ === 'france' && civ.leader === 'Catherine de Medici' ? 1 : 0;
+  const blackQueen = civ.civ === 'france' && civ.leader === 'Catherine de Medici' &&
+    civ.leaderVariantId !== 'catherineMagnificence' ? 1 : 0;
   const activeTradeRoute = civ.tradeRoutes.some((route) =>
     state.cities.find((city) => city.id === route.toCity)?.owner === otherId);
-  return printing + blackQueen + Number(activeTradeRoute) + (relation.spyVisibilityLevel ?? 0);
+  const mongolianTradingPost = civ.civ === 'mongolia' && state.cities.some((city) =>
+    city.owner === otherId && city.tradingPostOwners?.includes(civ.id));
+  return printing + blackQueen + Number(activeTradeRoute) + Number(mongolianTradingPost) +
+    (relation.spyVisibilityLevel ?? 0);
 }
 
 export function diplomaticVisibilityName(level: number): string {
   return ['None', 'Limited', 'Open', 'Secret', 'Top Secret'][Math.max(0, Math.min(4, Math.floor(level)))] ?? 'None';
+}
+
+/** Religion followed by a majority of a civilization's cities, if one exists. */
+function civilizationMajorityReligion(state: GameState, civId: number): number | null {
+  const cities = state.cities.filter((candidate) => candidate.owner === civId);
+  if (!cities.length) return null;
+  const counts = new Map<number, number>();
+  for (const city of cities) {
+    if (city.religion !== null) counts.set(city.religion, (counts.get(city.religion) ?? 0) + 1);
+  }
+  for (const [religionId, count] of counts) {
+    if (count > cities.length / 2) return religionId;
+  }
+  return null;
 }
 
 /** Form a Gathering Storm Alliance after both major civilizations are friends and know Civil Service. */
@@ -425,7 +445,8 @@ export function meetCiv(state: GameState, a: number, b: number): boolean {
     // The first major civilization to establish contact receives an Envoy
     // already assigned to this City-State, not an unassigned Envoy.
     cityState.flags['firstDiscoveredBy'] = discoverer.id;
-    discoverer.envoysSent[cityState.id] = (discoverer.envoysSent[cityState.id] ?? 0) + 1;
+    const previousEnvoys = discoverer.envoysSent[cityState.id] ?? 0;
+    discoverer.envoysSent[cityState.id] = previousEnvoys + envoyAssignmentMultiplier(state, discoverer.id, cityState.id);
     assignCityStateQuest(state, discoverer, cityState.id);
     firstDiscoveryEnvoy = true;
   }
@@ -616,7 +637,64 @@ export function meetVisibleCivs(state: GameState, civ: Civ): number[] {
   return met;
 }
 
-export type WarDeclarationType = 'surprise' | 'formal' | 'protectorate' | 'goldenAge';
+export type WarDeclarationType = 'surprise' | 'formal' | 'protectorate' | 'goldenAge' | 'liberation' | 'territorialExpansion';
+
+/** Scotland's Bannockburn grants an early Liberation War against a conqueror
+ * of a friend or ally. The standard Casus Belli remains unlocked at Diplomatic
+ * Service for other leaders; Robert the Bruce gets it at Defensive Tactics. */
+export function canDeclareLiberationWar(state: GameState, civId: number, targetId: number): { ok: boolean; reason?: string } {
+  const basic = canDeclareWar(state, civId, targetId, 'liberation');
+  if (!basic.ok) return basic;
+  const civ = getCiv(state, civId);
+  const target = getCiv(state, targetId);
+  if (!civ || !target || civ.isCityState || target.isCityState) {
+    return { ok: false, reason: 'A Liberation War requires two major civilizations.' };
+  }
+  if (civ.civ !== 'scotland' || civ.leader !== 'Robert the Bruce') {
+    return { ok: false, reason: 'Only Robert the Bruce can use Bannockburn.' };
+  }
+  if (!hasCivic(civ, 'defensiveTactics')) {
+    return { ok: false, reason: 'Bannockburn requires Defensive Tactics.' };
+  }
+  const hasLiberationTarget = state.cities.some((city) => {
+    if (city.owner !== targetId || city.originalOwner === civId || city.originalOwner === targetId) return false;
+    const friend = getCiv(state, city.originalOwner);
+    if (!friend?.alive || friend.isCityState) return false;
+    const relation = civ.diplomacy[friend.id];
+    return !!relation?.friendship || activeAllianceAgreements(relation).length > 0;
+  });
+  if (!hasLiberationTarget) {
+    return { ok: false, reason: 'A living friend or ally must have a city conquered by this civilization.' };
+  }
+  return { ok: true };
+}
+
+/** Chandragupta gets the Territorial Expansion Casus Belli at Military Training. */
+export function canDeclareTerritorialExpansionWar(state: GameState, civId: number, targetId: number): { ok: boolean; reason?: string } {
+  const basic = canDeclareWar(state, civId, targetId, 'formal');
+  if (!basic.ok) return basic;
+  const civ = getCiv(state, civId);
+  const target = getCiv(state, targetId);
+  if (!civ || !target || civ.isCityState || target.isCityState) {
+    return { ok: false, reason: 'Territorial Expansion War requires two major civilizations.' };
+  }
+  if (civ.civ !== 'india' || civ.leaderVariantId !== 'chandragupta') {
+    return { ok: false, reason: 'Only Chandragupta can use this early Casus Belli.' };
+  }
+  if (!hasCivic(civ, 'militaryTrainingCivic')) {
+    return { ok: false, reason: 'Arthashastra requires Military Training.' };
+  }
+  const ourCities = state.cities.filter((city) => city.owner === civId);
+  const targetCities = state.cities.filter((city) => city.owner === targetId);
+  const ourNearbyCities = ourCities.filter((city) => targetCities.some((other) =>
+    hexDistance(city.q, city.r, other.q, other.r) <= 10));
+  const targetNearbyCities = targetCities.filter((city) => ourCities.some((other) =>
+    hexDistance(city.q, city.r, other.q, other.r) <= 10));
+  if (ourNearbyCities.length < 2 || targetNearbyCities.length < 2) {
+    return { ok: false, reason: 'You and this civilization each need two cities within 10 tiles of the other civilization’s cities.' };
+  }
+  return canDeclareFormalWar(state, civId, targetId);
+}
 
 export function canDeclareFormalWar(state: GameState, civId: number, targetId: number): { ok: boolean; reason?: string } {
   const basic = canDeclareWar(state, civId, targetId, 'formal');
@@ -677,6 +755,8 @@ export function declareWar(state: GameState, attackerId: number, defenderId: num
   if (type === 'formal' && !canDeclareFormalWar(state, attackerId, defenderId).ok) return false;
   if (type === 'goldenAge' && !canDeclareGoldenAgeWar(state, attackerId, defenderId).ok) return false;
   if (type === 'protectorate' && !canDeclareProtectorateWar(state, attackerId, defenderId).ok) return false;
+  if (type === 'liberation' && !canDeclareLiberationWar(state, attackerId, defenderId).ok) return false;
+  if (type === 'territorialExpansion' && !canDeclareTerritorialExpansionWar(state, attackerId, defenderId).ok) return false;
   if (type === 'surprise' && !canDeclareWar(state, attackerId, defenderId, type).ok) return false;
   const enkiduGrievanceExemption = attacker.civ === 'sumeria' && state.civs.some((ally) =>
     ally.id !== attackerId && !ally.isCityState && ally.alive &&
@@ -692,10 +772,26 @@ export function declareWar(state: GameState, attackerId: number, defenderId: num
   da.warStartedWithAlliance = db.warStartedWithAlliance = warStartedWithAlliance;
   da.warDeclaredBy = attackerId;
   db.warDeclaredBy = attackerId;
+  if (defender.civ === 'vietnam') {
+    defender.flags[`vietnamAgendaDeclaredBy:${attackerId}`] = 1;
+  }
   da.warBySuzerainty = false;
   db.warBySuzerainty = false;
   da.warTurns = 0;
   db.warTurns = 0;
+  if (type === 'surprise' && !attacker.isCityState && !defender.isCityState) {
+    attacker.flags['surpriseWarDeclarations'] = (attacker.flags['surpriseWarDeclarations'] ?? 0) + 1;
+    const targetKey = `surpriseWarTarget:${defenderId}`;
+    attacker.flags[targetKey] = (attacker.flags[targetKey] ?? 0) + 1;
+    // Backstab Averse reacts to Surprise War declarations generally; the
+    // source agenda applies this to the war declarer, not only attacks on a
+    // Scythian friend/ally. Store a per-Scythia event for agenda evaluation.
+    for (const scythia of state.civs) {
+      if (!scythia.alive || scythia.civ !== 'scythia' || scythia.id === attackerId) continue;
+      const agendaKey = `surpriseWarAgainstFriend:${scythia.id}`;
+      attacker.flags[agendaKey] = (attacker.flags[agendaKey] ?? 0) + 1;
+    }
+  }
   da.friendship = false;
   db.friendship = false;
   delete da.friendshipTurns;
@@ -734,7 +830,12 @@ export function declareWar(state: GameState, attackerId: number, defenderId: num
   attacker.flags['declaredWar'] = (attacker.flags['declaredWar'] ?? 0) + 1;
   if (!attacker.isCityState && !defender.isCityState && !enkiduGrievanceExemption) {
     // GS baseline declaration grievances: 150 for Surprise War, 100 for Formal War.
-    adjustGrievances(state, defenderId, attackerId, type === 'formal' ? 100 : type === 'goldenAge' ? 25 : type === 'protectorate' ? 0 : 150, true);
+    const cyrusTreatsSurpriseAsFormal = type === 'surprise' && attacker.civ === 'persia' && attacker.leader === 'Cyrus';
+    adjustGrievances(state, defenderId, attackerId,
+      type === 'formal' || cyrusTreatsSurpriseAsFormal ? 100
+        : type === 'territorialExpansion' ? 75
+        : type === 'goldenAge' ? 25
+          : type === 'protectorate' || type === 'liberation' ? 0 : 150, true);
   }
   // Surprise War is distinct from a Formal War declared after a denunciation.
   if (type === 'surprise' && attacker.civ === 'persia' && attacker.leader === 'Cyrus' && !defender.isCityState) {
@@ -745,12 +846,39 @@ export function declareWar(state: GameState, attackerId: number, defenderId: num
       unit.moves += 2;
     }
   }
-  // Golden Age and Protectorate declarations count as Casus Belli.
-  triggerBoost(state, attackerId, type === 'protectorate' || type === 'goldenAge' ? 'declareWar:casusBelli' : 'declareWar');
+  // Casus Belli declarations count toward the civic boost.
+  triggerBoost(state, attackerId, type === 'protectorate' || type === 'goldenAge' || type === 'liberation' || type === 'territorialExpansion' ? 'declareWar:casusBelli' : 'declareWar');
+  if (type === 'liberation' && attacker.civ === 'scotland' && attacker.leader === 'Robert the Bruce') {
+    attacker.flags['bannockburnTurnsRemaining'] = 10;
+    // Apply Bannockburn during the declaring turn as well as future turn resets.
+    for (const unit of state.units) {
+      if (unit.owner !== attackerId) continue;
+      unit.maxMoves += 2;
+      unit.moves += 2;
+    }
+  }
+  if (type === 'territorialExpansion' && attacker.civ === 'india' && attacker.leaderVariantId === 'chandragupta') {
+    attacker.flags['arthashastraTurnsRemaining'] = 10;
+    // Apply the turn-one movement immediately; later resets use civMods.
+    for (const unit of state.units) {
+      if (unit.owner !== attackerId) continue;
+      unit.maxMoves += 2;
+      unit.moves += 2;
+    }
+  }
   triggerBoost(state, defenderId, 'warDeclaredOnYou');
   cancelTradeRoutesBetween(state, attackerId, defenderId);
   joinDefensiveAllianceWars(state, attackerId, defenderId);
   syncSuzerainWars(state);
+  // Historic agendas such as Gorgo's distinguish civilizations that have
+  // participated in war from those that have never fought. Keep this history
+  // after peace; item concessions are tracked separately once peace terms exist.
+  for (const participant of state.civs) {
+    if (participant.isCityState || !participant.alive) continue;
+    if (Object.values(participant.diplomacy).some((relation) => relation.war)) {
+      participant.flags['warsParticipated'] = 1;
+    }
+  }
   if (attacker.isHuman || defender.isHuman) {
     const human = attacker.isHuman ? attacker : defender;
     const other = attacker.isHuman ? defender : attacker;
@@ -881,10 +1009,10 @@ export function previewEnvoyAssignment(state: GameState, civId: number, cityStat
   const suzerain = suzerainId === null ? undefined : getCiv(state, suzerainId);
   const containmentBonus = suzerain && suzerain.government !== civ.government && civ.policies.includes('containment') ? count : 0;
   const city = state.cities.find((candidate) => candidate.owner === cityStateId);
-  const hasRoute = civ.civ === 'america' && civ.leader === 'Teddy Roosevelt' &&
-    civ.tradeRoutes.some((route) => state.cities.some((destination) => destination.id === route.toCity && destination.owner === cityStateId));
-  const georgiaMultiplier = civ.civ === 'georgia' && civ.religion !== null && city?.religion === civ.religion ? 2 : 1;
-  return { ok: true, total: previouslySent + count * (hasRoute ? 2 : 1) * georgiaMultiplier + diplomaticLeagueBonus + containmentBonus };
+  const envoyMultiplier = envoyAssignmentMultiplier(state, civId, cityStateId);
+  const majorityReligion = civ.civ === 'georgia' ? civilizationMajorityReligion(state, civ.id) : null;
+  const georgiaMultiplier = majorityReligion !== null && city?.religion === majorityReligion ? 2 : 1;
+  return { ok: true, total: previouslySent + count * envoyMultiplier * georgiaMultiplier + diplomaticLeagueBonus + containmentBonus };
 }
 
 export function sendEnvoy(state: GameState, civId: number, cityStateId: number, count = 1): { ok: boolean; reason?: string; suzerain?: boolean } {
@@ -1024,9 +1152,10 @@ export function processDiplomacy(state: GameState): void {
       );
       const occupationModifier = occupiedCities.some((city) => city.originalCapital) ? 3 : occupiedCities.length ? 1 : 0;
       const grievanceTransgressorId = balance > 0 ? otherId : civ.id;
+      const ibrahimCapouAghaBonus = hasIbrahimForeignCapitalPromotion(state, grievanceTransgressorId, victimId, 'capouAgha') ? 1 : 0;
       const cyberWarfareBlocksDecay = getCiv(state, grievanceTransgressorId)?.policies.includes('cyberWarfare') ?? false;
       const decay = cyberWarfareBlocksDecay ? 0 :
-        Math.max(0, grievanceDecay + (balance > 0 ? -occupationModifier : occupationModifier));
+        Math.max(0, grievanceDecay + (balance > 0 ? -occupationModifier : occupationModifier) + ibrahimCapouAghaBonus);
       const next = Math.sign(balance) * Math.max(0, Math.abs(balance) - decay);
       relation.grievanceBalance = next;
       ensureDiplomacy(other, civ.id).grievanceBalance = -next;
@@ -1053,13 +1182,19 @@ export function processDiplomacy(state: GameState): void {
         agreement.points = Math.max(agreement.points, otherAgreement?.points ?? 0) + 1;
         if (outgoing) {
           agreement.points += 0.25;
-          if (civ.civ === 'egypt' && civ.leader === 'Cleopatra') agreement.points += 0.25;
+          if (civ.civ === 'egypt' && !civ.leaderVariantId) agreement.points += 0.25;
         }
         if (incoming) agreement.points += 0.25;
         if (civ.policies.includes('wisselbanken')) agreement.points += 0.25;
         if (other.policies.includes('wisselbanken')) agreement.points += 0.25;
         if (hasGovernmentEffect(civ, 'democracy')) agreement.points += 0.25;
         if (hasGovernmentEffect(other, 'democracy')) agreement.points += 0.25;
+        const sumerianCommonWar = (civ.civ === 'sumeria' || other.civ === 'sumeria') &&
+          state.civs.some((foe) => foe.id !== civ.id && foe.id !== other.id &&
+            civ.diplomacy[foe.id]?.war && other.diplomacy[foe.id]?.war);
+        if (sumerianCommonWar) agreement.points += 0.5;
+        if (hasIbrahimForeignCapitalPromotion(state, civ.id, otherId, 'khassOdaBashi') ||
+            hasIbrahimForeignCapitalPromotion(state, otherId, civ.id, 'khassOdaBashi')) agreement.points += 0.5;
         // Standard speed thresholds are 80 points to Level 2 and 160 additional to Level 3.
         agreement.level = agreement.points >= 240 * gameSpeedCostMultiplier(state.gameSpeed) ? 3
           : agreement.points >= 80 * gameSpeedCostMultiplier(state.gameSpeed) ? 2 : 1;
@@ -1079,10 +1214,27 @@ export function processDiplomacy(state: GameState): void {
     }
   }
   for (const civ of state.civs) {
+    if (civ.civ === 'vietnam' && civ.alive) {
+      for (const [rawOtherId, relation] of Object.entries(civ.diplomacy)) {
+        const otherId = Number(rawOtherId);
+        if (!relation.war || relation.warBySuzerainty || relation.warStartedWithAlliance === undefined ||
+            relation.warDeclaredBy !== otherId) continue;
+        const durationKey = `vietnamAgendaWarTurns:${otherId}`;
+        civ.flags[durationKey] = (civ.flags[durationKey] ?? 0) + 1;
+      }
+    }
     refreshCityStateQuests(state, civ);
     if ((civ.flags['cyrusSurpriseWarTurnsRemaining'] ?? 0) > 0) {
       civ.flags['cyrusSurpriseWarTurnsRemaining'] -= 1;
       if (civ.flags['cyrusSurpriseWarTurnsRemaining'] <= 0) delete civ.flags['cyrusSurpriseWarTurnsRemaining'];
+    }
+    if ((civ.flags['bannockburnTurnsRemaining'] ?? 0) > 0) {
+      civ.flags['bannockburnTurnsRemaining'] -= 1;
+      if (civ.flags['bannockburnTurnsRemaining'] <= 0) delete civ.flags['bannockburnTurnsRemaining'];
+    }
+    if ((civ.flags['arthashastraTurnsRemaining'] ?? 0) > 0) {
+      civ.flags['arthashastraTurnsRemaining'] -= 1;
+      if (civ.flags['arthashastraTurnsRemaining'] <= 0) delete civ.flags['arthashastraTurnsRemaining'];
     }
     if (civ.alive && !civ.isCityState && (civ.anarchyTurnsRemaining ?? 0) <= 0) {
       const government = GOVERNMENT_BY_ID[civ.government ?? 'chiefdom'];
@@ -1198,6 +1350,7 @@ export function processDiplomacy(state: GameState): void {
       void id;
     }
   }
+  processLuxuryResourceDeals(state);
   reconcileCityStateLevies(state);
   syncWarLists(state);
 }
