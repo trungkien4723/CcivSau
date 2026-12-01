@@ -1,5 +1,5 @@
 import type { Civ, GameState, Spy } from './types';
-import { tileKey } from './types';
+import { eraIndex, tileKey } from './types';
 import { gameSpeedCostMultiplier } from './speed';
 import { gameHasExpansion, rulesetIncludes } from './ruleset';
 import { RNG } from './rng';
@@ -11,14 +11,64 @@ import { goldenAgeDedicationApplies, normalAgeDedicationApplies } from './dedica
 import { TECHS, TECH_BY_ID } from './data/techs';
 import { grantTechBoost } from './boosts';
 import { stealableGreatWorks, stealGreatWork } from './greatWorks';
-import { getTile } from './map';
+import { getTile, hasCivic, hasTech, isImpassable, isWater } from './map';
 import { hexDistance } from './hex';
+import { spawnUnit } from './spawn';
+import { UNITS } from './data/units';
 
-export type SpyMissionId = 'gainSources' | 'listeningPost' | 'siphonFunds' | 'stealTechBoost' | 'greatWorkHeist' | 'sabotageProduction' | 'counterspy';
+export type SpyMissionId = 'gainSources' | 'listeningPost' | 'siphonFunds' | 'stealTechBoost' | 'greatWorkHeist' | 'sabotageProduction' | 'counterspy' | 'recruitPartisans';
 
 const missionName = (mission: SpyMissionId | string | undefined): string => ({
-  gainSources: 'Gain Sources', listeningPost: 'Listening Post', siphonFunds: 'Siphon Funds', stealTechBoost: 'Steal Tech Boost', greatWorkHeist: 'Great Work Heist', sabotageProduction: 'Sabotage Production', counterspy: 'Counterspy',
+  gainSources: 'Gain Sources', listeningPost: 'Listening Post', siphonFunds: 'Siphon Funds', stealTechBoost: 'Steal Tech Boost', greatWorkHeist: 'Great Work Heist', sabotageProduction: 'Sabotage Production', counterspy: 'Counterspy', recruitPartisans: 'Recruit Partisans',
 })[mission as SpyMissionId] ?? 'Spy Operation';
+
+function neighborhoodDistricts(state: GameState, cityId: number) {
+  const city = state.cities.find((entry) => entry.id === cityId);
+  return city ? cityDistricts(state, city).filter(({ type }) =>
+    type === 'neighborhood' || DISTRICT_BY_ID[type]?.replaces === 'neighborhood') : [];
+}
+
+function partisanUnitTypes(state: GameState): string[] {
+  const unlockedAntiCavalry = UNITS.filter((unit) => !unit.uniqueTo && !unit.faithCost && unit.domain === 'land' &&
+    unit.class === 'antiCavalry' && (!unit.requiresRuleset || rulesetIncludes(state, unit.requiresRuleset)) &&
+    state.civs.some((civ) => civ.alive && !civ.isCityState &&
+      (!unit.tech || hasTech(civ, unit.tech)) && (!unit.civic || hasCivic(civ, unit.civic))));
+  const latestEra = unlockedAntiCavalry.reduce((highest, unit) => Math.max(highest, eraIndex(unit.era)), -1);
+  return unlockedAntiCavalry.filter((unit) => eraIndex(unit.era) === latestEra).map((unit) => unit.id);
+}
+
+function spawnPartisans(state: GameState, targetCityId: number, q: number, r: number): number {
+  const districtTile = getTile(state, q, r);
+  const city = state.cities.find((entry) => entry.id === targetCityId);
+  const types = partisanUnitTypes(state);
+  if (!districtTile?.district || districtTile.cityId !== targetCityId || districtTile.district.pillaged || !city || !types.length) return 0;
+  const rng = new RNG(state.rngState);
+  const count = rng.int(2, 4);
+  const unitType = rng.pick(types);
+  const spawned: Set<string> = new Set();
+  for (const radius of [1, 2]) {
+    const candidates = rng.shuffle(state.tiles.filter((tile) => hexDistance(tile.q, tile.r, q, r) === radius &&
+      !isWater(tile) && !isImpassable(tile) &&
+      !state.cities.some((candidate) => candidate.q === tile.q && candidate.r === tile.r) &&
+      !(tile.district?.complete && !tile.district.pillaged &&
+        (tile.district.type === 'encampment' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'encampment')) &&
+      !state.units.some((unit) => unit.q === tile.q && unit.r === tile.r) &&
+      !spawned.has(tileKey(tile.q, tile.r))));
+    for (const tile of candidates) {
+      if (spawned.size >= count) break;
+      const unit = spawnUnit(state, -1, unitType, tile.q, tile.r, { fullMoves: false });
+      if (!unit || unit.q !== tile.q || unit.r !== tile.r) continue;
+      unit.barbarianRebel = true;
+      spawned.add(tileKey(tile.q, tile.r));
+    }
+    if (spawned.size >= count) break;
+  }
+  state.rngState = rng.state;
+  // The district is pillaged even if an unusually crowded area leaves fewer
+  // than the normal 2–4 legal unit spawn tiles.
+  districtTile.district.pillaged = true;
+  return spawned.size;
+}
 
 function targetDistrictForMission(state: GameState, cityId: number, mission: SpyMissionId) {
   if (mission === 'siphonFunds') return cityDistricts(state, state.cities.find((city) => city.id === cityId)!)
@@ -29,6 +79,8 @@ function targetDistrictForMission(state: GameState, cityId: number, mission: Spy
     return city && cityDistricts(state, city).find(({ type }) => type === 'theaterSquare' || DISTRICT_BY_ID[type]?.replaces === 'theaterSquare');
   }
   if (mission === 'sabotageProduction') return industrialZoneTarget(state, cityId);
+  if (mission === 'recruitPartisans') return neighborhoodDistricts(state, cityId)
+    .find(({ tile }) => !tile.district?.pillaged);
   return undefined;
 }
 
@@ -47,7 +99,7 @@ function counterspyCoversTarget(state: GameState, defendingCiv: Civ, cityId: num
 }
 
 function resolveCounterspyInterception(state: GameState, attacker: Civ, spy: Spy, city: GameState['cities'][number]): boolean {
-  if (!['siphonFunds', 'stealTechBoost', 'greatWorkHeist', 'sabotageProduction'].includes(spy.mission ?? '') ||
+  if (!['siphonFunds', 'stealTechBoost', 'greatWorkHeist', 'sabotageProduction', 'recruitPartisans'].includes(spy.mission ?? '') ||
       spy.missionTargetTileQ === undefined || spy.missionTargetTileR === undefined) return false;
   const defendingCiv = state.civs.find((entry) => entry.id === city.owner);
   if (!defendingCiv) return false;
@@ -83,6 +135,32 @@ function resolveCounterspyInterception(state: GameState, attacker: Civ, spy: Spy
     return true;
   }
   return false;
+}
+
+function rollOffensiveMissionOutcome(state: GameState, civ: Civ, spy: Spy, mission: SpyMissionId): 'success' | 'failure' | 'captured' {
+  const baseProbability: Partial<Record<SpyMissionId, number>> = {
+    greatWorkHeist: 20, recruitPartisans: 10,
+    sabotageProduction: 35, siphonFunds: 56, stealTechBoost: 35,
+  };
+  const levelPromotion: Partial<Record<SpyMissionId, string>> = {
+    greatWorkHeist: 'catBurglar', recruitPartisans: 'guerrillaLeader',
+    sabotageProduction: 'demolitions', siphonFunds: 'conArtist', stealTechBoost: 'technologist',
+  };
+  const rankBonus = Math.max(0, spyOperationalLevel(civ, spy) - 1);
+  const missionPromotion = levelPromotion[mission];
+  const promotionBonus = missionPromotion && spy.promotions.includes(missionPromotion) ? 2 : 0;
+  // Civilopedia Base Probability values are used directly. Extracted operation
+  // data gives +1 point per level; promotion bonuses are expressed as levels.
+  // Counterspy security, visibility and exact discovery/capture formulas are
+  // still incomplete, so the remaining outcome split is explicitly provisional.
+  const successChance = Math.min(90, (baseProbability[mission] ?? 20) + rankBonus + promotionBonus);
+  const captureChance = Math.max(4, 16 - rankBonus * 4);
+  const rng = new RNG(state.rngState);
+  const roll = rng.int(0, 99);
+  state.rngState = rng.state;
+  if (roll < successChance) return 'success';
+  if (roll >= 100 - captureChance) return 'captured';
+  return 'failure';
 }
 
 function hasCommercialHub(state: GameState, cityId: number): boolean {
@@ -227,6 +305,14 @@ export function spyMissionBlocker(state: GameState, civId: number, spyId: number
   if (mission === 'sabotageProduction' && !industrialZoneTarget(state, targetCityId)) {
     return 'Sabotage Production requires an active Industrial Zone with at least one unpillaged building.';
   }
+  if (mission === 'recruitPartisans') {
+    const neighborhoods = neighborhoodDistricts(state, targetCityId);
+    if (!neighborhoods.length) return 'Recruit Partisans requires a completed Neighborhood or Mbanza.';
+    if (neighborhoods.some(({ tile }) => tile.district?.pillaged)) {
+      return 'Recruit Partisans is unavailable while any Neighborhood in this city is pillaged.';
+    }
+    if (!partisanUnitTypes(state).length) return 'No civilization has unlocked a standard anti-cavalry unit for the partisans to use.';
+  }
   const alreadyAssigned = state.civs.some((owner) => owner.spies?.some((other) =>
     (owner.id !== civId || other.id !== spyId) && other.status === 'operating' &&
       other.targetCityId === targetCityId && other.mission === mission,
@@ -313,14 +399,14 @@ export function startSpyMission(state: GameState, civId: number, spyId: number, 
   if (Object.values(relation?.alliances ?? {}).some((alliance) => alliance.turns > 0) || (relation?.allianceTurns ?? 0) > 0) {
     return { ok: false, reason: 'Spies cannot operate in an ally’s city.' };
   }
-  if (!['gainSources', 'listeningPost', 'siphonFunds', 'stealTechBoost', 'greatWorkHeist', 'sabotageProduction'].includes(mission)) return { ok: false, reason: 'Unknown Spy operation.' };
+  if (!['gainSources', 'listeningPost', 'siphonFunds', 'stealTechBoost', 'greatWorkHeist', 'sabotageProduction', 'recruitPartisans'].includes(mission)) return { ok: false, reason: 'Unknown Spy operation.' };
   const blocker = spyMissionBlocker(state, civ.id, spy.id, city.id, mission);
   if (blocker) return { ok: false, reason: blocker };
   spy.status = 'operating';
   spy.mission = mission;
   spy.targetCityId = city.id;
   spy.missionTargetOwner = city.owner;
-  spy.turnsRemaining = spyMissionDuration(state, spy, mission === 'siphonFunds' || mission === 'stealTechBoost' || mission === 'greatWorkHeist' || mission === 'sabotageProduction');
+  spy.turnsRemaining = spyMissionDuration(state, spy, mission === 'siphonFunds' || mission === 'stealTechBoost' || mission === 'greatWorkHeist' || mission === 'sabotageProduction' || mission === 'recruitPartisans');
   if (mission === 'siphonFunds') spy.missionGoldAccumulated = 0;
   const districtTarget = targetDistrictForMission(state, city.id, mission);
   if (districtTarget) {
@@ -348,6 +434,12 @@ export function startSpyMission(state: GameState, civId: number, spyId: number, 
     spy.missionTargetTileQ = targetDistrict.tile.q;
     spy.missionTargetTileR = targetDistrict.tile.r;
   }
+  if (mission === 'recruitPartisans') {
+    const targetDistrict = targetDistrictForMission(state, city.id, mission)!;
+    spy.targetDistrict = targetDistrict.type;
+    spy.missionTargetTileQ = targetDistrict.tile.q;
+    spy.missionTargetTileR = targetDistrict.tile.r;
+  }
   return { ok: true };
 }
 
@@ -355,7 +447,9 @@ function finishMission(state: GameState, civ: Civ, spy: Spy): void {
   const city = state.cities.find((entry) => entry.id === spy.targetCityId);
   if (!city || city.owner === civ.id ||
       spy.missionTargetOwner !== undefined && city.owner !== spy.missionTargetOwner ||
-      spy.mission === 'siphonFunds' && !hasCommercialHub(state, city.id)) {
+      spy.mission === 'siphonFunds' && !hasCommercialHub(state, city.id) ||
+      spy.mission === 'recruitPartisans' && !neighborhoodDistricts(state, city.id).some(({ tile }) =>
+        tile.q === spy.missionTargetTileQ && tile.r === spy.missionTargetTileR && !tile.district?.pillaged)) {
     spy.status = 'idle';
     spy.mission = undefined;
     spy.missionTargetOwner = undefined;
@@ -370,15 +464,10 @@ function finishMission(state: GameState, civ: Civ, spy: Spy): void {
   }
   if (resolveCounterspyInterception(state, civ, spy, city)) return;
   if (spy.mission === 'siphonFunds') {
-    // Civ VI exposes target security and spy-level odds; this first pass uses
-    // a community-reported 50/34/16 baseline until those systems are modeled.
-    const rng = new RNG(state.rngState);
-    const outcome = rng.int(0, 99);
-    state.rngState = rng.state;
-    const rankBonus = Math.max(0, spyOperationalLevel(civ, spy) - 1);
-    const successChance = Math.min(80, 50 + rankBonus * 10);
-    const failureCutoff = 100 - Math.max(4, 16 - rankBonus * 4);
-    if (outcome < successChance) {
+    // The mission-specific Civilopedia base probability feeds the success roll;
+    // security and the failure-versus-capture split remain provisional.
+    const outcome = rollOffensiveMissionOutcome(state, civ, spy, 'siphonFunds');
+    if (outcome === 'success') {
       const targetCiv = state.civs.find((entry) => entry.id === city.owner);
       const stolen = Math.max(0, Math.round(spy.missionGoldAccumulated ?? 0));
       civ.gold += stolen;
@@ -397,7 +486,7 @@ function finishMission(state: GameState, civ: Civ, spy: Spy): void {
         text: `Siphon Funds succeeded in ${city.name}: +${stolen} Gold${civ.leaderVariantId === 'wuZetian' ? `, +${targetYields.science} Science, +${targetYields.culture} Culture, +${targetYields.faith} Faith` : ''}.`,
         type: 'good', q: city.q, r: city.r,
       });
-    } else if (outcome < failureCutoff) {
+    } else if (outcome === 'failure') {
       if (civ.isHuman) state.notifications.push({
         id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
         text: `Siphon Funds failed in ${city.name}; the Spy escaped detection.`, type: 'bad', q: city.q, r: city.r,
@@ -431,15 +520,8 @@ function finishMission(state: GameState, civ: Civ, spy: Spy): void {
         type: 'bad', q: city.q, r: city.r,
       });
     } else {
-      // Provisional odds mirror the project's Siphon Funds model; Civ VI's
-      // full security/counterspy/chase calculation is not implemented yet.
-      const rng = new RNG(state.rngState);
-      const outcome = rng.int(0, 99);
-      state.rngState = rng.state;
-      const rankBonus = Math.max(0, spyOperationalLevel(civ, spy) - 1);
-      const successChance = Math.min(80, 50 + rankBonus * 10);
-      const failureCutoff = 100 - Math.max(4, 16 - rankBonus * 4);
-      if (outcome < successChance) {
+      const outcome = rollOffensiveMissionOutcome(state, civ, spy, 'stealTechBoost');
+      if (outcome === 'success') {
         grantTechBoost(state, civ, techId!, `Stolen Eureka: ${tech.name}.`);
         const yields = cityStats(state, city).yields;
         if (civ.leaderVariantId === 'wuZetian') {
@@ -453,7 +535,7 @@ function finishMission(state: GameState, civ: Civ, spy: Spy): void {
           text: `Steal Tech Boost succeeded in ${city.name}: Eureka for ${tech.name}${civ.leaderVariantId === 'wuZetian' ? `; Wu Zetian also gains ${yields.science} Science, ${yields.culture} Culture and ${yields.faith} Faith` : ''}.`,
           type: 'good', q: city.q, r: city.r,
         });
-      } else if (outcome < failureCutoff) {
+      } else if (outcome === 'failure') {
         if (civ.isHuman) state.notifications.push({
           id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
           text: `Steal Tech Boost failed in ${city.name}; the Spy escaped detection.`, type: 'bad', q: city.q, r: city.r,
@@ -477,13 +559,9 @@ function finishMission(state: GameState, civ: Civ, spy: Spy): void {
         type: 'bad', q: city.q, r: city.r,
       });
     } else {
-      const rng = new RNG(state.rngState);
-      const outcome = rng.int(0, 99);
-      state.rngState = rng.state;
-      const rankBonus = Math.max(0, spyOperationalLevel(civ, spy) - 1);
-      const successChance = Math.min(80, 50 + rankBonus * 10);
-      const failureCutoff = 100 - Math.max(4, 16 - rankBonus * 4);
-      if (outcome < successChance) {
+      const outcome = rollOffensiveMissionOutcome(state, civ, spy, 'greatWorkHeist');
+      if (outcome === 'success') {
+        const yields = cityStats(state, city).yields;
         const work = stealGreatWork(state, civ.id, city.id, targetWork.id);
         if (!work) {
           if (civ.isHuman) state.notifications.push({
@@ -491,7 +569,6 @@ function finishMission(state: GameState, civ: Civ, spy: Spy): void {
             text: `Great Work Heist failed in ${city.name}; no compatible slot remained.`, type: 'bad', q: city.q, r: city.r,
           });
         } else {
-          const yields = cityStats(state, city).yields;
           if (civ.leaderVariantId === 'wuZetian') {
             civ.scienceOverflow += yields.science;
             civ.cultureOverflow += yields.culture;
@@ -504,7 +581,7 @@ function finishMission(state: GameState, civ: Civ, spy: Spy): void {
             type: 'good', q: city.q, r: city.r,
           });
         }
-      } else if (outcome < failureCutoff) {
+      } else if (outcome === 'failure') {
         if (civ.isHuman) state.notifications.push({
           id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
           text: `Great Work Heist failed in ${city.name}; the Spy escaped detection.`, type: 'bad', q: city.q, r: city.r,
@@ -531,15 +608,10 @@ function finishMission(state: GameState, civ: Civ, spy: Spy): void {
         type: 'bad', q: city.q, r: city.r,
       });
     } else {
-      const rng = new RNG(state.rngState);
-      const outcome = rng.int(0, 99);
-      state.rngState = rng.state;
-      const rankBonus = Math.max(0, spyOperationalLevel(civ, spy) - 1);
-      const successChance = Math.min(80, 50 + rankBonus * 10);
-      const failureCutoff = 100 - Math.max(4, 16 - rankBonus * 4);
-      if (outcome < successChance) {
-        districtTile.district.pillagedBuildings = [...new Set([...(districtTile.district.pillagedBuildings ?? []), ...intactBuildings])];
+      const outcome = rollOffensiveMissionOutcome(state, civ, spy, 'sabotageProduction');
+      if (outcome === 'success') {
         const yields = cityStats(state, city).yields;
+        districtTile.district.pillagedBuildings = [...new Set([...(districtTile.district.pillagedBuildings ?? []), ...intactBuildings])];
         if (civ.leaderVariantId === 'wuZetian') {
           civ.scienceOverflow += yields.science;
           civ.cultureOverflow += yields.culture;
@@ -551,7 +623,7 @@ function finishMission(state: GameState, civ: Civ, spy: Spy): void {
           text: `Sabotage Production succeeded in ${city.name}: pillaged ${intactBuildings.length} Industrial Zone building${intactBuildings.length === 1 ? '' : 's'}${civ.leaderVariantId === 'wuZetian' ? `; Wu Zetian gains ${yields.science} Science, ${yields.culture} Culture and ${yields.faith} Faith` : ''}.`,
           type: 'good', q: city.q, r: city.r,
         });
-      } else if (outcome < failureCutoff) {
+      } else if (outcome === 'failure') {
         if (civ.isHuman) state.notifications.push({
           id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
           text: `Sabotage Production failed in ${city.name}; the Spy escaped detection.`, type: 'bad', q: city.q, r: city.r,
@@ -565,8 +637,37 @@ function finishMission(state: GameState, civ: Civ, spy: Spy): void {
         return;
       }
     }
+  } else if (spy.mission === 'recruitPartisans') {
+    const outcome = rollOffensiveMissionOutcome(state, civ, spy, 'recruitPartisans');
+    if (outcome === 'success') {
+      const yields = cityStats(state, city).yields;
+      const count = spawnPartisans(state, city.id, spy.missionTargetTileQ!, spy.missionTargetTileR!);
+      if (civ.leaderVariantId === 'wuZetian') {
+        civ.scienceOverflow += yields.science;
+        civ.cultureOverflow += yields.culture;
+        civ.faith += yields.faith;
+      }
+      if (normalAgeDedicationApplies(civ, 'bodyguardLies')) addEraScore(state, civ, 1, 'completed a successful offensive Spy operation');
+      if (civ.isHuman) state.notifications.push({
+        id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+        text: `Recruit Partisans succeeded in ${city.name}: spawned ${count} rebel anti-cavalry unit${count === 1 ? '' : 's'} and pillaged the Neighborhood${civ.leaderVariantId === 'wuZetian' ? `; Wu Zetian also gains ${yields.science} Science, ${yields.culture} Culture and ${yields.faith} Faith` : ''}.`,
+        type: 'good', q: city.q, r: city.r,
+      });
+    } else if (outcome === 'failure') {
+      if (civ.isHuman) state.notifications.push({
+        id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+        text: `Recruit Partisans failed in ${city.name}; the Spy escaped detection.`, type: 'bad', q: city.q, r: city.r,
+      });
+    } else {
+      civ.spies = (civ.spies ?? []).filter((entry) => entry.id !== spy.id);
+      if (civ.isHuman) state.notifications.push({
+        id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+        text: `The Spy was caught and lost during Recruit Partisans in ${city.name}.`, type: 'bad', q: city.q, r: city.r,
+      });
+      return;
+    }
   }
-  if (civ.isHuman && spy.mission !== 'siphonFunds' && spy.mission !== 'stealTechBoost' && spy.mission !== 'greatWorkHeist') state.notifications.push({
+  if (civ.isHuman && spy.mission !== 'siphonFunds' && spy.mission !== 'stealTechBoost' && spy.mission !== 'greatWorkHeist' && spy.mission !== 'recruitPartisans') state.notifications.push({
     id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
     text: `${missionName(spy.mission)} completed in ${city.name}.`,
     type: 'diplo', q: city.q, r: city.r,

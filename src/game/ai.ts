@@ -1440,7 +1440,7 @@ export function spawnBarbarians(state: GameState): void {
   // Migrate pre-cap saves: older barbarian reinforcements were not tagged with
   // their source camp and therefore escaped the new per-camp population limit.
   for (const unit of state.units) {
-    if (unit.owner !== -1 || unit.barbarianHomeCamp || camps.length === 0) continue;
+    if (unit.owner !== -1 || unit.barbarianHomeCamp || unit.barbarianRebel || camps.length === 0) continue;
     const here = getTile(state, unit.q, unit.r);
     const home = here ? camps.reduce((nearest, camp) =>
       tileDistance(here, camp) < tileDistance(here, nearest) ? camp : nearest) : undefined;
@@ -1469,6 +1469,7 @@ export function spawnBarbarians(state: GameState): void {
     if (camp.barbarianRaidTargetCityId !== undefined) delete camp.barbarianRaidTargetCityId;
     const nearby = state.units.filter((u) => {
       if (u.owner !== -1) return false;
+      if (u.barbarianRebel) return false;
       if (u.barbarianHomeCamp?.q === camp.q && u.barbarianHomeCamp?.r === camp.r) return true;
       const t = getTile(state, u.q, u.r);
       return t ? tileDistance(t, camp) <= 4 : false;

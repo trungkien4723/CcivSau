@@ -1541,7 +1541,7 @@ export function openDiplomacyPanel(app: GameApp): void {
       const currentStatus = spy.status === 'traveling'
         ? `Traveling · ${spy.turnsRemaining ?? 0} turn${spy.turnsRemaining === 1 ? '' : 's'} left`
         : spy.status === 'operating'
-          ? `${spy.mission === 'gainSources' ? 'Gain Sources' : spy.mission === 'listeningPost' ? 'Listening Post' : spy.mission === 'siphonFunds' ? 'Siphon Funds' : spy.mission === 'stealTechBoost' ? `Steal Tech Boost · ${TECH_BY_ID[spy.missionTechId ?? '']?.name ?? 'target selected'}` : spy.mission === 'greatWorkHeist' ? `Great Work Heist · ${state.greatWorks?.find((work) => work.id === spy.missionGreatWorkId)?.title ?? 'target selected'}` : 'Sabotage Production'} · ${spy.turnsRemaining ?? 0} turn${spy.turnsRemaining === 1 ? '' : 's'} left`
+          ? `${spy.mission === 'gainSources' ? 'Gain Sources' : spy.mission === 'listeningPost' ? 'Listening Post' : spy.mission === 'siphonFunds' ? 'Siphon Funds' : spy.mission === 'stealTechBoost' ? `Steal Tech Boost · ${TECH_BY_ID[spy.missionTechId ?? '']?.name ?? 'target selected'}` : spy.mission === 'greatWorkHeist' ? `Great Work Heist · ${state.greatWorks?.find((work) => work.id === spy.missionGreatWorkId)?.title ?? 'target selected'}` : spy.mission === 'recruitPartisans' ? 'Recruit Partisans' : 'Sabotage Production'} · ${spy.turnsRemaining ?? 0} turn${spy.turnsRemaining === 1 ? '' : 's'} left`
           : spy.status === 'counterspy'
             ? `Counterspy · ${DISTRICT_BY_ID[spy.targetDistrict ?? 'cityCenter']?.name ?? 'District'} · ${spy.turnsRemaining ?? 0} turn${spy.turnsRemaining === 1 ? '' : 's'} left`
           : stationedCity ? `Established in ${stationedCity.name}` : 'Awaiting assignment';
@@ -1569,6 +1569,7 @@ export function openDiplomacyPanel(app: GameApp): void {
           const stealTechBoostBlocker = spyMissionBlocker(state, civ.id, spy.id, stationedCity.id, 'stealTechBoost');
           const greatWorkHeistBlocker = spyMissionBlocker(state, civ.id, spy.id, stationedCity.id, 'greatWorkHeist');
           const sabotageProductionBlocker = spyMissionBlocker(state, civ.id, spy.id, stationedCity.id, 'sabotageProduction');
+          const recruitPartisansBlocker = spyMissionBlocker(state, civ.id, spy.id, stationedCity.id, 'recruitPartisans');
           actions.append(
           button(`Gain Sources (${spyMissionDuration(state, spy)} turns)`, 'btn btn-sm btn-ghost', () => {
               const result = startSpyMission(state, civ.id, spy.id, 'gainSources');
@@ -1600,6 +1601,11 @@ export function openDiplomacyPanel(app: GameApp): void {
               if (!result.ok) toast(result.reason ?? 'Cannot start mission.', 'bad');
               app.refresh(); render();
             }, { disabled: !!sabotageProductionBlocker, title: sabotageProductionBlocker ?? undefined }),
+          button(`Recruit Partisans (${spyMissionDuration(state, spy, true)} turns)`, 'btn btn-sm btn-ghost', () => {
+              const result = startSpyMission(state, civ.id, spy.id, 'recruitPartisans');
+              if (!result.ok) toast(result.reason ?? 'Cannot start mission.', 'bad');
+              app.refresh(); render();
+            }, { disabled: !!recruitPartisansBlocker, title: recruitPartisansBlocker ?? undefined }),
           );
         }
         if (stationedCity && stationedCity.owner === civ.id) {

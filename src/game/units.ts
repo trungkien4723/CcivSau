@@ -1955,6 +1955,7 @@ export function convertAdjacentBarbarians(state: GameState, unit: Unit): { ok: b
     delete barbarian.barbarianScoutTargetCityId;
     delete barbarian.barbarianReturningToCamp;
     delete barbarian.barbarianRaidTargetCityId;
+    delete barbarian.barbarianRebel;
     barbarian.moves = 0;
     barbarian.hasMovedThisTurn = true;
   }

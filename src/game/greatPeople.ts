@@ -684,6 +684,7 @@ export function activateGreatPersonUnit(state: GameState, unit: Unit): { ok: boo
       delete barbarian.barbarianScoutTargetCityId;
       delete barbarian.barbarianReturningToCamp;
       delete barbarian.barbarianRaidTargetCityId;
+      delete barbarian.barbarianRebel;
       barbarian.moves = 0;
       barbarian.hasMovedThisTurn = true;
     }

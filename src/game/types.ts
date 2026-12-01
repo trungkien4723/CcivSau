@@ -1357,6 +1357,8 @@ export interface Unit {
   barbarianScoutTargetCityId?: number;
   barbarianReturningToCamp?: boolean;
   barbarianRaidTargetCityId?: number;
+  /** A rebel recruited by the Recruit Partisans Spy mission, independent of camp spawns. */
+  barbarianRebel?: boolean;
   xp: number;
   level: number;
   promotions: string[];
