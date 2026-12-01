@@ -45,7 +45,10 @@ function establishTradingPost(state: GameState, civ: Civ, city: City): boolean {
   if (city.tradingPostOwners.includes(civ.id)) return false;
   city.tradingPostOwners.push(civ.id);
   const destinationOwner = getCiv(state, city.owner);
-  if (civ.leaderVariantId === 'kublaiKhan' && destinationOwner && !destinationOwner.isCityState) {
+  const geregeRewardFlag = destinationOwner ? `kublaiGeregeRewardedTo_${destinationOwner.id}` : '';
+  if (civ.leaderVariantId === 'kublaiKhan' && destinationOwner && !destinationOwner.isCityState &&
+    !civ.flags[geregeRewardFlag]) {
+    civ.flags[geregeRewardFlag] = 1;
     grantRandomTechBoost(state, civ, 'Gerege');
     grantRandomCivicBoost(state, civ, 'Gerege');
   }
