@@ -93,6 +93,9 @@ export function civMods(state: GameState, civ: Civ): Mods {
     mods.navalFlankingBonusPct = (mods.navalFlankingBonusPct ?? 0) + 100;
     mods.supportBonusPct = (mods.supportBonusPct ?? 0) + 100;
   }
+  if (civ.leaderVariantId === 'kublaiKhan') {
+    mods.extraEconomic = (mods.extraEconomic ?? 0) + 1;
+  }
   if (civ.civ === 'england' && gameHasExpansion(state, 'gatheringStorm')) {
     mods.militaryEngineerCharges = (mods.militaryEngineerCharges ?? 0) + 2;
     mods.militaryEngineerProductionPct = (mods.militaryEngineerProductionPct ?? 0) + 100;

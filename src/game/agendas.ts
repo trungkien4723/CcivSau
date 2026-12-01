@@ -106,6 +106,16 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
   }).length;
   const result = (likes: boolean, dislikes: boolean): number => likes === dislikes ? 0 : likes ? 14 : -14;
 
+  if (actor.leaderVariantId === 'kublaiKhan') {
+    const militaryPower = (army: Unit[]) => army.reduce((sum, unit) => {
+      const def = UNIT_BY_ID[unit.type];
+      return sum + Math.max(def?.strength ?? 0, def?.rangedStrength ?? 0, def?.bombardStrength ?? 0) * unit.hp / 100;
+    }, 0);
+    const powerGap = militaryPower(theirArmy) - militaryPower(ourArmy);
+    return result(powerGap > 0 && theirYield().goldIncome > ourYield().goldIncome,
+      powerGap < 0 || theirYield().goldIncome < ourYield().goldIncome);
+  }
+
   switch (actor.civ) {
     case 'rome': return result(ownedTiles(state, target).length > ownedTiles(state, actor).length,
       ownedTiles(state, target).length < ownedTiles(state, actor).length);

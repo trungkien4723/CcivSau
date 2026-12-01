@@ -726,7 +726,7 @@ export const UNITS: UnitDef[] = [
   {
     id: 'keshig', name: 'Keshig', class: 'cavalry', cavalryRole: 'ranged', domain: 'land', era: 'medieval', cost: 160, maintenance: 3,
     strength: 35, rangedStrength: 45, range: 2, movement: 4, sight: 2, tech: 'stirrups', resource: 'horses', resourceCost: 10,
-    uniqueTo: 'mongolia', replaces: 'knight', upgradeTargets: ['fieldCannon', 'hwacha'],
+    uniqueTo: 'mongolia', replaces: 'knight', upgradesTo: 'crossbowman', obsoleteTech: 'advancedBallistics',
     desc: 'Mongolian unique ranged cavalry. Extremely mobile.',
     icon: '🏹',
   },

@@ -80,6 +80,18 @@ export function grantRandomTechBoost(state: GameState, civ: Civ, source: string,
   return tech.id;
 }
 
+/** Grants one random available Inspiration, used by leader abilities such as Gerege. */
+export function grantRandomCivicBoost(state: GameState, civ: Civ, source: string): string | undefined {
+  const pool = CIVICS.filter((civic) => rulesetIncludes(state, civic.requiresRuleset) && civic.inspiration &&
+    !civ.inspirations[civic.id] && !civ.civics.includes(civic.id));
+  if (!pool.length) return undefined;
+  const rng = new RNG(state.rngState);
+  const civic = rng.pick(pool);
+  grantCivicBoost(state, civ, civic.id, `${source}: Inspiration for ${civic.name}.`);
+  state.rngState = rng.state;
+  return civic.id;
+}
+
 export function grantRandomTechBoosts(state: GameState, civ: Civ, source: string, eras: readonly string[], count: number): string[] {
   const rng = new RNG(state.rngState);
   const pool = TECHS.filter((tech) => rulesetIncludes(state, tech.requiresRuleset) && eras.includes(tech.era) &&

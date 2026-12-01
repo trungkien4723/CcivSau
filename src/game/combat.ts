@@ -1039,7 +1039,7 @@ function effectiveStrength(state: GameState, unit: Unit, attacking: boolean, isD
     // Only the civilization with higher visibility gains Strength; lower
     // visibility does not impose a penalty. Mongolia doubles that bonus.
     const visibilityAdvantage = Math.max(0, ourVisibility - theirVisibility);
-    const visibilityStrengthPerLevel = civ.civ === 'mongolia' && civ.leader === 'Genghis Khan' ? 6 : 3;
+    const visibilityStrengthPerLevel = civ.civ === 'mongolia' ? 6 : 3;
     strength += visibilityAdvantage * visibilityStrengthPerLevel;
   }
   if (unit.type === 'hoplite') {

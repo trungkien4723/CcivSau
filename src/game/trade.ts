@@ -3,7 +3,7 @@ import type { City, Civ, GameState, Tile, TradeRoute, Unit } from './types';
 import { addYields, advanceRoadTier, emptyYields, roadTierForEra, roadTierIndex } from './types';
 import { civMods, hasSuzerainBonus } from './mods';
 import { canEnterTile, canalPassageAllowed, getCiv, getTile, hasCivic, hasTech, isWater, movementPathNeighbors, tileMovementCost, tileNeighbors, usesQhapaqNanPortal } from './map';
-import { triggerBoost } from './boosts';
+import { grantRandomCivicBoost, grantRandomTechBoost, triggerBoost } from './boosts';
 import { gameSpeedCostMultiplier } from './speed';
 import { hexDistance } from './hex';
 import { cityFollowerBeliefReligions, cityFollowers } from './religion';
@@ -37,6 +37,19 @@ function tradeRouteMinimumDuration(state: GameState): number {
 function tradeRouteWater(tile: Tile): boolean {
   return isWater(tile) || (tile.district?.type === 'canal' && tile.district.complete && !tile.district.pillaged) ||
     tile.wonder === 'panamaCanal';
+}
+
+/** Records this civilization's Trading Post and applies Kublai's first-post reward. */
+function establishTradingPost(state: GameState, civ: Civ, city: City): boolean {
+  city.tradingPostOwners ??= [];
+  if (city.tradingPostOwners.includes(civ.id)) return false;
+  city.tradingPostOwners.push(civ.id);
+  const destinationOwner = getCiv(state, city.owner);
+  if (civ.leaderVariantId === 'kublaiKhan' && destinationOwner && !destinationOwner.isCityState) {
+    grantRandomTechBoost(state, civ, 'Gerege');
+    grantRandomCivicBoost(state, civ, 'Gerege');
+  }
+  return true;
 }
 
 function layRoadForCiv(state: GameState, tile: Tile, civ: Civ): void {
@@ -562,8 +575,7 @@ export function establishTradeRoute(
   };
   route.turnsLeft = estimatedRouteTurnsLeft(state, route);
   if (civ.civ === 'mongolia') {
-    toCity.tradingPostOwners ??= [];
-    if (!toCity.tradingPostOwners.includes(civ.id)) toCity.tradingPostOwners.push(civ.id);
+    establishTradingPost(state, civ, toCity);
   }
   civ.tradeRoutes.push(route);
   if (toCity.owner !== civ.id) progressCityStateQuests(state, civ.id, 'sendTradeRoute', undefined, toCity.owner);
@@ -622,8 +634,7 @@ export function processTradeRoutes(state: GameState): void {
             addEraScore(state, civ, 1, 'Completed a Trade Route for Reform the Coinage');
           }
           for (const city of [from, to]) {
-            city.tradingPostOwners ??= [];
-            if (!city.tradingPostOwners.includes(civ.id)) city.tradingPostOwners.push(civ.id);
+            establishTradingPost(state, civ, city);
           }
         }
         civ.tradeRoutes.splice(i, 1);
