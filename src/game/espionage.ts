@@ -12,16 +12,23 @@ import { TECHS, TECH_BY_ID } from './data/techs';
 import { grantTechBoost } from './boosts';
 import { stealableGreatWorks, stealGreatWork } from './greatWorks';
 
-export type SpyMissionId = 'gainSources' | 'listeningPost' | 'siphonFunds' | 'stealTechBoost' | 'greatWorkHeist';
+export type SpyMissionId = 'gainSources' | 'listeningPost' | 'siphonFunds' | 'stealTechBoost' | 'greatWorkHeist' | 'sabotageProduction';
 
 const missionName = (mission: SpyMissionId | string | undefined): string => ({
-  gainSources: 'Gain Sources', listeningPost: 'Listening Post', siphonFunds: 'Siphon Funds', stealTechBoost: 'Steal Tech Boost', greatWorkHeist: 'Great Work Heist',
+  gainSources: 'Gain Sources', listeningPost: 'Listening Post', siphonFunds: 'Siphon Funds', stealTechBoost: 'Steal Tech Boost', greatWorkHeist: 'Great Work Heist', sabotageProduction: 'Sabotage Production',
 })[mission as SpyMissionId] ?? 'Spy Operation';
 
 function hasCommercialHub(state: GameState, cityId: number): boolean {
   const city = state.cities.find((entry) => entry.id === cityId);
   return !!city && cityDistricts(state, city)
     .some(({ type, tile }) => (type === 'commercialHub' || DISTRICT_BY_ID[type]?.replaces === 'commercialHub') && !tile.district?.pillaged);
+}
+
+function industrialZoneTarget(state: GameState, cityId: number) {
+  const city = state.cities.find((entry) => entry.id === cityId);
+  return city && cityDistricts(state, city).find(({ type, tile }) =>
+    (type === 'industrialZone' || DISTRICT_BY_ID[type]?.replaces === 'industrialZone') &&
+    !tile.district?.pillaged && !!tile.district?.buildings.some((id) => !tile.district?.pillagedBuildings?.includes(id)));
 }
 
 function campusTarget(state: GameState, cityId: number) {
@@ -145,6 +152,9 @@ export function spyMissionBlocker(state: GameState, civId: number, spyId: number
   if (mission === 'greatWorkHeist' && !stealableGreatWorks(state, targetCityId, civId).length) {
     return 'Great Work Heist requires an active Theater Square holding a work and an empty compatible slot in your empire.';
   }
+  if (mission === 'sabotageProduction' && !industrialZoneTarget(state, targetCityId)) {
+    return 'Sabotage Production requires an active Industrial Zone with at least one unpillaged building.';
+  }
   const alreadyAssigned = state.civs.some((owner) => owner.spies?.some((other) =>
     (owner.id !== civId || other.id !== spyId) && other.status === 'operating' &&
       other.targetCityId === targetCityId && other.mission === mission,
@@ -188,6 +198,8 @@ export function sendSpyToCity(state: GameState, civId: number, spyId: number, ta
   spy.targetDistrict = undefined;
   spy.missionTechId = undefined;
   spy.missionGreatWorkId = undefined;
+  spy.missionTargetTileQ = undefined;
+  spy.missionTargetTileR = undefined;
   return { ok: true };
 }
 
@@ -206,14 +218,14 @@ export function startSpyMission(state: GameState, civId: number, spyId: number, 
   if (Object.values(relation?.alliances ?? {}).some((alliance) => alliance.turns > 0) || (relation?.allianceTurns ?? 0) > 0) {
     return { ok: false, reason: 'Spies cannot operate in an ally’s city.' };
   }
-  if (!['gainSources', 'listeningPost', 'siphonFunds', 'stealTechBoost', 'greatWorkHeist'].includes(mission)) return { ok: false, reason: 'Unknown Spy operation.' };
+  if (!['gainSources', 'listeningPost', 'siphonFunds', 'stealTechBoost', 'greatWorkHeist', 'sabotageProduction'].includes(mission)) return { ok: false, reason: 'Unknown Spy operation.' };
   const blocker = spyMissionBlocker(state, civ.id, spy.id, city.id, mission);
   if (blocker) return { ok: false, reason: blocker };
   spy.status = 'operating';
   spy.mission = mission;
   spy.targetCityId = city.id;
   spy.missionTargetOwner = city.owner;
-  spy.turnsRemaining = spyMissionDuration(state, spy, mission === 'siphonFunds' || mission === 'stealTechBoost' || mission === 'greatWorkHeist');
+  spy.turnsRemaining = spyMissionDuration(state, spy, mission === 'siphonFunds' || mission === 'stealTechBoost' || mission === 'greatWorkHeist' || mission === 'sabotageProduction');
   if (mission === 'siphonFunds') spy.missionGoldAccumulated = 0;
   if (mission === 'stealTechBoost') {
     const targetCiv = state.civs.find((entry) => entry.id === city.owner)!;
@@ -228,6 +240,12 @@ export function startSpyMission(state: GameState, civId: number, spyId: number, 
     spy.missionGreatWorkId = rng.pick(works).id;
     state.rngState = rng.state;
     spy.targetDistrict = 'theaterSquare';
+  }
+  if (mission === 'sabotageProduction') {
+    const targetDistrict = industrialZoneTarget(state, city.id)!;
+    spy.targetDistrict = targetDistrict.type;
+    spy.missionTargetTileQ = targetDistrict.tile.q;
+    spy.missionTargetTileR = targetDistrict.tile.r;
   }
   return { ok: true };
 }
@@ -245,6 +263,8 @@ function finishMission(state: GameState, civ: Civ, spy: Spy): void {
     spy.missionGoldAccumulated = undefined;
     spy.missionTechId = undefined;
     spy.missionGreatWorkId = undefined;
+    spy.missionTargetTileQ = undefined;
+    spy.missionTargetTileR = undefined;
     return;
   }
   if (spy.mission === 'siphonFunds') {
@@ -396,6 +416,53 @@ function finishMission(state: GameState, civ: Civ, spy: Spy): void {
         return;
       }
     }
+  } else if (spy.mission === 'sabotageProduction') {
+    const districtTile = state.tiles.find((tile) => tile.q === spy.missionTargetTileQ && tile.r === spy.missionTargetTileR &&
+      tile.cityId === city.id && tile.owner === city.owner && tile.district && !tile.district.pillaged &&
+      (tile.district.type === 'industrialZone' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'industrialZone'));
+    const intactBuildings = districtTile?.district?.buildings.filter((id) =>
+      !districtTile.district?.pillagedBuildings?.includes(id)) ?? [];
+    if (!districtTile?.district || !intactBuildings.length) {
+      if (civ.isHuman) state.notifications.push({
+        id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+        text: `Sabotage Production failed in ${city.name}; the target Industrial Zone no longer has an intact building.`,
+        type: 'bad', q: city.q, r: city.r,
+      });
+    } else {
+      const rng = new RNG(state.rngState);
+      const outcome = rng.int(0, 99);
+      state.rngState = rng.state;
+      const rankBonus = Math.max(0, spyOperationalLevel(civ, spy) - 1);
+      const successChance = Math.min(80, 50 + rankBonus * 10);
+      const failureCutoff = 100 - Math.max(4, 16 - rankBonus * 4);
+      if (outcome < successChance) {
+        districtTile.district.pillagedBuildings = [...new Set([...(districtTile.district.pillagedBuildings ?? []), ...intactBuildings])];
+        const yields = cityStats(state, city).yields;
+        if (civ.leaderVariantId === 'wuZetian') {
+          civ.scienceOverflow += yields.science;
+          civ.cultureOverflow += yields.culture;
+          civ.faith += yields.faith;
+        }
+        if (normalAgeDedicationApplies(civ, 'bodyguardLies')) addEraScore(state, civ, 1, 'completed a successful offensive Spy operation');
+        if (civ.isHuman) state.notifications.push({
+          id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+          text: `Sabotage Production succeeded in ${city.name}: pillaged ${intactBuildings.length} Industrial Zone building${intactBuildings.length === 1 ? '' : 's'}${civ.leaderVariantId === 'wuZetian' ? `; Wu Zetian gains ${yields.science} Science, ${yields.culture} Culture and ${yields.faith} Faith` : ''}.`,
+          type: 'good', q: city.q, r: city.r,
+        });
+      } else if (outcome < failureCutoff) {
+        if (civ.isHuman) state.notifications.push({
+          id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+          text: `Sabotage Production failed in ${city.name}; the Spy escaped detection.`, type: 'bad', q: city.q, r: city.r,
+        });
+      } else {
+        civ.spies = (civ.spies ?? []).filter((entry) => entry.id !== spy.id);
+        if (civ.isHuman) state.notifications.push({
+          id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+          text: `The Spy was caught and lost during Sabotage Production in ${city.name}.`, type: 'bad', q: city.q, r: city.r,
+        });
+        return;
+      }
+    }
   }
   if (civ.isHuman && spy.mission !== 'siphonFunds' && spy.mission !== 'stealTechBoost' && spy.mission !== 'greatWorkHeist') state.notifications.push({
     id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
@@ -407,6 +474,8 @@ function finishMission(state: GameState, civ: Civ, spy: Spy): void {
   spy.missionTargetOwner = undefined;
   spy.missionTechId = undefined;
   spy.missionGreatWorkId = undefined;
+  spy.missionTargetTileQ = undefined;
+  spy.missionTargetTileR = undefined;
   spy.targetCityId = city.id;
   spy.turnsRemaining = undefined;
 }

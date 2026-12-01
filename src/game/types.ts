@@ -1690,6 +1690,9 @@ export interface Spy {
   missionTechId?: string;
   /** Great Work selected when a Great Work Heist operation begins. */
   missionGreatWorkId?: number;
+  /** Coordinates of the selected district for district-targeting Spy operations. */
+  missionTargetTileQ?: number;
+  missionTargetTileR?: number;
   turnsRemaining?: number;
 }
 
