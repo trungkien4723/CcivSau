@@ -129,8 +129,14 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
   }
 
   switch (actor.civ) {
-    case 'rome': return result(ownedTiles(state, target).length > ownedTiles(state, actor).length,
-      ownedTiles(state, target).length < ownedTiles(state, actor).length);
+    case 'rome': {
+      if (actor.leaderVariantId === 'juliusCaesar') {
+        const clearsOutposts = (target.flags['clearedBarbCamp'] ?? 0) > 0;
+        return result(clearsOutposts, !clearsOutposts);
+      }
+      return result(ownedTiles(state, target).length > ownedTiles(state, actor).length,
+        ownedTiles(state, target).length < ownedTiles(state, actor).length);
+    }
     case 'egypt': {
       if (actor.leaderVariantId === 'ramsesII') {
         const improvedShare = (civ: Civ) => {

@@ -204,9 +204,9 @@ function awardAirCombatKillEffects(state: GameState, killer: Unit, defeated: Uni
   triggerBoost(state, civ.id, `killWith:${killer.type}`);
 }
 
-function unitCombatExperience(unit: Unit, opponent: Unit, ranged: boolean, initiated: boolean, opponentKilled: boolean): number {
+function unitCombatExperience(state: GameState, unit: Unit, opponent: Unit, ranged: boolean, initiated: boolean, opponentKilled: boolean): number {
   if (UNIT_BY_ID[unit.type]?.class === 'support' || UNIT_BY_ID[opponent.type]?.class === 'support') return 0;
-  if (opponent.owner === -1 && unit.level >= 2) return 1;
+  if (opponent.owner === -1 && unit.level >= 2 && getCiv(state, unit.owner)?.leaderVariantId !== 'juliusCaesar') return 1;
   const ownStrength = Math.max(1, UNIT_BY_ID[unit.type]?.strength ?? 10);
   const opponentStrength = Math.max(1, UNIT_BY_ID[opponent.type]?.strength ?? 10);
   let xp = opponentStrength / ownStrength;
@@ -1002,6 +1002,7 @@ function effectiveStrength(state: GameState, unit: Unit, attacking: boolean, isD
     + (unit.greatPersonCombatStrengthBonus ?? 0)
     + (unit.leaderCombatStrengthBonus ?? 0)
     + (attacking && targetKind === 'city' ? unit.greatPersonDistrictDefenseBonus ?? 0 : 0);
+  if (attacking && civ?.leaderVariantId === 'juliusCaesar' && combatTarget?.owner === -1) strength += 5;
   if (def.unusedMovementCombatBonus && unit.moves > 0) {
     // Carolean's Gå-På adds strength for each unused Movement point on either
     // attack or defense; the reference game rounds a remaining fraction up.
@@ -1543,10 +1544,10 @@ function resolveAirInterception(state: GameState, aircraft: Unit, target: { q: n
     // bonuses such as the P-51's +50% Combat XP. Neither participant initiated
     // this interception engagement, so it does not grant the initiator bonus.
     const interceptorXp = interceptor.hp > 0
-      ? grantXp(state, interceptor, unitCombatExperience(interceptor, aircraft, true, false, aircraft.hp <= 0))
+      ? grantXp(state, interceptor, unitCombatExperience(state, interceptor, aircraft, true, false, aircraft.hp <= 0))
       : 0;
     const aircraftXp = aircraft.hp > 0
-      ? grantXp(state, aircraft, unitCombatExperience(aircraft, interceptor, true, false, interceptor.hp <= 0))
+      ? grantXp(state, aircraft, unitCombatExperience(state, aircraft, interceptor, true, false, interceptor.hp <= 0))
       : 0;
     shareEnkiduCombatExperience(state, interceptor, aircraft.owner, interceptorXp);
     shareEnkiduCombatExperience(state, aircraft, interceptor.owner, aircraftXp);
@@ -1968,7 +1969,7 @@ export function resolveUnitCombat(state: GameState, attacker: Unit, defender: Un
     }
   }
   const attackerXp = attacker.hp > 0
-    ? grantXp(state, attacker, unitCombatExperience(attacker, defender, ranged, true, defender.hp <= 0), true)
+    ? grantXp(state, attacker, unitCombatExperience(state, attacker, defender, ranged, true, defender.hp <= 0), true)
     : 0;
   let defenderXp = 0;
   if (capturedBySeaDog) {
@@ -1986,7 +1987,7 @@ export function resolveUnitCombat(state: GameState, attacker: Unit, defender: Un
     delete defender.leviedFrom;
     delete defender.levyTurnsRemaining;
   } else if (defender.hp > 0) {
-    defenderXp = grantXp(state, defender, unitCombatExperience(defender, attacker, ranged, false, attacker.hp <= 0));
+    defenderXp = grantXp(state, defender, unitCombatExperience(state, defender, attacker, ranged, false, attacker.hp <= 0));
   }
   shareEnkiduCombatExperience(state, attacker, defeatedOwner, attackerXp);
   if (!capturedBySeaDog) shareEnkiduCombatExperience(state, defender, attacker.owner, defenderXp);

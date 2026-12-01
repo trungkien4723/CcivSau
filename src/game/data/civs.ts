@@ -6,6 +6,12 @@ export const CIVS: CivDef[] = [
     color: '#7b2d26', color2: '#f4d58d',
     abilityName: 'All Roads Lead to Rome', abilityDesc: 'Founded or conquered cities start with a Roman Trading Post; Trade Routes gain +1 Gold for each Roman Trading Post they pass through. Cities within Trade Route range of the Capital also start connected by a Road.',
     leaderAbilityName: "Trajan's Column", leaderAbilityDesc: 'All cities start with a free Monument.',
+    alternateLeaders: [{
+      id: 'juliusCaesar', leader: 'Julius Caesar', leaderTitle: 'Dictator of Rome',
+      abilityName: 'Veni, Vidi, Vici',
+      abilityDesc: 'Gain Gold the first time you conquer each city and whenever you earn Gold from a Barbarian Outpost: 300 Gold, 500 after Metal Casting, or 700 after Steel (Standard Speed). Units gain +5 Combat Strength and normal XP against Barbarians.',
+      agenda: 'Gallic Wars: likes civilizations that clear Barbarian Outposts; dislikes those that ignore them.',
+    }],
     mods: {},
     uniqueUnit: 'legion', uniqueDistrict: 'bath',
     agenda: 'Imperium: respects civilizations that expand their borders.',

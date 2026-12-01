@@ -604,7 +604,10 @@ export function clearBarbarianCamp(state: GameState, unit: Unit, tile: Tile): vo
   const civ = getCiv(state, unit.owner);
   if (!civ) return;
   const campGold = civ.isCityState ? 50 : (DIFFICULTY_BY_ID[state.difficulty]?.barbarianCampGold ?? 50);
-  civ.gold += campGold;
+  const juliusCampGold = civ.leaderVariantId === 'juliusCaesar'
+    ? Math.round((hasTech(civ, 'steel') ? 700 : hasTech(civ, 'metalCasting') ? 500 : 300) * gameSpeedCostMultiplier(state.gameSpeed))
+    : 0;
+  civ.gold += campGold + juliusCampGold;
   let initiationFaith = 0;
   if (civ.pantheon === 'initiationRites') {
     initiationFaith = Math.round(50 * gameSpeedCostMultiplier(state.gameSpeed));
@@ -624,7 +627,7 @@ export function clearBarbarianCamp(state: GameState, unit: Unit, tile: Tile): vo
   if (civ.isHuman) {
     state.notifications.push({
       id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
-      text: `Barbarian camp cleared: +${campGold} Gold${initiationFaith ? `, +${initiationFaith} Faith, and healed to full` : ''}.`, type: 'good', q: tile.q, r: tile.r,
+      text: `Barbarian camp cleared: +${campGold} Gold${juliusCampGold ? `, +${juliusCampGold} Gold from Veni, Vidi, Vici` : ''}${initiationFaith ? `, +${initiationFaith} Faith, and healed to full` : ''}.`, type: 'good', q: tile.q, r: tile.r,
     });
   }
 }

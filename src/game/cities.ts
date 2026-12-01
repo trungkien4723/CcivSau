@@ -3326,6 +3326,14 @@ export function captureCity(state: GameState, city: City, newOwner: number, tran
   const oldCiv = getCiv(state, oldOwner);
   const newCiv = getCiv(state, newOwner);
   if (!newCiv) return;
+  let juliusCaptureGold = 0;
+  if (transfer === 'military' && oldOwner !== newOwner && newCiv.leaderVariantId === 'juliusCaesar' &&
+      !newCiv.flags[`juliusConqueredCity:${city.id}`]) {
+    newCiv.flags[`juliusConqueredCity:${city.id}`] = 1;
+    const standardSpeedGold = hasTech(newCiv, 'steel') ? 700 : hasTech(newCiv, 'metalCasting') ? 500 : 300;
+    juliusCaptureGold = Math.round(standardSpeedGold * gameSpeedCostMultiplier(state.gameSpeed));
+    newCiv.gold += juliusCaptureGold;
+  }
   if (transfer === 'military' && city.originalCapital && city.originalOwner !== newOwner) {
     newCiv.flags['conqueredOriginalCapital'] = (newCiv.flags['conqueredOriginalCapital'] ?? 0) + 1;
   }
@@ -3511,7 +3519,7 @@ export function captureCity(state: GameState, city: City, newOwner: number, tran
   if (newCiv.isHuman && transfer === 'military') {
     state.notifications.push({
       id: state.nextNotificationId++, turn: state.turn, civ: newOwner,
-      text: `${city.name} captured!`, type: 'war', q: city.q, r: city.r,
+      text: `${city.name} captured!${juliusCaptureGold ? ` Veni, Vidi, Vici: +${juliusCaptureGold} Gold.` : ''}`, type: 'war', q: city.q, r: city.r,
     });
   }
   if (oldCiv?.isHuman && transfer === 'military') {
