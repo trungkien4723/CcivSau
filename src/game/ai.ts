@@ -38,7 +38,7 @@ import {
   foundPantheon, foundReligionWithProphet, launchInquisition, removeHeresy,
 } from './religion';
 import { activateGreatPersonUnit, availableGreatPeople, canActivateGreatPersonUnit, canRecruit, greatPersonActivationTargets, greatGeneralPromotionTargets, greatGeneralCombatStrengthTargets, greatAdmiralCityStateTakeoverTargets, greatAdmiralPromotionTargets, retireGreatGeneralForPromotion, retireGreatGeneralForCombatStrength, retireGreatAdmiralForPromotion, retireGreatAdmiralToCityState, recruitGreatPerson } from './greatPeople';
-import { canDeclareGoldenAgeWar, canDeclareLiberationWar, canDeclareTerritorialExpansionWar, declareFriendship, declareWar, denounce, greetCiv, makePeace, sendEnvoy, toggleOpenBorders, toggleTradeAgreement } from './diplomacy';
+import { canDeclareGoldenAgeWar, canDeclareHolyWar, canDeclareLiberationWar, canDeclareTerritorialExpansionWar, declareFriendship, declareWar, denounce, greetCiv, makePeace, sendEnvoy, toggleOpenBorders, toggleTradeAgreement } from './diplomacy';
 import { formMilitaryFormation, formationBlocker, greatGeneralFormationTargets, retireGreatGeneralToFormation, greatAdmiralFormationTargets, retireGreatAdmiralToFleet } from './formations';
 import { adoptBestGovernment } from './politics';
 import { tradeRouteCapacity } from './trade';
@@ -469,18 +469,39 @@ function aiBuilder(state: GameState, civ: Civ, unit: Unit): void {
 }
 
 /** Use the Māori Toa's one-use Pā construction defensively without interrupting attacks. */
-function aiToaDefense(state: GameState, civ: Civ, unit: Unit): void {
-  if (civ.civ !== 'maori' || (unit.charges ?? 0) <= 0 || unit.moves <= 0) return;
+function aiToaDefense(state: GameState, civ: Civ, unit: Unit): boolean {
+  if (civ.civ !== 'maori' || (unit.charges ?? 0) <= 0 || unit.moves <= 0) return false;
   const tile = getTile(state, unit.q, unit.r);
-  if (!tile) return;
+  if (!tile) return false;
   const nearbyThreat = state.units.some((other) => {
     const otherTile = getTile(state, other.q, other.r);
     if (other.owner === civ.id || other.hp <= 0 || !otherTile || tileDistance(tile, otherTile) > 3) return false;
     return other.owner === -1 || !!civ.diplomacy[other.owner]?.war;
   });
-  if (!nearbyThreat && unit.hp >= 80) return;
+  if (!nearbyThreat && unit.hp >= 80) return false;
   const pa = validImprovementsForTile(state, unit, tile).find((improvement) => improvement.id === 'pa');
-  if (pa) buildImprovement(state, unit, pa.id);
+  if (!pa) return false;
+  return buildImprovement(state, unit, pa.id).ok;
+}
+
+/** Spend a spare Toa charge on a city feature only when the unit is safe and
+ * the tile cannot be reserved for a Pā. This is an economic AI heuristic. */
+function aiToaClearFeature(state: GameState, civ: Civ, unit: Unit): boolean {
+  if (civ.civ !== 'maori' || Object.values(civ.diplomacy).some((relation) => relation.war) ||
+      (unit.charges ?? 0) <= 0 || unit.moves <= 0) return false;
+  const tile = getTile(state, unit.q, unit.r);
+  if (!tile || tile.hills || tile.improvement || tile.district || tile.wonder || tile.naturalWonder ||
+      !canHarvestFeature(state, unit)) return false;
+  const city = tile.cityId === undefined ? undefined : state.cities.find((entry) =>
+    entry.id === tile.cityId && entry.owner === civ.id);
+  if (!city) return false;
+  const nearbyThreat = state.units.some((other) => {
+    const otherTile = getTile(state, other.q, other.r);
+    if (other.owner === civ.id || other.hp <= 0 || !otherTile || tileDistance(tile, otherTile) > 4) return false;
+    return other.owner === -1 || !!civ.diplomacy[other.owner]?.war;
+  });
+  if (nearbyThreat) return false;
+  return harvestFeature(state, unit).ok;
 }
 
 function aiTrader(state: GameState, civ: Civ, unit: Unit): void {
@@ -618,6 +639,9 @@ function aiMilitary(state: GameState, civ: Civ, unit: Unit): void {
   }
   // Attack anything in range.
   if (attackWhileAble(state, unit)) return;
+  // Do not let later defensive movement/fortification consume the Toa's
+  // remaining movement before it can build a Pā under a nearby threat.
+  if (unit.type === 'toa' && aiToaDefense(state, civ, unit)) return;
 
   // When a Bomber has no worthwhile direct strike, use the separate Strategic
   // Bombing operation against the most valuable legal hostile infrastructure.
@@ -719,6 +743,7 @@ function aiMilitary(state: GameState, civ: Civ, unit: Unit): void {
       return;
     }
   }
+  if (unit.type === 'toa' && (aiToaDefense(state, civ, unit) || aiToaClearFeature(state, civ, unit))) return;
   unit.fortified = 1;
   unit.moves = 0;
 }
@@ -952,7 +977,7 @@ function aiUnit(state: GameState, civ: Civ, unit: Unit): void {
     aiMilitary(state, civ, unit);
     // The regular military planner acts first; if the Toa still has movement,
     // it may spend its unique charge to fortify a threatened hill position.
-    if (unit.type === 'toa') aiToaDefense(state, civ, unit);
+    if (unit.type === 'toa' && (aiToaDefense(state, civ, unit) || aiToaClearFeature(state, civ, unit))) return;
   }
 }
 
@@ -1064,6 +1089,16 @@ function aiDiplomacy(state: GameState, civ: Civ): void {
             } else if (!d.denounced) {
               denounce(state, civ.id, other.id);
             }
+          } else if (canDeclareHolyWar(state, civ.id, other.id).ok) {
+            declareWar(state, civ.id, other.id, 'holy');
+            wars++;
+          } else if (!d.denounced && canDeclareHolyWar(state, civ.id, other.id).reason?.startsWith('Formal War is available')) {
+            denounce(state, civ.id, other.id);
+          } else if (canDeclareTerritorialExpansionWar(state, civ.id, other.id).ok) {
+            declareWar(state, civ.id, other.id, 'territorialExpansion');
+            wars++;
+          } else if (!d.denounced && canDeclareTerritorialExpansionWar(state, civ.id, other.id).reason?.startsWith('Formal War is available')) {
+            denounce(state, civ.id, other.id);
           } else {
             declareWar(state, civ.id, other.id);
             wars++;

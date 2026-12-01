@@ -24,6 +24,13 @@ export const UNITS: UnitDef[] = [
     icon: '🐫',
   },
   {
+    id: 'rockBand', requiresRuleset: 'gatheringStorm', name: 'Rock Band', class: 'rockBand', promotionClass: 'rockBand',
+    domain: 'land', era: 'atomic', cost: 0, faithCost: 600, faithPurchaseIncrement: 100, maintenance: 0,
+    movement: 4, sight: 2, civic: 'coldWar', freePromotionCount: 1,
+    desc: 'Gathering Storm civilian unit. Perform concerts at foreign Wonders or cities with eligible concert buildings to add Tourism pressure; repeated performances at one tile are not allowed. Performance outcomes and promotion effects are approximated.',
+    icon: '🎸',
+  },
+  {
     id: 'antiAirGun', name: 'Anti-Air Gun', class: 'support', promotionClass: 'support', domain: 'land', era: 'atomic', cost: 455, maintenance: 2,
     movement: 2, sight: 2, tech: 'advancedBallistics', antiAirStrength: 90, antiAirRange: 1, upgradesTo: 'mobileSAM',
     desc: 'Atomic-era anti-air support unit with 90 Anti-Air Strength and 1-tile cover against air attacks.', icon: '🛡️',
@@ -898,6 +905,19 @@ export function unitUpgradeTargetId(unitId: string, gatheringStorm: boolean): st
 }
 
 export const PROMOTIONS: PromotionDef[] = [
+  // Gathering Storm Rock Band promotions. Effects are consumed by rockBands.ts.
+  { id: 'albumCoverArt', name: 'Album Cover Art', class: [], promotionClass: 'rockBand', desc: 'Performs as if 1 level more experienced on Wonder tiles.', rockBandWonderVenue: true, rockBandPerformanceLevelBonus: 1 },
+  { id: 'arenaRock', name: 'Arena Rock', class: [], promotionClass: 'rockBand', desc: 'Performs as if 2 levels more experienced at Entertainment Complexes.', rockBandVenueDistricts: ['entertainmentComplex', 'streetCarnival'], rockBandPerformanceLevelBonus: 2 },
+  { id: 'glamRock', name: 'Glam Rock', class: [], promotionClass: 'rockBand', desc: 'Performs as if 2 levels more experienced at Theater Squares.', rockBandVenueDistricts: ['theaterSquare', 'acropolis'], rockBandPerformanceLevelBonus: 2 },
+  { id: 'spaceRock', name: 'Space Rock', class: [], promotionClass: 'rockBand', desc: 'Performs at Campuses and Spaceports for +500 Tourism (+1000 at a Campus with a University), as if 1 level more experienced.', rockBandVenueDistricts: ['campus', 'spaceport'], rockBandPerformanceLevelBonus: 1, rockBandVenueTourismBonus: 500 },
+  { id: 'musicFestival', name: 'Music Festival', class: [], promotionClass: 'rockBand', desc: 'Performs at National Parks and Natural Wonders for 1000 Tourism, as if 1 level more experienced.', rockBandNationalParkVenue: true, rockBandNaturalWonderVenue: true, rockBandPerformanceLevelBonus: 1, rockBandVenueTourismBonus: 1000 },
+  { id: 'goesTo11', name: 'Goes to 11', class: [], promotionClass: 'rockBand', desc: '50% of concert Tourism also affects other civilizations within 10 tiles.', rockBandNearbyTourismRadius: 10 },
+  { id: 'indie', name: 'Indie', class: [], promotionClass: 'rockBand', desc: 'Concerts reduce the host city’s Loyalty by 40.', rockBandVenueLoyaltyLoss: 40 },
+  { id: 'popStar', name: 'Pop Star', class: [], promotionClass: 'rockBand', desc: 'Earn Gold equal to 25% of concert Tourism.', rockBandGoldFromTourismPct: 25 },
+  { id: 'reggaeRock', name: 'Reggae Rock', class: [], promotionClass: 'rockBand', desc: 'Performs as if 2 levels more experienced at Water Parks.', rockBandVenueDistricts: ['waterPark'], rockBandPerformanceLevelBonus: 2 },
+  { id: 'religiousRock', name: 'Religious Rock', class: [], promotionClass: 'rockBand', desc: 'Concerts convert the host city to the Rock Band owner’s Religion.', rockBandConvertsReligion: true },
+  { id: 'roadies', name: 'Roadies', class: [], promotionClass: 'rockBand', desc: '+4 Movement.', movement: 4 },
+  { id: 'surfBand', name: 'Surf Band', class: [], promotionClass: 'rockBand', desc: 'Performs at Seaside Resorts and Harbors for +500 Tourism (+1000 at a Harbor with a Shipyard), as if 1 level more experienced.', rockBandVenueDistricts: ['harbor'], rockBandVenueImprovements: ['seasideResort'], rockBandPerformanceLevelBonus: 1, rockBandVenueTourismBonus: 500 },
   // Naval Carrier promotion tree; slot, Movement, Sight and healing effects are live.
   { id: 'flightDeck', name: 'Flight Deck', class: [], promotionClass: 'navalCarrier', desc: '+1 aircraft slot.', aircraftSlots: 1 },
   { id: 'scoutPlanes', name: 'Scout Planes', class: [], promotionClass: 'navalCarrier', desc: '+1 Sight.', sight: 1 },
@@ -1009,7 +1029,7 @@ export const PROMOTIONS: PromotionDef[] = [
   { id: 'preparatoryFire', name: 'Preparatory Fire', class: ['navalRanged'], requiresAnyPromotion: ['lineOfBattle'], desc: '+7 Combat Strength against land units.', strengthVsDomain: { land: 7 } },
   { id: 'rollingBarrage', name: 'Rolling Barrage', class: ['navalRanged'], requiresAnyPromotion: ['bombardment'], desc: '+10 Combat Strength against district defenses.', vsCity: 10 },
   { id: 'supplyFleet', name: 'Supply Fleet', class: ['navalRanged'], requiresAnyPromotion: ['preparatoryFire', 'rollingBarrage'], desc: 'Heal outside friendly territory.' },
-  { id: 'proximityFuses', name: 'Proximity Fuses', class: ['navalRanged'], requiresAnyPromotion: ['preparatoryFire', 'rollingBarrage'], desc: '+7 Combat Strength when defending against air attacks.' },
+  { id: 'proximityFuses', name: 'Proximity Fuses', class: ['navalRanged'], requiresAnyPromotion: ['preparatoryFire', 'rollingBarrage'], desc: '+7 Combat Strength when defending against air attacks.', defenseVsDomain: { air: 7 } },
   { id: 'coincidenceRangefinding', name: 'Coincidence Rangefinding', class: ['navalRanged'], requiresAnyPromotion: ['supplyFleet', 'proximityFuses'], desc: '+1 Range.', range: 1 },
 
   // Naval raider branch. Loot awaits the Coastal Raid action system.

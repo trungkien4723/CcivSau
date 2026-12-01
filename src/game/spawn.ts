@@ -1,3 +1,4 @@
+import { hasActivePolicy } from './government';
 import type { GameState, Unit } from './types';
 import { UNIT_BY_ID } from './data/units';
 import { BUILDING_BY_ID } from './data/buildings';
@@ -11,6 +12,7 @@ import { goldenAgeDedicationApplies } from './dedications';
 import { greatPersonAuraMovementAt } from './greatGeneral';
 import { availableAircraftBase } from './aircraft';
 import { gameHasExpansion } from './ruleset';
+import { refreshRockBandPromotionOffers } from './rockBandPromotions';
 
 export function spawnUnit(
   state: GameState,
@@ -62,7 +64,7 @@ export function spawnUnit(
   const districtMovementBonus = trainingCity && def.domain === 'sea' ? state.tiles
     .filter((tile) => tile.cityId === trainingCity.id && tile.district?.complete && !tile.district.pillaged)
     .reduce((sum, tile) => sum + (DISTRICT_BY_ID[tile.district!.type]?.unitMovementBonus?.[def.class] ?? 0), 0) : 0;
-  const logisticsBonus = civ?.policies.includes('logistics') && tile.owner === civ.id ? 1 : 0;
+  const logisticsBonus = civ && hasActivePolicy(civ, 'logistics') && tile.owner === civ.id ? 1 : 0;
   const hicSuntMovementBonus = civ && goldenAgeDedicationApplies(civ, 'hicSuntDracones') &&
     (def.domain === 'sea' || !!tile && isWater(tile)) ? 2 : 0;
   const moves = Math.max(1, def.movement + (mods.movement ?? 0) + (def.domain === 'sea' ? (mods.navalMovement ?? 0) : 0) +
@@ -96,6 +98,7 @@ export function spawnUnit(
     promotions: [],
   };
   if (def.freePromotionCount) unit.freePromotions = def.freePromotionCount;
+  if (type === 'rockBand') refreshRockBandPromotionOffers(state, unit);
   const mapucheGovernorXpBonus = civ?.civ === 'mapuche' && trainingCity && hasEstablishedGovernor(state, trainingCity.id)
     ? (trainingCity.originalOwner === civ.id ? 10 : 30) : 0;
   const trainedXpBonus = (def.combatXpBonusPct ?? 0) + mapucheGovernorXpBonus +
@@ -134,6 +137,9 @@ export function spawnUnit(
     unit.freePromotions = (unit.freePromotions ?? 0) + 1;
   }
   if (def.class === 'missionary') unit.religion = opts.religion ?? civ?.religion ?? undefined;
+  if (type === 'missionary' && civ?.civ === 'khmer' && trainingBuildings.some((building) => building.id === 'prasat')) {
+    unit.relicOnTheologicalDeath = true;
+  }
   if (type === 'apostle' && civ) {
     const wonderPromotion = state.tiles
       .filter((ownedTile) => ownedTile.owner === owner && ownedTile.wonder)
@@ -148,6 +154,83 @@ export function spawnUnit(
   if (def.class === 'greatPerson') unit.greatPersonId = opts.greatPersonId;
   state.units.push(unit);
   return unit;
+}
+
+/** Spawn a free unit reward now, or preserve it until a legal tile opens. */
+export function grantFreeUnitOrQueue(
+  state: GameState,
+  owner: number,
+  type: string,
+  q: number,
+  r: number,
+  opts: { trainedInCity?: boolean; noResourceMaintenance?: boolean; religion?: number; combatStrengthBonus?: number } = {},
+): Unit | null {
+  const { combatStrengthBonus = 0, ...spawnOptions } = opts;
+  const unit = spawnUnit(state, owner, type, q, r, spawnOptions);
+  if (unit) {
+    if (combatStrengthBonus) unit.leaderCombatStrengthBonus = (unit.leaderCombatStrengthBonus ?? 0) + combatStrengthBonus;
+    return unit;
+  }
+  const civ = getCiv(state, owner);
+  if (!civ || !UNIT_BY_ID[type]) return null;
+  const tile = getTile(state, q, r);
+  const sourceCity = state.cities.find((city) => city.owner === owner && city.q === q && city.r === r) ??
+    (tile?.cityId === undefined ? undefined : state.cities.find((city) => city.id === tile.cityId && city.owner === owner));
+  civ.pendingFreeUnitGrants ??= [];
+  civ.pendingFreeUnitGrants.push({
+    unitType: type,
+    ...(sourceCity ? { cityId: sourceCity.id } : {}),
+    ...spawnOptions,
+    ...(combatStrengthBonus ? { combatStrengthBonus } : {}),
+  });
+  if (civ.isHuman) state.notifications.push({
+    id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+    text: `Free ${UNIT_BY_ID[type].name} reward is waiting for an available deployment tile.`,
+    type: 'good', q, r,
+  });
+  return null;
+}
+
+/** Retry serialized free-unit rewards after players have had a chance to clear spawn tiles. */
+export function processPendingFreeUnitGrants(state: GameState): void {
+  for (const civ of state.civs) {
+    if (!civ.pendingFreeUnitGrants?.length) continue;
+    let index = 0;
+    while (index < civ.pendingFreeUnitGrants.length) {
+      const grant = civ.pendingFreeUnitGrants[index];
+      if (!UNIT_BY_ID[grant.unitType]) {
+        civ.pendingFreeUnitGrants.splice(index, 1);
+        continue;
+      }
+      const preferredCity = grant.cityId === undefined ? undefined :
+        state.cities.find((city) => city.id === grant.cityId && city.owner === civ.id);
+      const cities = [
+        ...(preferredCity ? [preferredCity] : []),
+        ...state.cities.filter((city) => city.owner === civ.id && city.id !== preferredCity?.id)
+          .sort((a, b) => Number(b.isCapital) - Number(a.isCapital) || a.id - b.id),
+      ];
+      let unit: Unit | null = null;
+      for (const city of cities) {
+        unit = spawnUnit(state, civ.id, grant.unitType, city.q, city.r, {
+          ...(grant.trainedInCity ? { trainedInCity: true } : {}),
+          ...(grant.noResourceMaintenance ? { noResourceMaintenance: true } : {}),
+          ...(grant.religion !== undefined ? { religion: grant.religion } : {}),
+        });
+        if (unit) break;
+      }
+      if (!unit) break;
+      if (grant.combatStrengthBonus) {
+        unit.leaderCombatStrengthBonus = (unit.leaderCombatStrengthBonus ?? 0) + grant.combatStrengthBonus;
+      }
+      civ.pendingFreeUnitGrants.splice(index, 1);
+      if (civ.isHuman) state.notifications.push({
+        id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+        text: `A free ${UNIT_BY_ID[grant.unitType].name} reward has been deployed.`,
+        type: 'good', q: unit.q, r: unit.r,
+      });
+    }
+    if (!civ.pendingFreeUnitGrants.length) delete civ.pendingFreeUnitGrants;
+  }
 }
 
 /** Pure placement check shared by purchase UI and actual unit spawning. */

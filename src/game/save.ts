@@ -297,6 +297,8 @@ export function deserializeGame(raw: string): GameState {
     civ.governmentTenureTurns ??= {};
     civ.anarchyTurnsRemaining ??= 0;
     civ.freePolicyChangeAvailable ??= false;
+    civ.policyReconfigurationTurn ??= -1;
+    civ.policyChangeCostAnchorTurn ??= state.turn;
   }
   for (const city of state.cities) {
     city.relicsStored ??= 0;

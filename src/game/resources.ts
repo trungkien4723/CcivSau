@@ -1,13 +1,13 @@
+import { hasActiveGovernment, hasActivePolicy } from './government';
 import type { Civ, GameState, UnitDef } from './types';
 import { RESOURCE_BY_ID, resourceImprovementForTile } from './data/terrain';
 import { UNIT_BY_ID } from './data/units';
 import { gameSpeedCostMultiplier } from './speed';
-import { cityBuildingIsPillaged } from './yields';
+import { cityBuildingIsPillaged, cityBuildings } from './yields';
 import { getSuzerain, hasSuzerainBonus } from './mods';
 import { hasAmaniCityStatePromotion, hasGovernorPromotion } from './governors';
 import { WONDER_BY_ID } from './data/wonders';
 import { goldenAgeDedicationApplies } from './dedications';
-import { hasActiveGovernment } from './government';
 import { recordUnitFuelCO2 } from './climate';
 import { gameHasExpansion, rulesetIncludes } from './ruleset';
 import { DISTRICT_BY_ID } from './data/districts';
@@ -129,13 +129,13 @@ export function strategicResourceIncome(state: GameState, civ: Civ): Map<string,
       (resource.id === 'iron' || resource.id === 'coal') ? 2 : 0;
     const canadaColdResourceBonus = tile.owner === civ.id && civ.civ === 'canada' &&
       ['tundra', 'snow'].includes(tile.terrain) ? (resource.extractionRate ?? 2) : 0;
-    const resourceManagementBonus = tile.owner === civ.id && civ.policies.includes('resourceManagement') &&
+    const resourceManagementBonus = tile.owner === civ.id && hasActivePolicy(civ, 'resourceManagement') &&
       (resource.id === 'aluminum' || resource.id === 'oil') &&
       tile.improvement === resourceImprovementForTile(resource, tile) ? 1 : 0;
-    const equestrianOrdersBonus = tile.owner === civ.id && civ.policies.includes('equestrianOrders') &&
+    const equestrianOrdersBonus = tile.owner === civ.id && hasActivePolicy(civ, 'equestrianOrders') &&
       (resource.id === 'horses' || resource.id === 'iron') &&
       tile.improvement === resourceImprovementForTile(resource, tile) ? 1 : 0;
-    const drillManualsBonus = tile.owner === civ.id && civ.policies.includes('drillManuals') &&
+    const drillManualsBonus = tile.owner === civ.id && hasActivePolicy(civ, 'drillManuals') &&
       (resource.id === 'niter' || resource.id === 'coal') &&
       tile.improvement === resourceImprovementForTile(resource, tile) ? 1 : 0;
     const corporateLibertarianismBonus = tile.owner === civ.id && hasActiveGovernment(civ, 'corporateLibertarianism') &&
@@ -171,6 +171,21 @@ export function strategicResourceIncome(state: GameState, civ: Civ): Map<string,
     for (const resource of Object.values(RESOURCE_BY_ID)) {
       if (resource.kind !== 'strategic' || !resource.revealTech || !civ.techs.includes(resource.revealTech)) continue;
       if (!income.has(resource.id)) income.set(resource.id, 2);
+    }
+  }
+  // Nobel Physics prizes add permanent civilization bonuses whose eligibility
+  // is checked against each current city, including cities built later.
+  for (const city of state.cities) {
+    if (city.owner !== civ.id) continue;
+    const buildings = cityBuildings(state, city);
+    const hasUniversity = buildings.some((id) => id === 'university' || BUILDING_BY_ID[id]?.replaces === 'university');
+    const hasResearchLab = buildings.some((id) => id === 'researchLab' || BUILDING_BY_ID[id]?.replaces === 'researchLab');
+    const bonus = (hasUniversity ? civ.flags.nobelUniversityResourceAccumulation ?? 0 : 0) +
+      (hasResearchLab ? civ.flags.nobelResearchLabResourceAccumulation ?? 0 : 0);
+    if (bonus <= 0) continue;
+    for (const resource of Object.values(RESOURCE_BY_ID)) {
+      if (resource.kind !== 'strategic' || !resource.revealTech || !civ.techs.includes(resource.revealTech)) continue;
+      income.set(resource.id, (income.get(resource.id) ?? 0) + bonus);
     }
   }
   return income;

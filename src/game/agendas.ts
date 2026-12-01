@@ -153,6 +153,10 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
       return result(!directCompetition && !lostWonderToTarget, directCompetition || lostWonderToTarget);
     }
     case 'japan': {
+      if (actor.leaderVariantId === 'tokugawa') {
+        const conqueredOriginalCapital = (target.flags['conqueredOriginalCapital'] ?? 0) > 0;
+        return result(!conqueredOriginalCapital, conqueredOriginalCapital);
+      }
       const strong = theirArmy.length >= ourArmy.length;
       const balanced = theirYield().faithIncome + theirYield().culture >= (ourYield().faithIncome + ourYield().culture) * 0.75;
       return result(strong && balanced, strong && !balanced);
@@ -204,7 +208,9 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
       };
       return result(espionageScore(target) > espionageScore(actor), espionageScore(target) < espionageScore(actor));
     }
-    case 'germany': return result(suzerainCount(state, target) === 0, suzerainCount(state, target) > 0);
+    case 'germany': return actor.leaderVariantId === 'ludwigII'
+      ? result(theirDistricts.average < ourDistricts.average, theirDistricts.average > ourDistricts.average)
+      : result(suzerainCount(state, target) === 0, suzerainCount(state, target) > 0);
     case 'hungary': {
       const levied = (civ: Civ) => unitCount(state, civ, (unit) => unit.leviedFrom !== undefined);
       return result(levied(target) > 0, levied(target) === 0 && levied(actor) > 0);
@@ -237,10 +243,19 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
       return result(cavalryCount(target) <= cavalryCount(actor), cavalryCount(target) > cavalryCount(actor));
     }
     case 'brazil': {
-      const greatPersonPointStock = (civ: Civ) => GREAT_PERSON_CLASSES.reduce((sum, cls) =>
-        sum + (civ.greatPeoplePoints[cls] ?? 0), 0);
-      return result(greatPersonPointStock(target) < greatPersonPointStock(actor),
-        greatPersonPointStock(target) > greatPersonPointStock(actor));
+      // Patron of the Arts reacts to Great Person competition. Aggregate
+      // points across unlike classes can hide an active race (for example,
+      // Brazil may lead in Writers while another civilization leads in
+      // Scientists), so compare each live class race independently.
+      let targetLeads = 0;
+      let actorLeads = 0;
+      for (const cls of GREAT_PERSON_CLASSES) {
+        const targetPoints = target.greatPeoplePoints[cls] ?? 0;
+        const actorPoints = actor.greatPeoplePoints[cls] ?? 0;
+        if (targetPoints > actorPoints) targetLeads++;
+        else if (actorPoints > targetPoints) actorLeads++;
+      }
+      return result(targetLeads < actorLeads, targetLeads > actorLeads);
     }
     case 'arabia': {
       if (actor.leaderVariantId === 'saladinSultan') {
@@ -392,11 +407,15 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
       return result(!targetsNeighbors, targetsNeighbors);
     }
     case 'ethiopia': {
-      const hillCities = (cities: typeof ours) => cities.filter((city) => {
+      // Ethiopian Highlands reacts to where civilizations settle, so cities
+      // captured from another founder must not count as that civilization's
+      // hill settlements.
+      const hillCities = (owner: Civ, cities: typeof ours) => cities.filter((city) => {
+        if (city.originalOwner !== owner.id) return false;
         const tile = getTile(state, city.q, city.r);
         return !!tile && (tile.hills || tileNeighbors(state, tile).some((neighbor) => neighbor.hills));
       }).length;
-      return result(hillCities(theirs) <= hillCities(ours), hillCities(theirs) > hillCities(ours));
+      return result(hillCities(target, theirs) <= hillCities(actor, ours), hillCities(target, theirs) > hillCities(actor, ours));
     }
     case 'maya': {
       const capital = ours.find((city) => city.isCapital);
@@ -409,7 +428,9 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
       const promoted = (units: Unit[]) => units.filter((unit) => unit.promotions.length > 0).length / Math.max(1, units.length);
       return result(promoted(theirArmy) >= promoted(ourArmy), promoted(theirArmy) < promoted(ourArmy) * 0.6);
     }
-    case 'byzantium': return result(sameReligion, cityMajorityReligion(state, target) !== null && !sameReligion);
+    case 'byzantium': return actor.leaderVariantId === 'theodora'
+      ? result(theirYield().culture > ourYield().culture, theirYield().culture < ourYield().culture * 0.7)
+      : result(sameReligion, cityMajorityReligion(state, target) !== null && !sameReligion);
     case 'gaul': return result(theirArmy.length >= ourArmy.length, theirArmy.length < ourArmy.length * 0.65);
     case 'australia': {
       const hasLiberatedCity = (target.flags['citiesLiberatedCount'] ?? 0) > 0;

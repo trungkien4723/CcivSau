@@ -124,7 +124,7 @@ function freeSlot(state: GameState, city: City, type: GreatWorkType, ignoreWorkI
   const records = state.greatWorks ?? [];
   return citySlots(state, city).find((slot) => compatible(slot.type, type) &&
     !records.some((work) => work.id !== ignoreWorkId && work.cityId === city.id && work.slotSource === slot.source) &&
-    !(slot.source.startsWith('building:palace:') && slot.type === 'any' &&
+    !(slot.source === 'building:palace:0' && slot.type === 'any' &&
       (city.relicsInPalaceSlot ?? 0) > 0));
 }
 
@@ -200,15 +200,24 @@ export function refreshGreatWorkCounts(state: GameState, civ: Civ): void {
 
 export function transferGreatWorksWithCity(state: GameState, city: City, newOwner: Civ, oldOwner?: Civ): void {
   const works = (state.greatWorks ?? []).filter((work) => work.cityId === city.id && work.ownerId === (oldOwner?.id ?? work.ownerId));
+  // The Palace itself moves to the previous owner's replacement Capital when
+  // the original Capital is captured. Its works move with that Palace; works
+  // in the captured city's other buildings transfer to the conqueror.
+  const formerOwnerCapital = oldOwner && state.cities.find((entry) => entry.owner === oldOwner.id && entry.isCapital);
   for (const work of works) {
-    work.ownerId = newOwner.id;
+    const palaceWork = work.slotSource?.startsWith('building:palace:') && formerOwnerCapital;
+    work.ownerId = palaceWork ? oldOwner!.id : newOwner.id;
     delete work.cityId;
     delete work.slotType;
     delete work.slotSource;
   }
   for (const work of works) {
-    const target = [city, ...state.cities.filter((entry) => entry.owner === newOwner.id && entry.id !== city.id)]
-      .filter((entry) => entry.owner === newOwner.id)
+    const palaceWork = work.ownerId === oldOwner?.id && !!formerOwnerCapital;
+    const recipient = palaceWork ? oldOwner! : newOwner;
+    const target = (palaceWork
+      ? [formerOwnerCapital!, ...state.cities.filter((entry) => entry.owner === recipient.id && entry.id !== formerOwnerCapital!.id)]
+      : [city, ...state.cities.filter((entry) => entry.owner === recipient.id && entry.id !== city.id)])
+      .filter((entry) => entry.owner === recipient.id)
       .map((entry) => ({ city: entry, slot: freeSlot(state, entry, work.type) }))
       .find((candidate) => candidate.slot);
     if (!target?.slot) continue;

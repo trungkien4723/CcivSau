@@ -9,6 +9,12 @@ export function hasActiveGovernment(civ: Pick<Civ, 'government' | 'anarchyTurnsR
     (governmentId === undefined || civ.government === governmentId);
 }
 
+/** Policy-card effects are suspended during Government-change Anarchy. */
+export function hasActivePolicy(civ: Pick<Civ, 'policies' | 'anarchyTurnsRemaining'> | null | undefined,
+  policyId: string): boolean {
+  return !!civ && (civ.anarchyTurnsRemaining ?? 0) <= 0 && civ.policies.includes(policyId);
+}
+
 export function governmentInherentText(state: Pick<GameState, 'ruleset'>, government: GovernmentDef): string {
   return !gameHasExpansion(state, 'riseAndFall') ? government.baseGameInherent ?? government.inherent : government.inherent;
 }
@@ -20,7 +26,7 @@ export function hasGovernmentEffect(civ: Pick<Civ, 'government' | 'anarchyTurnsR
     merchantRepublic: 'mercantileLegacy', monarchy: 'monarchicLegacy', theocracy: 'theocraticLegacy',
     democracy: 'democraticLegacy', communism: 'communistLegacy', fascism: 'fascistLegacy',
   };
-  return hasActiveGovernment(civ, governmentId) || !!civ?.policies.includes(legacyPolicyByGovernment[governmentId] ?? '');
+  return hasActiveGovernment(civ, governmentId) || hasActivePolicy(civ, legacyPolicyByGovernment[governmentId] ?? '');
 }
 
 /** Base Game accumulation: starting legacy percentage plus one per scaled tenure interval. */

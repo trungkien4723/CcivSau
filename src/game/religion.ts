@@ -1,3 +1,4 @@
+import { hasActivePolicy } from './government';
 import type { City, Civ, GameState, MapSizeId, Religion, Unit } from './types';
 import { BELIEFS, BELIEF_BY_ID, RELIGION_COLORS, RELIGION_NAMES, PANTHEONS, FOUNDER_BELIEFS, FOLLOWER_BELIEFS, WORSHIP_BELIEFS, ENHANCER_BELIEFS } from './data/religions';
 import { hasSuzerainBonus } from './mods';
@@ -27,7 +28,7 @@ const CITY_RELIC_SLOTS: Readonly<Record<string, number>> = {
 function cityRelicSlotCapacity(state: GameState, city: City, ownerId: number): number {
   let capacity = city.isCapital ? 1 : 0;
   const buildings = cityBuildings(state, city);
-  if (buildings.includes('temple') || buildings.includes('staveChurch')) capacity += 1;
+  if (buildings.includes('temple') || buildings.includes('prasat') || buildings.includes('staveChurch')) capacity += 1;
   for (const tile of state.tiles) {
     if (tile.owner !== ownerId || tile.cityId !== city.id || !tile.wonder) continue;
     capacity += CITY_RELIC_SLOTS[tile.wonder] ?? 0;
@@ -81,19 +82,33 @@ export function restoreRelicSlots(state: GameState, civ: Civ): void {
 }
 
 /** Transfer a city's stored Relics, then place them in the new owner's first free slots. */
-export function transferStoredRelicOwnership(state: GameState, city: City, newOwnerId: number, oldOwnerId = city.owner): void {
+export function transferStoredRelicOwnership(
+  state: GameState,
+  city: City,
+  newOwnerId: number,
+  oldOwnerId = city.owner,
+  preservePalaceRelic = false,
+): void {
   const count = city.relicsStored ?? 0;
-  if (!count || oldOwnerId === newOwnerId) return;
+  if (oldOwnerId === newOwnerId) return;
   const oldOwner = getCiv(state, oldOwnerId);
   const newOwner = getCiv(state, newOwnerId);
   if (newOwner) transferGreatWorksWithCity(state, city, newOwner, oldOwner);
-  if (oldOwner) oldOwner.relics = Math.max(0, oldOwner.relics - count);
+  if (!count) return;
+  const palaceRelicCandidate = preservePalaceRelic && (city.relicsInPalaceSlot ?? 0) > 0 && oldOwner
+    ? state.cities.find((target) => target.owner === oldOwner.id &&
+      (target.relicsStored ?? 0) < cityRelicSlotCapacity(state, target, oldOwner.id))
+    : undefined;
+  const retainedPalaceRelic = palaceRelicCandidate ? 1 : 0;
+  const transferredRelics = count - retainedPalaceRelic;
+  if (oldOwner) oldOwner.relics = Math.max(0, oldOwner.relics - count + retainedPalaceRelic);
   if (newOwner) {
     city.relicsStored = 0;
-    newOwner.relics += count;
+    city.relicsInPalaceSlot = 0;
+    newOwner.relics += transferredRelics;
     // A captured city's slot may not be valid for the recipient; preserve its
     // work total and place only what fits in the recipient's available slots.
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < transferredRelics; i++) {
       let placed = false;
       for (const target of state.cities) {
         if (target.owner !== newOwner.id || (target.relicsStored ?? 0) >= cityRelicSlotCapacity(state, target, newOwner.id)) continue;
@@ -103,6 +118,10 @@ export function transferStoredRelicOwnership(state: GameState, city: City, newOw
       }
       if (!placed) break;
     }
+  }
+  if (palaceRelicCandidate && retainedPalaceRelic) {
+    palaceRelicCandidate.relicsStored = (palaceRelicCandidate.relicsStored ?? 0) + 1;
+    if (canPlacePalaceRelic(state, palaceRelicCandidate)) palaceRelicCandidate.relicsInPalaceSlot = 1;
   }
 }
 
@@ -206,7 +225,7 @@ export function evangelizeBelief(state: GameState, unit: Unit, beliefId: string)
 
 export function canLaunchInquisition(state: GameState, unit: Unit): boolean {
   const religion = religionById(state, unit.religion);
-  const minimumCharges = getCiv(state, unit.owner)?.policies.includes('inquisition') ? 1 : 3;
+  const minimumCharges = hasActivePolicy(getCiv(state, unit.owner), 'inquisition') ? 1 : 3;
   return unit.type === 'apostle' && !!religion && !religion.inquisitionLaunched &&
     unit.moves > 0 && (unit.charges ?? 0) >= minimumCharges;
 }
@@ -214,7 +233,7 @@ export function canLaunchInquisition(state: GameState, unit: Unit): boolean {
 export function launchInquisition(state: GameState, unit: Unit): { ok: boolean; reason?: string } {
   if (!canLaunchInquisition(state, unit)) {
     if (unit.type !== 'apostle') return { ok: false, reason: 'Only an Apostle can launch an Inquisition.' };
-    const minimumCharges = getCiv(state, unit.owner)?.policies.includes('inquisition') ? 1 : 3;
+    const minimumCharges = hasActivePolicy(getCiv(state, unit.owner), 'inquisition') ? 1 : 3;
     if ((unit.charges ?? 0) < minimumCharges) return { ok: false, reason: `An Apostle needs at least ${minimumCharges} Spread charge${minimumCharges === 1 ? '' : 's'} to launch an Inquisition.` };
     if (unit.religion && religionById(state, unit.religion)?.inquisitionLaunched) return { ok: false, reason: 'This Religion has already launched an Inquisition.' };
     return { ok: false, reason: 'This Apostle cannot launch an Inquisition.' };

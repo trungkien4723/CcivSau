@@ -37,7 +37,7 @@ const FLOOD_FERTILITY: Record<FloodSeverity, Record<'desert' | 'grassland' | 'pl
     desert: { food: 45, production: 25 }, grassland: { food: 40, production: 40 }, plains: { food: 60, production: 15 },
   },
 };
-const CIVILIAN_CLASSES = new Set(['settler', 'builder', 'trader', 'missionary', 'naturalist', 'archaeologist', 'greatPerson']);
+const CIVILIAN_CLASSES = new Set(['settler', 'builder', 'trader', 'missionary', 'naturalist', 'archaeologist', 'rockBand', 'greatPerson']);
 const HURRICANE_OCCURRENCES: Record<4 | 5, readonly number[]> = {
   4: [4, 10, 15, 20, 10],
   5: [0, 2, 3, 10, 20],

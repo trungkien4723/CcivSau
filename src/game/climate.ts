@@ -1,4 +1,5 @@
 import type { Civ, GameState, MapSizeId } from './types';
+import { gainDiplomaticFavor } from './swedenCompetitions';
 
 const DEFORESTATION_FEATURES = new Set(['forest', 'rainforest', 'marsh']);
 
@@ -55,10 +56,10 @@ export function recordRailroadCO2(civ: Civ, coalUnitsConsumed = 1): void {
 }
 
 /** Carbon Recapture removes 50,000 lifetime emissions; excess removal offsets the global total. */
-export function recaptureCarbon(civ: Civ): void {
+export function recaptureCarbon(state: GameState, civ: Civ): void {
   civ.flags.climateCO2 = (civ.flags.climateCO2 ?? 0) - 50_000;
   civ.flags['climateCO2:recaptured'] = (civ.flags['climateCO2:recaptured'] ?? 0) + 50_000;
-  civ.diplomaticFavor += 30;
+  gainDiplomaticFavor(state, civ, 30);
 }
 
 /** Military/resource-consuming units emit at half the power-plant per-fuel rate. */

@@ -145,7 +145,7 @@ export const BUILDINGS: BuildingDef[] = [
   },
   {
     id: 'university', name: 'University', cost: 180, maintenance: 2, tech: 'education', district: 'campus',
-    requiresBuilding: 'library', yields: { science: 4 }, housing: 1, greatPeople: { scientist: 1 },
+    requiresBuilding: 'library', yields: { science: 4 }, housing: 1, greatPeople: { scientist: 1 }, tourismFromRockConcerts: 500,
     desc: '+4 Science, +1 Housing, +1 Great Scientist point.',
   },
   {
@@ -153,7 +153,7 @@ export const BUILDINGS: BuildingDef[] = [
     requiresBuilding: 'library', replaces: 'university', yields: { science: 4 }, housing: 1, citizenSlots: 1,
     greatPeople: { admiral: 1, scientist: 1 }, navalUnitProductionPct: 25, sciencePerTwoCoastalTiles: true,
     tourismFromRockConcerts: 500, uniqueTo: 'portugal',
-    desc: 'Portuguese University replacement. +4 Science, +1 Housing, +1 Citizen slot, +1 Great Admiral and Scientist point, +25% Naval unit Production, and +1 Science per two Coast/Lake tiles in the city. Rock Bands gain +500 Tourism from concerts here; Rock Bands are not modeled.',
+    desc: 'Portuguese University replacement. +4 Science, +1 Housing, +1 Citizen slot, +1 Great Admiral and Scientist point, +25% Naval unit Production, and +1 Science per two Coast/Lake tiles in the city. Rock Band concerts gain +500 Tourism here.',
   },
   {
     id: 'researchLab', name: 'Research Lab', cost: 300, maintenance: 3, tech: 'chemistry', district: 'campus',
@@ -186,7 +186,7 @@ export const BUILDINGS: BuildingDef[] = [
   {
     id: 'prasat', name: 'Prasat', cost: 120, maintenance: 2, civic: 'theologyCivic', district: 'holySite',
     requiresBuilding: 'shrine', yields: { faith: 6 }, greatPeople: { prophet: 1 }, citizenSlots: 1, greatWorkSlots: { relic: 1 },
-    uniqueTo: 'khmer', replaces: 'temple', desc: 'Khmer Temple replacement. +6 Faith, +1 Great Prophet point, a Relic slot, and +0.5 Culture per Population. After Flight, +10 Tourism at 10 Population or +20 at 20.'
+    uniqueTo: 'khmer', replaces: 'temple', desc: 'Khmer Temple replacement. +6 Faith, +1 Great Prophet point, a Relic slot, and +0.5 Culture per Population. Missionaries produced in this city create a Relic if killed in theological combat. After Flight, +10 Tourism at 10 Population or +20 at 20.'
   },
   {
     id: 'cathedral', name: 'Cathedral', cost: 190, maintenance: 2, district: 'holySite', requiresBuilding: 'temple',
@@ -270,7 +270,7 @@ export const BUILDINGS: BuildingDef[] = [
   },
   {
     id: 'shipyard', name: 'Shipyard', cost: 180, maintenance: 2, tech: 'massProduction', district: 'harbor',
-    requiresBuilding: 'lighthouse', yields: { production: 2 }, greatPeople: { admiral: 1 },
+    requiresBuilding: 'lighthouse', yields: { production: 2 }, greatPeople: { admiral: 1 }, tourismFromRockConcerts: 500,
     combatXpBonus: { navalMelee: 25, navalRanged: 25, navalRaider: 25 },
     desc: '+2 Production, +1 Great Admiral point.',
   },
@@ -311,12 +311,12 @@ export const BUILDINGS: BuildingDef[] = [
   // ---------------------------------------------------------------- Theater Square
   {
     id: 'amphitheater', name: 'Amphitheater', cost: 90, maintenance: 1, civic: 'dramaPoetry', district: 'theaterSquare',
-    yields: { culture: 2 }, greatPeople: { writer: 1 }, greatWorkSlots: { writing: 2 }, desc: '+2 Culture, +1 Great Writer point; 2 Writing slots.',
+    yields: { culture: 2 }, greatPeople: { writer: 1 }, greatWorkSlots: { writing: 2 }, tourismFromRockConcerts: 250, desc: '+2 Culture, +1 Great Writer point; 2 Writing slots.',
   },
   {
     id: 'marae', name: 'Marae', cost: 150, maintenance: 0, civic: 'dramaPoetry', district: 'theaterSquare',
-    uniqueTo: 'maori', replaces: 'amphitheater', citizenSlots: 1,
-    desc: 'Māori Amphitheater replacement. Each city tile with a passable Feature or Natural Wonder grants +1 Culture and Faith; after Flight it also grants +1 Tourism. No Great Work slots.'
+    uniqueTo: 'maori', replaces: 'amphitheater', citizenSlots: 1, tourismFromRockConcerts: 250,
+    desc: 'Māori Amphitheater replacement. Each city tile with a passable Feature or Natural Wonder grants +1 Culture and Faith; after Flight it also grants +1 Tourism. Rock Band concerts gain +250 Tourism here. No Great Work slots.'
   },
   {
     id: 'artMuseum', name: 'Art Museum', cost: 180, maintenance: 2, civic: 'humanism', district: 'theaterSquare',
@@ -331,7 +331,7 @@ export const BUILDINGS: BuildingDef[] = [
   },
   {
     id: 'broadcastCenter', name: 'Broadcast Center', cost: 300, maintenance: 3, tech: 'radio', district: 'theaterSquare',
-    requiresBuilding: 'artMuseum', yields: { culture: 4 }, powerLoad: 3, poweredYields: { culture: 4 }, greatPeople: { artist: 1, musician: 2 }, greatWorkSlots: { music: 1 },
+    requiresBuilding: 'artMuseum', yields: { culture: 4 }, powerLoad: 3, poweredYields: { culture: 4 }, greatPeople: { artist: 1, musician: 2 }, greatWorkSlots: { music: 1 }, tourismFromRockConcerts: 750,
     desc: '+4 Culture, +1 Great Artist point, +2 Great Musician points; includes a Citizen slot and Great Work of Music slot.',
   },
 
@@ -364,7 +364,7 @@ export const BUILDINGS: BuildingDef[] = [
   // ---------------------------------------------------------------- Entertainment Complex
   {
     id: 'arena', name: 'Arena', cost: 90, maintenance: 1, civic: 'gamesRecreation', district: 'entertainmentComplex',
-    yields: { culture: 1 }, amenities: 2, desc: '+2 Amenities, +1 Culture.',
+    yields: { culture: 1 }, amenities: 2, tourismFromRockConcerts: 250, desc: '+2 Amenities, +1 Culture.',
   },
   {
     id: 'zoo', name: 'Zoo', cost: 360, maintenance: 2, civic: 'naturalHistory', district: 'entertainmentComplex',
@@ -377,12 +377,12 @@ export const BUILDINGS: BuildingDef[] = [
   },
   {
     id: 'stadium', name: 'Stadium', cost: 300, maintenance: 3, civic: 'professionalSports', district: 'entertainmentComplex',
-    requiresBuilding: 'zoo', yields: { culture: 2 }, amenities: 1, powerLoad: 2, poweredAmenities: 2, desc: '+1 regional Amenity within 6 tiles; +2 more when powered; Sports Media adds +1 regional Amenity. Provides +2 Tourism at 10 Population or +5 at 20 Population.',
+    requiresBuilding: 'zoo', yields: { culture: 2 }, amenities: 1, powerLoad: 2, poweredAmenities: 2, tourismFromRockConcerts: 750, desc: '+1 regional Amenity within 6 tiles; +2 more when powered; Sports Media adds +1 regional Amenity. Provides +2 Tourism at 10 Population or +5 at 20 Population.',
   },
   // ---------------------------------------------------------------- Water Park
   {
     id: 'ferrisWheel', requiresRuleset: 'riseAndFall', name: 'Ferris Wheel', cost: 290, maintenance: 1, civic: 'naturalHistory', district: 'waterPark',
-    yields: { culture: 3 }, tourism: 2, desc: '+3 Culture, +2 Tourism and +2 regional Amenities within 9 tiles.',
+    yields: { culture: 3 }, tourism: 2, tourismFromRockConcerts: 250, desc: '+3 Culture, +2 Tourism and +2 regional Amenities within 9 tiles.',
   },
   {
     id: 'aquarium', requiresRuleset: 'riseAndFall', name: 'Aquarium', cost: 360, maintenance: 2, civic: 'naturalHistory', district: 'waterPark',
@@ -390,7 +390,7 @@ export const BUILDINGS: BuildingDef[] = [
   },
   {
     id: 'aquaticsCenter', requiresRuleset: 'riseAndFall', name: 'Aquatics Center', cost: 480, maintenance: 3, civic: 'professionalSports', district: 'waterPark',
-    requiresBuilding: 'aquarium', powerLoad: 2, poweredAmenities: 2, desc: '+1 regional Amenity within 9 tiles (once per city); Powered adds +2 more.',
+    requiresBuilding: 'aquarium', powerLoad: 2, poweredAmenities: 2, tourismFromRockConcerts: 750, desc: '+1 regional Amenity within 9 tiles (once per city); Powered adds +2 more.',
   },
 
   // ---------------------------------------------------------------- Unique buildings
@@ -404,14 +404,14 @@ export const BUILDINGS: BuildingDef[] = [
     id: 'filmStudio', name: 'Film Studio', cost: 440, costByRuleset: { base: 580, riseAndFall: 580, gatheringStorm: 440 }, maintenance: 3, tech: 'radio', district: 'theaterSquare',
     requiresAnyBuilding: ['artMuseum', 'archaeologicalMuseum'], replaces: 'broadcastCenter', yields: { culture: 4 }, powerLoad: 3,
     yieldsByRuleset: { gatheringStorm: { culture: 2 } }, poweredYields: { culture: 4 }, citizenSlots: 1,
-    greatPeople: { artist: 1, musician: 2 }, greatWorkSlots: { music: 1 }, uniqueTo: 'america',
+    greatPeople: { artist: 1, musician: 2 }, greatWorkSlots: { music: 1 }, tourismFromRockConcerts: 750, uniqueTo: 'america',
     desc: 'American Broadcast Center replacement. Base/Rise & Fall: +4 Culture. Gathering Storm: +2 Culture and +4 additional when Powered. Also +1 Citizen slot, +1 Great Artist point, +2 Great Musician points, and 1 Music Great Work slot. Doubles this city\'s Tourism pressure against civilizations that have entered the Modern Era.',
   },
   {
     id: 'tlachtli', name: 'Tlachtli', cost: 135, maintenance: 1, civic: 'gamesRecreation', district: 'entertainmentComplex',
     replaces: 'arena', amenities: 2, yields: { faith: 2, culture: 2 },
-    yieldsByRuleset: { base: { culture: 1 } }, greatPeople: { general: 1 }, uniqueTo: 'aztec',
-    desc: 'Aztec Arena replacement. +2 Amenities, +1 Culture in Base Game (+2 in Rise & Fall/Gathering Storm), +2 Faith, +1 Great General point per turn, +1 Tourism after Conservation, and +250 Tourism from Rock Band concerts (concerts are not modeled).',
+    yieldsByRuleset: { base: { culture: 1 } }, greatPeople: { general: 1 }, tourismFromRockConcerts: 250, uniqueTo: 'aztec',
+    desc: 'Aztec Arena replacement. +2 Amenities, +1 Culture in Base Game (+2 in Rise & Fall/Gathering Storm), +2 Faith, +1 Great General point per turn, +1 Tourism after Conservation, and +250 Tourism from Rock Band concerts.',
   },
   {
     id: 'ordu', name: 'Ordu', cost: 120, maintenance: 1, tech: 'horsebackRiding', district: 'encampment',
@@ -421,7 +421,7 @@ export const BUILDINGS: BuildingDef[] = [
   },
   {
     id: 'madrasa', name: 'Madrasa', cost: 250, maintenance: 2, civic: 'theologyCivic', district: 'campus',
-    requiresBuilding: 'library', replaces: 'university', yields: { science: 5 }, housing: 1, citizenSlots: 1,
+    requiresBuilding: 'library', replaces: 'university', yields: { science: 5 }, housing: 1, citizenSlots: 1, tourismFromRockConcerts: 500,
     greatPeople: { scientist: 1 }, uniqueTo: 'arabia',
     desc: 'Arabian University replacement. +5 Science, +1 Housing, +1 Citizen slot, +1 Great Scientist point, and Faith equal to this Campus\' Science adjacency bonus.',
   },

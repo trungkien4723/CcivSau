@@ -222,6 +222,9 @@ export function createGame(options: NewGameOptions = {}): GameState {
   const aiCivIds = rng.shuffle(CIVS.filter((c) => c.id !== humanCivId).map((c) => c.id)).slice(0, civCount - 1);
   const majorStartBiases = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBias ?? []);
   const majorStartBiasHills = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasHills ?? false);
+  const majorStartBiasHillTerrains = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasHillTerrains ?? []);
+  const majorStartBiasTier3Terrains = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasTier3Terrains ?? []);
+  const majorStartBiasTier3HillTerrains = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasTier3HillTerrains ?? []);
   const majorStartBiasRivers = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasRivers ?? false);
   const majorStartBiasMountains = [humanCivId, ...aiCivIds].map((civId, index) =>
     CIV_BY_ID[civId]?.startBiasMountains ?? (index === 0 && civId === 'america' && options.humanLeaderVariantId === 'teddyBullMoose'));
@@ -240,6 +243,9 @@ export function createGame(options: NewGameOptions = {}): GameState {
     majorCivIds: [humanCivId, ...aiCivIds],
     startBiases: majorStartBiases,
     startBiasHills: majorStartBiasHills,
+    startBiasHillTerrains: majorStartBiasHillTerrains,
+    startBiasTier3Terrains: majorStartBiasTier3Terrains,
+    startBiasTier3HillTerrains: majorStartBiasTier3HillTerrains,
     startBiasRivers: majorStartBiasRivers,
     startBiasMountains: majorStartBiasMountains,
     startBiasResources: majorStartBiasResources,

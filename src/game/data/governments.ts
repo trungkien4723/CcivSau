@@ -117,6 +117,10 @@ export const GOVERNMENT_BY_ID: Record<string, GovernmentDef> = Object.fromEntrie
 
 export const POLICIES: PolicyDef[] = [
   {
+    id: 'hallyu', requiresRuleset: 'gatheringStorm', name: 'Hallyu', era: 'future', slot: 'wildcard', civic: 'culturalHegemony',
+    desc: 'Rock Bands may choose any possible promotion instead of receiving a random selection.',
+  },
+  {
     id: 'isolationism', name: 'Isolationism', era: 'classical', slot: 'wildcard', civic: 'codeOfLaws', darkAgeOnly: true,
     minWorldEra: 'classical', maxWorldEra: 'industrial',
     desc: 'Domestic Trade Routes provide +2 Food and +2 Production. BUT you cannot train or purchase Settlers, or found new cities.',

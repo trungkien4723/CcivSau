@@ -180,6 +180,7 @@ const UNIT_ICON_BY_CLASS: Record<UnitClass, string> = {
   naturalist: '🌲',
   archaeologist: '🧭',
   spy: '🕵️',
+  rockBand: '🎸',
   greatPerson: '🕊️',
   airFighter: '🛩️',
   airBomber: '🛫',

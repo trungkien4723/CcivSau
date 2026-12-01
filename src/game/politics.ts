@@ -1,3 +1,4 @@
+import { governmentInherentText } from './government';
 import { eraIndex, type Civ, type GameState, type GovernmentDef, type PolicyDef, type PolicySlot } from './types';
 import { GOVERNMENTS, GOVERNMENT_BY_ID, POLICIES, POLICY_BY_ID } from './data/governments';
 import { civMods } from './mods';
@@ -5,7 +6,42 @@ import { hasCivic } from './map';
 import { scanBoosts } from './boosts';
 import { addEraScore } from './research';
 import { gameHasExpansion, rulesetIncludes } from './ruleset';
-import { governmentInherentText } from './government';
+import { gameSpeedDef } from './speed';
+
+/**
+ * Approximation of the Civ VI policy reconfiguration quote. The public game
+ * data gives a speed-scaled per-turn decay, but not the full runtime formula.
+ * Scale the estimated starting quote with completed Civics to reproduce the
+ * observed early/mid/late-game range, then decay it until another Civic or
+ * payment resets the anchor. This remains an approximation pending a
+ * reference-runtime price table.
+ */
+export function policyReconfigurationCost(state: GameState, civ: Civ): number {
+  const speed = gameSpeedDef(state.gameSpeed);
+  const anchor = civ.policyChangeCostAnchorTurn ?? state.turn;
+  const turnsSinceAnchor = Math.max(0, state.turn - anchor);
+  const civicCount = Math.max(0, civ.civics.length);
+  const estimatedBase = 40 + civicCount * 13;
+  const scaledBase = Math.round(estimatedBase * speed.costMultiplier);
+  // policyChangeCostDrop and Minimum already contain each speed's scaling.
+  return Math.max(speed.policyChangeCostMinimum, scaledBase - turnsSinceAnchor * speed.policyChangeCostDrop);
+}
+
+/** Charge once to open this turn's complete Government/policy editor. */
+export function unlockPolicyReconfiguration(state: GameState, civ: Civ, waiveGold = false): { ok: boolean; reason?: string } {
+  if (civ.policyReconfigurationTurn === state.turn) return { ok: true };
+  if ((civ.anarchyTurnsRemaining ?? 0) > 0) return { ok: false, reason: 'Cannot change Government or policies during Anarchy.' };
+  if (civ.freePolicyChangeAvailable) {
+    civ.freePolicyChangeAvailable = false;
+  } else if (!waiveGold) {
+    const cost = policyReconfigurationCost(state, civ);
+    if (civ.gold < cost) return { ok: false, reason: `Changing Government or policies costs ${cost} Gold; you have ${Math.floor(civ.gold)}.` };
+    civ.gold -= cost;
+    civ.policyChangeCostAnchorTurn = state.turn;
+  }
+  civ.policyReconfigurationTurn = state.turn;
+  return { ok: true };
+}
 function policyIsObsolete(civ: Civ, policy: PolicyDef): boolean {
   if (policy.obsoleteCivic && hasCivic(civ, policy.obsoleteCivic)) return true;
   const replacement = policy.obsoleteByPolicy ? POLICY_BY_ID[policy.obsoleteByPolicy] : undefined;
@@ -69,7 +105,7 @@ export function policySlots(state: GameState, civ: Civ): PolicySlot[] {
 
 /** Civ VI requires every available government slot to hold a policy card. */
 export function policySlotsBlocker(state: GameState, civ: Civ): string | null {
-  if (!civ.government || (civ.anarchyTurnsRemaining ?? 0) > 0) return null;
+  if (!civ.government || ((civ.anarchyTurnsRemaining ?? 0) > 0 && civ.policyReconfigurationTurn !== state.turn)) return null;
   const assignments = assignedPolicySlots(state, civ);
   const filled = assignments.filter(({ policy }) => policy).length;
   if (filled === assignments.length) return null;
@@ -114,7 +150,10 @@ export function assignPolicies(state: GameState, civ: Civ): void {
     if (index >= 0) chosen.push(avail.splice(index, 1)[0]);
   }
   const wildcards = slots.filter((slot) => slot === 'wildcard').length;
-  civ.policies = [...chosen, ...avail.slice(0, wildcards)].map((policy) => policy.id);
+  const policyIds = [...chosen, ...avail.slice(0, wildcards)].map((policy) => policy.id);
+  const changed = policyIds.length !== civ.policies.length || policyIds.some((id, index) => id !== civ.policies[index]);
+  if (changed && !unlockPolicyReconfiguration(state, civ).ok) return;
+  civ.policies = policyIds;
 }
 
 
@@ -134,13 +173,16 @@ export function adoptGovernment(state: GameState, civ: Civ, governmentId: string
   if (!hasCivic(civ, gov.civic)) return { ok: false, reason: `Requires the ${gov.civic} civic.` };
   if ((civ.anarchyTurnsRemaining ?? 0) > 0) return { ok: false, reason: 'Cannot change government during Anarchy.' };
   if (civ.government === governmentId) return { ok: false, reason: 'This government is already active.' };
-  civ.freePolicyChangeAvailable = false;
   const adoptions = civ.governmentAdoptions ??= {};
   const previousAdoptions = adoptions[governmentId] ?? 0;
+  // Returning to a government already adopted starts Anarchy, but opening its
+  // configuration does not charge the policy-change fee.
+  const reconfiguration = unlockPolicyReconfiguration(state, civ, previousAdoptions > 0);
+  if (!reconfiguration.ok) return reconfiguration;
   if (previousAdoptions > 0) {
-    // GS starts at two turns and adds one turn for every previous adoption;
-    // Anarchy always lasts at least three turns.
-    civ.anarchyTurnsRemaining = Math.max(3, 2 + previousAdoptions);
+    // Returning to a previously adopted Government causes 3 Standard-speed
+    // turns of Anarchy. Scale this approximate fixed duration with game speed.
+    civ.anarchyTurnsRemaining = Math.max(1, Math.round(3 * gameSpeedDef(state.gameSpeed).costMultiplier));
   }
   adoptions[governmentId] = previousAdoptions + 1;
   civ.government = governmentId;
@@ -195,7 +237,9 @@ export function adoptBestGovernment(state: GameState, civ: Civ): boolean {
 }
 
 export function setPolicies(state: GameState, civ: Civ, policyIds: string[]): { ok: boolean; reason?: string } {
-  if ((civ.anarchyTurnsRemaining ?? 0) > 0) return { ok: false, reason: 'Cannot change policies during Anarchy.' };
+  if ((civ.anarchyTurnsRemaining ?? 0) > 0 && civ.policyReconfigurationTurn !== state.turn) {
+    return { ok: false, reason: 'Cannot change policies during Anarchy.' };
+  }
   const slots = policySlots(state, civ);
   if (policyIds.length > slots.length) return { ok: false, reason: 'Too many policies for your government slots.' };
   const seen = new Set<string>();
@@ -213,8 +257,11 @@ export function setPolicies(state: GameState, civ: Civ, policyIds: string[]): { 
     return { ok: false, reason: `No compatible slot available for ${policy.name}.` };
   }
   const changed = policyIds.length !== civ.policies.length || policyIds.some((id, index) => id !== civ.policies[index]);
+  if (changed) {
+    const reconfiguration = unlockPolicyReconfiguration(state, civ);
+    if (!reconfiguration.ok) return reconfiguration;
+  }
   civ.policies = [...policyIds];
-  if (changed) civ.freePolicyChangeAvailable = false;
   return { ok: true };
 }
 

@@ -1,3 +1,4 @@
+import { hasActiveGovernment } from './government';
 import type { Civ, GameState, GreatPersonClass, GreatPersonDef, Unit, UnitDef, Yields } from './types';
 import { emptyYields, GREAT_PERSON_CLASSES } from './types';
 import { GREAT_PEOPLE, GREAT_PERSON_BY_ID } from './data/greatPeople';
@@ -22,7 +23,7 @@ import { promotionsForFreeLevel, promoteUnit } from './units';
 import { effectiveEnvoyCount } from './governors';
 import { syncSuzerainWars } from './diplomacy';
 import { claimNextBorderTile, expandCityStateBordersForEnvoys } from './borders';
-import { hasActiveGovernment } from './government';
+import { gainDiplomaticFavor } from './swedenCompetitions';
 
 function strongestBuildableMilitaryUnit(state: GameState, civ: Civ, origin?: { q: number; r: number }): UnitDef | undefined {
   const cities = state.cities.filter((city) => city.owner === civ.id);
@@ -235,6 +236,7 @@ export function recruitGreatPerson(
   personId: string,
   activationCityId?: number,
   patronage?: 'gold' | 'faith',
+  freeRecruitment = false,
 ): { ok: boolean; reason?: string } {
   const def = GREAT_PERSON_BY_ID[personId];
   if (!def) return { ok: false, reason: 'Unknown Great Person.' };
@@ -261,7 +263,11 @@ export function recruitGreatPerson(
   }
   const check = canRecruit(state, civ, def);
   const pointsBeforeRecruitment = greatPersonPoints(state, civ, def.class);
-  if (!patronage) {
+  if (freeRecruitment) {
+    if (isGreatPersonTaken(state, def)) return { ok: false, reason: 'Already recruited.' };
+    const currentOffer = nextGreatPerson(state, civ, def.class);
+    if (!currentOffer || currentOffer.id !== def.id) return { ok: false, reason: `This is not the currently available ${def.class}.` };
+  } else if (!patronage) {
     if (!check.ok) return { ok: false, reason: check.reason };
     civ.greatPeoplePoints[def.class] -= check.cost;
   } else {
@@ -283,7 +289,7 @@ export function recruitGreatPerson(
   }
   civ.greatPeopleRecruited.push(`${def.class}:${def.id}`);
   if (civ.civ === 'sweden' && gameHasExpansion(state, 'gatheringStorm')) {
-    civ.diplomaticFavor += Math.round(50 * gameSpeedCostMultiplier(state.gameSpeed));
+    gainDiplomaticFavor(state, civ, Math.round(50 * gameSpeedCostMultiplier(state.gameSpeed)));
   }
   progressCityStateQuests(state, civ.id, 'recruitGreatPerson', def.class);
   if (def.class === 'scientist') {
@@ -363,6 +369,27 @@ export function recruitGreatPerson(
   return { ok: true };
 }
 
+/** Deliver Nobel Great Person prizes when the current offer and activation tile are available. */
+export function processPendingNobelGreatPeople(state: GameState): void {
+  for (const civ of state.civs) {
+    const pending = civ.pendingNobelGreatPeople;
+    if (!pending?.length || !civ.alive) continue;
+    for (let index = 0; index < pending.length;) {
+      const reward = pending[index];
+      const person = nextGreatPerson(state, civ, reward.class);
+      if (!person) { index++; continue; }
+      const activationCity = state.cities.find((city) => city.owner === civ.id && canActivateGreatPerson(state, civ, person, city.id));
+      if (!activationCity && (person.activationDistrict || person.activationUnitType || person.greatWork)) { index++; continue; }
+      const result = recruitGreatPerson(state, civ, person.id, activationCity?.id, undefined, true);
+      if (!result.ok) { index++; continue; }
+      reward.count--;
+      if (reward.count <= 0) pending.splice(index, 1);
+      else index++;
+    }
+    if (pending.length === 0) delete civ.pendingNobelGreatPeople;
+  }
+}
+
 export function canActivateGreatPersonUnit(state: GameState, unit: Unit): boolean {
   const def = GREAT_PERSON_BY_ID[unit.greatPersonId ?? ''];
   if (!def?.activationUnitType || unit.type !== def.activationUnitType ||
@@ -373,7 +400,6 @@ export function canActivateGreatPersonUnit(state: GameState, unit: Unit): boolea
   if (def.retireCityStateEnvoyTakeover) return false;
   if (def.retireNearbyEnemyUnitDamage && !state.units.some((target) =>
       target.owner !== unit.owner && (target.owner === -1 || isAtWar(state, unit.owner, target.owner)) &&
-      !!(UNIT_BY_ID[target.type]?.strength || UNIT_BY_ID[target.type]?.rangedStrength || UNIT_BY_ID[target.type]?.bombardStrength) &&
       hexDistance(unit.q, unit.r, target.q, target.r) <= 2)) return false;
   if (def.retireRandomTechBoostEras) {
     const civ = state.civs.find((entry) => entry.id === unit.owner);
@@ -573,7 +599,6 @@ export function activateGreatPersonUnit(state: GameState, unit: Unit): { ok: boo
   if (def.retireNearbyEnemyUnitDamage && commanderTile) {
     const targets = state.units.filter((target) => target.owner !== unit.owner &&
       (target.owner === -1 || isAtWar(state, unit.owner, target.owner)) &&
-      !!(UNIT_BY_ID[target.type]?.strength || UNIT_BY_ID[target.type]?.rangedStrength || UNIT_BY_ID[target.type]?.bombardStrength) &&
       hexDistance(unit.q, unit.r, target.q, target.r) <= 2);
     for (const target of targets) {
       target.hp -= def.retireNearbyEnemyUnitDamage;

@@ -1,3 +1,4 @@
+import { baseGovernmentLegacyPct, hasActiveGovernment, hasGovernmentEffect, hasActivePolicy } from './government';
 import type { City, Civ, CityStateDef, GameState, Mods, UnitClass } from './types';
 import { CIV_BY_ID } from './data/civs';
 import { GOVERNMENT_BY_ID, POLICY_BY_ID } from './data/governments';
@@ -10,7 +11,6 @@ import { DISTRICT_BY_ID } from './data/districts';
 import { getCiv, getTile, hasTech } from './map';
 import { effectiveEnvoyCount } from './governors';
 import { allianceAgreement } from './alliances';
-import { baseGovernmentLegacyPct, hasActiveGovernment, hasGovernmentEffect } from './government';
 import { founderBeliefReligions } from './beliefAccess';
 import { gameHasExpansion } from './ruleset';
 
@@ -159,7 +159,7 @@ export function civMods(state: GameState, civ: Civ): Mods {
     if (communism) mods.productionPct = (mods.productionPct ?? 0) + communism;
     if (fascism) mods.militaryUnitProductionPct = (mods.militaryUnitProductionPct ?? 0) + fascism;
   }
-  if (civ.policies.includes('fascistLegacy')) {
+  if (hasActivePolicy(civ, 'fascistLegacy')) {
     addMods(mods, { combat: 5, warWearinessReductionPct: 15 });
   }
   if (civ.atWarWith.length === 0 && state.civs.some((cityState) =>
@@ -199,12 +199,12 @@ export function civMods(state: GameState, civ: Civ): Mods {
     cityState.isCityState && cityState.civ === 'kandy' && hasSuzerainBonus(state, civ.id, cityState.id))) {
     mods.relicFaithPct = (mods.relicFaithPct ?? 0) + 50;
   }
-  if (civ.policies.includes('collectiveActivism') || civ.policies.includes('internationalSpaceAgency')) {
+  if (hasActivePolicy(civ, 'collectiveActivism') || hasActivePolicy(civ, 'internationalSpaceAgency')) {
     const suzerainedCityStates = state.civs.filter((cityState) => cityState.isCityState && getSuzerain(state, cityState.id) === civ.id).length;
-    if (civ.policies.includes('collectiveActivism')) mods.culturePct = (mods.culturePct ?? 0) + suzerainedCityStates * 5;
-    if (civ.policies.includes('internationalSpaceAgency')) mods.sciencePct = (mods.sciencePct ?? 0) + suzerainedCityStates * 5;
+    if (hasActivePolicy(civ, 'collectiveActivism')) mods.culturePct = (mods.culturePct ?? 0) + suzerainedCityStates * 5;
+    if (hasActivePolicy(civ, 'internationalSpaceAgency')) mods.sciencePct = (mods.sciencePct ?? 0) + suzerainedCityStates * 5;
   }
-  if (civ.policies.includes('raj')) {
+  if (hasActivePolicy(civ, 'raj')) {
     const suzerainedCityStates = state.civs.filter((cityState) => cityState.isCityState && getSuzerain(state, cityState.id) === civ.id).length;
     mods.empireScience = (mods.empireScience ?? 0) + suzerainedCityStates * 2;
     mods.empireCulture = (mods.empireCulture ?? 0) + suzerainedCityStates * 2;
@@ -212,22 +212,23 @@ export function civMods(state: GameState, civ: Civ): Mods {
     mods.empireGold = (mods.empireGold ?? 0) + suzerainedCityStates * 2;
   }
   for (const p of civ.policies) {
+    if (!hasActivePolicy(civ, p)) continue;
     const pol = POLICY_BY_ID[p];
     if (pol?.obsoleteCivic && civ.civics.includes(pol.obsoleteCivic)) continue;
     addMods(mods, pol?.mods);
   }
-  if (civ.policies.includes('monasticism')) mods.culturePct = (mods.culturePct ?? 0) - 25;
-  if (civ.policies.includes('inquisition')) mods.sciencePct = (mods.sciencePct ?? 0) - 25;
-  if (civ.policies.includes('disinformationCampaign')) {
+  if (hasActivePolicy(civ, 'monasticism')) mods.culturePct = (mods.culturePct ?? 0) - 25;
+  if (hasActivePolicy(civ, 'inquisition')) mods.sciencePct = (mods.sciencePct ?? 0) - 25;
+  if (hasActivePolicy(civ, 'disinformationCampaign')) {
     mods.sciencePct = (mods.sciencePct ?? 0) - 10;
     mods.culturePct = (mods.culturePct ?? 0) - 10;
   }
-  if (civ.policies.includes('automatedWorkforce')) {
+  if (hasActivePolicy(civ, 'automatedWorkforce')) {
     mods.projectProductionPct = (mods.projectProductionPct ?? 0) + 20;
     mods.amenities = (mods.amenities ?? 0) - 1;
   }
-  if (civ.policies.includes('robberBarons')) mods.amenities = (mods.amenities ?? 0) - 2;
-  if (civ.policies.includes('collectivism')) {
+  if (hasActivePolicy(civ, 'robberBarons')) mods.amenities = (mods.amenities ?? 0) - 2;
+  if (hasActivePolicy(civ, 'collectivism')) {
     mods.housing = (mods.housing ?? 0) + 2;
     mods.greatPeoplePct = (mods.greatPeoplePct ?? 0) - 50;
   }

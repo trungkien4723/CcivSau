@@ -4,12 +4,12 @@ export const DISTRICTS: DistrictDef[] = [
   {
     id: 'suguba', name: 'Suguba', cost: 27, tech: 'currency', costProgression: 'tree', costProgressionParam: 40,
     maintenance: 1, greatPeople: { merchant: 1 }, uniqueTo: 'mali', replaces: 'commercialHub',
-    desc: 'Malian Commercial Hub replacement. Units, Buildings, and Districts cost 20% less Gold and Faith to purchase in this city. Gains +2 Gold from adjacent Holy Sites and River tiles, +1 per two adjacent Districts, and +1 from an adjacent Government Plaza.',
+    desc: 'Malian Commercial Hub replacement. Units, Buildings, and Districts cost 20% less Gold and Faith to purchase in this city. Gains +2 Gold from adjacent Holy Sites, River edges, and Pamukkale; +1 per two adjacent Districts; and +1 from an adjacent Government Plaza. Secret Societies Ley Line adjacency is not modeled.',
   },
   {
     id: 'cothon', name: 'Cothon', cost: 27, tech: 'celestialNavigation', costProgression: 'tree', costProgressionParam: 40,
     housing: 1, coast: true, greatPeople: { admiral: 1 }, uniqueTo: 'phoenicia', replaces: 'harbor',
-    desc: 'Phoenician Harbor replacement. +50% Production toward Settlers and Naval units in this city, and wounded Naval units in this city’s borders heal completely in one turn.',
+    desc: 'Phoenician Harbor replacement. +50% Production toward Settlers and Naval units in this city, and wounded Naval units in this city’s borders heal completely in one turn. Keeps Harbor adjacency: +2 Gold from the City Center, +1 per adjacent sea resource and every two adjacent Districts, and +1 from a Government Plaza.',
   },
   {
     id: 'hippodrome', name: 'Hippodrome', cost: 27, civic: 'gamesRecreation', costProgression: 'tree', costProgressionParam: 40,
@@ -24,28 +24,28 @@ export const DISTRICTS: DistrictDef[] = [
     id: 'campus', costProgression: 'tree', costProgressionParam: 40, name: 'Campus', cost: 54, tech: 'writing',
     citizenYields: { science: 2 }, greatPeople: { scientist: 1 },
     maintenance: 1,
-    desc: 'A center of learning. +1 Science per adjacent Mountain, +1 per 2 adjacent Rainforest, +1 per 2 adjacent districts.',
+    desc: 'A center of learning. Adjacency: +1 Science per Mountain and every two Rainforest or District tiles; +2 per adjacent Great Barrier Reef, Reef (Rise & Fall), Pamukkale, or Geothermal Fissure (Gathering Storm); +1 per adjacent Government Plaza.',
   },
   {
     id: 'seowon', name: 'Seowon', cost: 27, tech: 'writing', costProgression: 'tree', costProgressionParam: 40,
     maintenance: 1, yields: { science: 4 }, greatPeople: { scientist: 1 }, uniqueTo: 'korea', replaces: 'campus', hillsOnly: true,
-    desc: 'Korean Campus replacement. +4 Science, −1 Science per adjacent district tile, and must be built on Hills.',
+    desc: 'Korean Campus replacement. +4 Science, −1 Science per adjacent District, and must be built on Hills. Gains +1 Science from an adjacent Government Plaza. Secret Societies Ley Line adjacency is not modeled.',
   },
   {
     id: 'observatory', name: 'Observatory', cost: 27, tech: 'writing', costProgression: 'tree', costProgressionParam: 40,
     maintenance: 1, greatPeople: { scientist: 1 }, uniqueTo: 'maya', replaces: 'campus',
-    desc: 'Mayan Campus replacement. +2 Science per adjacent Plantation or Great Barrier Reef tile, +1 Science per two adjacent Farms or Districts, +1 Science per adjacent Government Plaza, and +2 Science per adjacent Ley Line in Secret Societies mode. Citizens provide +2 Science; domestic Trade Routes to this city provide +1 Food and international Trade Routes to this city provide +1 Science.',
+    desc: 'Mayan Campus replacement. +2 Science per adjacent Plantation, Great Barrier Reef, or Pamukkale; +1 per two adjacent Farms or Districts; and +1 per adjacent Government Plaza. Secret Societies Ley Line adjacency is not modeled. Citizens provide +2 Science; domestic Trade Routes to this city provide +1 Food and international Trade Routes to this city provide +1 Science.',
   },
   {
     id: 'holySite', costProgression: 'tree', costProgressionParam: 40, name: 'Holy Site', cost: 54, tech: 'astrology',
     citizenYields: { faith: 2 }, greatPeople: { prophet: 1 },
     maintenance: 1,
-    desc: 'A place of worship. +1 Faith per adjacent Mountain, +1 per 2 adjacent Woods, +2 per adjacent Natural Wonder.',
+    desc: 'A place of worship. Adjacency: +1 Faith per adjacent Mountain, Pamukkale, Government Plaza, and every two Woods or District tiles; +2 per adjacent Natural Wonder.',
   },
   {
     id: 'lavra', name: 'Lavra', cost: 27, tech: 'astrology', costProgression: 'tree', costProgressionParam: 40,
     maintenance: 1, greatPeople: { prophet: 2 }, uniqueTo: 'russia', replaces: 'holySite',
-    desc: 'Russian Holy Site replacement. +2 Great Prophet points per turn and the Holy Site adjacency bonuses. Each Great Person expended in this city claims one additional tile. A Shrine, Temple, and Worship building each add +1 Great Writer, Artist, and Musician point per turn, respectively.',
+    desc: 'Russian Holy Site replacement. +2 Great Prophet points per turn and the Holy Site adjacency bonuses, including +1 from a Government Plaza. Each Great Person expended in this city claims one additional tile. A Shrine, Temple, and Worship building each add +1 Great Writer, Artist, and Musician point per turn, respectively. Secret Societies Ley Line adjacency is not modeled.',
   },
   {
     id: 'encampment', costProgression: 'tree', costProgressionParam: 40, name: 'Encampment', cost: 54, tech: 'bronzeWorking',
@@ -65,46 +65,46 @@ export const DISTRICTS: DistrictDef[] = [
   {
     id: 'harbor', costProgression: 'tree', costProgressionParam: 40, name: 'Harbor', cost: 54, tech: 'celestialNavigation',
     housing: 1, coast: true, citizenYields: { gold: 2 }, greatPeople: { admiral: 1 },
-    desc: 'A coastal district. +1 Gold per adjacent sea resource, +1 per 2 adjacent districts. Must be built on Coast.',
+    desc: 'A coastal district. Adjacency: +2 Gold from the City Center, +1 per adjacent sea resource and every two adjacent Districts, and +1 from an adjacent Government Plaza. Must be built on Coast.',
   },
   {
     id: 'royalDockyard', name: 'Royal Navy Dockyard', cost: 27, tech: 'celestialNavigation',
     costProgression: 'tree', costProgressionParam: 40, housing: 1, coast: true,
     greatPeople: { admiral: 2 }, uniqueTo: 'england', replaces: 'harbor',
     unitMovementBonus: { navalMelee: 1, navalRanged: 1, navalRaider: 1 },
-    desc: 'English Harbor replacement. Removes embark/disembark penalties on its tile and gives +1 Movement to Naval units trained in its city; grants +2 Gold on a foreign continent.',
+    desc: 'English Harbor replacement. Removes embark/disembark penalties on its tile and gives +1 Movement to Naval units trained in its city; grants +2 Gold on a foreign continent. Keeps Harbor adjacency: +2 Gold from the City Center, +1 per adjacent sea resource and every two adjacent Districts, and +1 from a Government Plaza.',
   },
   {
     id: 'commercialHub', costProgression: 'tree', costProgressionParam: 40, name: 'Commercial Hub', cost: 54, tech: 'currency',
     citizenYields: { gold: 4 }, greatPeople: { merchant: 1 },
-    desc: 'A center of trade. +2 Gold if adjacent to a River, +1 per adjacent Harbor, +1 per 2 adjacent districts.',
+    desc: 'A center of trade. Adjacency: +2 Gold per adjacent River edge, Pamukkale, or Harbor; +1 per two adjacent Districts and per adjacent Government Plaza.',
   },
   {
     id: 'theaterSquare', costProgression: 'tree', costProgressionParam: 40, name: 'Theater Square', cost: 54, civic: 'dramaPoetry',
     citizenYields: { culture: 2 }, greatPeople: { writer: 1 },
     maintenance: 1,
-    desc: 'A home for the arts. +1 Culture per adjacent Wonder, +1 per 2 adjacent districts.',
+    desc: 'A home for the arts. Adjacency: +2 Culture per adjacent Wonder, Entertainment Complex, Water Park, or Pamukkale; +1 per two adjacent Districts and per adjacent Government Plaza.',
   },
   {
     id: 'acropolis', name: 'Acropolis', cost: 27, civic: 'dramaPoetry', costProgression: 'tree', costProgressionParam: 40,
     greatPeople: { writer: 1, artist: 1, musician: 1 }, uniqueTo: 'greece', replaces: 'theaterSquare', hillsOnly: true,
-    desc: 'Greek Theater Square replacement. Must be built on a Hill adjacent to the City Center. +1 Culture per adjacent District and +1 more for the City Center; +2 per adjacent Wonder, Entertainment Complex, Water Park, or Pamukkale. +1 Appeal to adjacent tiles; awards 1 Envoy when completed.',
+    desc: 'Greek Theater Square replacement. Must be built on a Hill adjacent to the City Center. +1 Culture per adjacent District, +1 more for the City Center, and +1 more for each Government Plaza; +2 per adjacent Wonder, Entertainment Complex, Water Park, or Pamukkale. +1 Appeal to adjacent tiles; awards 1 Envoy when completed.',
   },
   {
     id: 'industrialZone', costProgression: 'tree', costProgressionParam: 40, name: 'Industrial Zone', cost: 54, tech: 'apprenticeship',
     citizenYields: { production: 2 }, greatPeople: { engineer: 1 },
     maintenance: 1,
-    desc: 'A center of industry. +1 Production per adjacent Mine or Quarry, +1 per 2 adjacent districts.',
+    desc: 'A center of industry. +1 Production per adjacent Quarry and every two adjacent Districts; +1 from a Government Plaza. Base Game and Rise & Fall also give +1 per adjacent Mine. Gathering Storm instead gives +1 per adjacent Strategic Resource and every two Mines or Lumber Mills, plus +2 per adjacent Aqueduct, Bath, Dam, or Canal.',
   },
   {
     id: 'hansa', name: 'Hansa', cost: 27, tech: 'apprenticeship', costProgression: 'tree', costProgressionParam: 40,
     maintenance: 1, greatPeople: { engineer: 1 }, uniqueTo: 'germany', replaces: 'industrialZone',
-    desc: 'German Industrial Zone replacement. +1 Production per adjacent resource, +2 per Commercial Hub, and +1 per Government Plaza and every 2 adjacent districts. Gathering Storm adds +2 per adjacent Aqueduct, Dam or Canal.',
+    desc: 'German Industrial Zone replacement. +1 Production per adjacent Resource tile, +2 per Commercial Hub, Aqueduct, Dam, or Canal in Gathering Storm, +1 per Government Plaza and every two adjacent Districts. Secret Societies Ley Line adjacency is not modeled.',
   },
   {
     id: 'oppidum', name: 'Oppidum', cost: 27, tech: 'ironWorking', costProgression: 'tree', costProgressionParam: 40,
     maintenance: 1, greatPeople: { engineer: 1 }, uniqueTo: 'gaul', replaces: 'industrialZone',
-    desc: 'Gallic Industrial Zone replacement, available at Iron Working. +2 Production per adjacent Quarry and Strategic Resource. The first Oppidum unlocks Apprenticeship.',
+    desc: 'Gallic Industrial Zone replacement, available at Iron Working. +2 Production per adjacent Quarry and Strategic Resource, and +1 per adjacent Government Plaza. The first Oppidum unlocks Apprenticeship. Secret Societies Ley Line adjacency is not modeled.',
   },
   {
     id: 'aqueduct', name: 'Aqueduct', cost: 36, tech: 'engineering', costProgression: 'game', costProgressionParam: 1000,

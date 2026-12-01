@@ -1,3 +1,4 @@
+import { hasActiveGovernment } from './government';
 import type { Civ, GameState } from './types';
 import { BUILDING_BY_ID } from './data/buildings';
 import { IMPROVEMENT_BY_ID } from './data/terrain';
@@ -6,7 +7,6 @@ import { cityBuildings } from './yields';
 import { strategicResourceIncome } from './resources';
 import { hasSuzerainBonus } from './mods';
 import { hasGovernorPromotion } from './governors';
-import { hasActiveGovernment } from './government';
 import { recordPowerCO2 } from './climate';
 
 const PLANT_RULES = {

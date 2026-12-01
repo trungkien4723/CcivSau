@@ -1,3 +1,4 @@
+import { hasActivePolicy } from './government';
 import type { Civ, City, GameState, ImprovementDef, RoadTier, Tile, Unit, UnitDef } from './types';
 import { advanceRoadTier, emptyYields, eraIndex, roadTierForEra, roadTierIndex } from './types';
 import { hexDistance } from './hex';
@@ -32,6 +33,7 @@ import { addUnitExperience, promotionXpThreshold } from './experience';
 import { hasGovernorPromotion } from './governors';
 import { hasActiveAlliance } from './alliances';
 import { goldenAgeDedicationApplies } from './dedications';
+import { gainDiplomaticFavor } from './swedenCompetitions';
 import { formationMaintenanceMultiplier } from './formations';
 import { receivesFounderBelief } from './beliefAccess';
 import { greatPersonAuraMovement } from './greatGeneral';
@@ -58,7 +60,7 @@ export function unitStrength(state: GameState, unit: Unit, attacking = false, de
   const mods = civ ? civMods(state, civ) : {};
   let strength = def.strength ?? 0;
   if (attacking) strength += def.strengthWhenAttacking ?? 0;
-  if (attacking && civ?.policies.includes('twilightValor') &&
+  if (attacking && hasActivePolicy(civ, 'twilightValor') &&
       ['melee', 'antiCavalry', 'cavalry', 'navalMelee', 'scout'].includes(def.class) &&
       !['warCart', 'warriorMonk', 'giantDeathRobot'].includes(unit.type)) strength += 5;
   const tile = getTile(state, unit.q, unit.r);
@@ -105,7 +107,7 @@ export function unitStrength(state: GameState, unit: Unit, attacking = false, de
   }
   if (unit.hp < 100 && def.id !== 'samurai' && !(unit.type === 'nihang' && unit.promotions.includes('sanjo'))) {
     const woundedPenalty = Math.round((100 - unit.hp) / 10);
-    strength -= civ?.policies.includes('nationalIdentity') ? woundedPenalty * 0.5 : woundedPenalty;
+    strength -= hasActivePolicy(civ, 'nationalIdentity') ? woundedPenalty * 0.5 : woundedPenalty;
   }
   return Math.max(1, strength);
 }
@@ -123,7 +125,7 @@ export function unitRangedStrength(state: GameState, unit: Unit): number {
   s += mods.rangedCombat ?? 0;
   if (unit.hp < 100) {
     const woundedPenalty = Math.round((100 - unit.hp) / 10);
-    s -= civ?.policies.includes('nationalIdentity') ? woundedPenalty * 0.5 : woundedPenalty;
+    s -= hasActivePolicy(civ, 'nationalIdentity') ? woundedPenalty * 0.5 : woundedPenalty;
   }
   return Math.max(1, s);
 }
@@ -250,8 +252,8 @@ export function resetUnitTurn(state: GameState, unit: Unit): void {
   if (civ && goldenAgeDedicationApplies(civ, 'exodusEvangelists') &&
       ['missionary', 'apostle', 'inquisitor', 'guru'].includes(unit.type)) maxMoves += 2;
   if (civ?.civ === 'hungary' && unit.leviedFrom !== undefined) maxMoves += 2;
-  if (civ?.policies.includes('logistics') && startTile?.owner === civ.id) maxMoves += 1;
-  if (civ?.policies.includes('lettersOfMarque') && def.class === 'navalRaider') maxMoves += 2;
+  if (civ && hasActivePolicy(civ, 'logistics') && startTile?.owner === civ.id) maxMoves += 1;
+  if (hasActivePolicy(civ, 'lettersOfMarque') && def.class === 'navalRaider') maxMoves += 2;
   if (civ?.civ === 'vietnam' && startTile && ['forest', 'rainforest', 'marsh'].includes(startTile.feature ?? '')) {
     maxMoves += startTile.owner === civ.id ? 2 : 1;
   }
@@ -301,7 +303,7 @@ export function resetUnitTurn(state: GameState, unit: Unit): void {
   if (tile && unit.hp < 100 && canHeal) {
     // Twilight Valor suppresses healing unless the damaged unit is on a tile
     // owned by its civilization.
-    if (civ?.policies.includes('twilightValor') && tile.owner !== unit.owner) {
+    if (hasActivePolicy(civ, 'twilightValor') && tile.owner !== unit.owner) {
       unit.movedThisTurn = false;
       return;
     }
@@ -541,7 +543,7 @@ export function collectGoodyHut(state: GameState, unit: Unit, tile: Tile): void 
     } else {
       const diplomacyRewards: Array<[number, () => string]> = [[40, envoy]];
       if (gameHasExpansion(state, 'gatheringStorm')) {
-        diplomacyRewards.push([45, () => { civ.diplomaticFavor += 20; return 'A tribal village spreads your civilization’s fame: +20 Diplomatic Favor.'; }]);
+        diplomacyRewards.push([45, () => { gainDiplomaticFavor(state, civ, 20); return 'A tribal village spreads your civilization’s fame: +20 Diplomatic Favor.'; }]);
       }
       diplomacyRewards.push([15, () => { civ.governorTitles += 1; return 'A tribal village shares government secrets: +1 Governor Title.'; }]);
       text = pickWeighted(diplomacyRewards);
@@ -561,7 +563,7 @@ export function collectGoodyHut(state: GameState, unit: Unit, tile: Tile): void 
         return `A tribal village supplies ${supplied} ${RESOURCE_BY_ID[resource].name}.`;
       }],
       [20, () => {
-        const xp = UNIT_BY_ID[unit.type]?.class === 'scout' && civ.policies.includes('survey') ? 40 : 20;
+        const xp = UNIT_BY_ID[unit.type]?.class === 'scout' && hasActivePolicy(civ, 'survey') ? 40 : 20;
         const awarded = addUnitExperience(unit, xp, state.gameSpeed);
         return `A tribal village trains your unit: +${awarded} XP.`;
       }],
@@ -586,7 +588,7 @@ export function collectGoodyHut(state: GameState, unit: Unit, tile: Tile): void 
   }
   state.rngState = rng.state;
   if (UNIT_BY_ID[unit.type]?.class === 'scout') {
-    addUnitExperience(unit, civ.policies.includes('survey') ? 10 : 5, state.gameSpeed);
+    addUnitExperience(unit, hasActivePolicy(civ, 'survey') ? 10 : 5, state.gameSpeed);
   }
   if (civ.isHuman && text) {
     state.notifications.push({
@@ -892,6 +894,11 @@ export function improvementValidForTile(state: GameState, civ: Civ, tile: Tile, 
       !tileNeighbors(state, tile).some((neighbor) => neighbor.resource && ['bonus', 'luxury'].includes(RESOURCE_BY_ID[neighbor.resource]?.kind ?? '')))) return false;
   if (imp.id === 'nubianPyramid' && (tile.terrain !== 'desert' ||
       (tile.feature !== undefined && tile.feature !== 'floodplains') || tile.resource !== undefined)) return false;
+  // Mission has no valid-feature/resource entries in the reference data.
+  // Unique improvements generally bypass the shared feature/resource guards
+  // below, so keep it off Floodplains, Woods, Rainforest, Marsh, Volcanic Soil,
+  // Oasis, Geothermal Fissures, and resource-bearing plots explicitly.
+  if (imp.id === 'mission' && (tile.feature !== undefined || tile.resource !== undefined)) return false;
   if (tile.improvement === 'skiResort') return false;
   if (imp.uniqueTo && imp.uniqueTo !== civ.civ) return false;
   if (imp.id === 'batey' && (!state.civs.some((cityState) => cityState.isCityState && cityState.civ === 'caguana' && hasSuzerainBonus(state, civ.id, cityState.id))
@@ -967,9 +974,11 @@ export function improvementValidForTile(state: GameState, civ: Civ, tile: Tile, 
   if (tile.feature === 'rainforest' && !['mine', 'plantation'].includes(imp.id) && !mercantilistLumberMill &&
       !resourceAllowsImprovement && !imp.uniqueTo && imp.id !== 'mahavihara') return false;
   if (tile.feature === 'marsh' && !resourceAllowsImprovement && !imp.uniqueTo && imp.id !== 'mahavihara') return false;
-  if (imp.hills && !tile.hills) {
-    if (!tile.resource && !(imp.id === 'terraceFarm' && gsVolcanicSoil)) return false;
-  }
+  const volcanicSoilHillException = gsVolcanicSoil &&
+    (imp.id === 'terraceFarm' || imp.id === 'rockHewnChurch');
+  // Mines may replace a mineral resource on flat land; that exception must
+  // not let every Hills-only improvement use an unrelated resource tile.
+  if (imp.hills && !tile.hills && !volcanicSoilHillException && !(imp.id === 'mine' && tile.resource)) return false;
   if (imp.id === 'mine' && !tile.hills && !tile.resource) return false;
   if (imp.id === 'quarry' && (!tile.resource || resourceImprovementForTile(RESOURCE_BY_ID[tile.resource]!, tile) !== 'quarry')) return false;
   if (imp.id === 'fishingBoats' && (!isWater(tile) || !tile.resource || resourceImprovementForTile(RESOURCE_BY_ID[tile.resource]!, tile) !== imp.id)) return false;
@@ -2050,8 +2059,6 @@ function promotionAllowedForUnit(unit: Unit, promotionId: string): boolean {
     ? promotion.promotionClass !== def.promotionClass
     : promotion.promotionClass !== undefined || !promotion.class.includes(def.class)) return false;
   if (promotion.cavalryRole && promotion.cavalryRole !== def.cavalryRole) return false;
-  // Air-unit attacks are not modeled, so this defensive promotion has no valid trigger.
-  if (promotionId === 'proximityFuses') return false;
   if (promotion.requiresAnyPromotion && !promotion.requiresAnyPromotion.some((id) => unit.promotions.includes(id))) return false;
   if (promotionId === 'expertCrew' && unit.level < 3) return false;
   if (promotionId === 'amphibious' && unit.level < 2) return false;
@@ -2062,7 +2069,11 @@ export function availablePromotions(state: GameState, unit: Unit): string[] {
   const def = UNIT_BY_ID[unit.type];
   if (!def) return [];
   if ((unit.moves <= 0 || unit.xp < xpThreshold(unit.level, state.gameSpeed)) && (unit.freePromotions ?? 0) <= 0) return [];
-  return PROMOTIONS.filter((promotion) => promotionAllowedForUnit(unit, promotion.id)).map((promotion) => promotion.id);
+  const civ = getCiv(state, unit.owner);
+  const hallyu = unit.type === 'rockBand' && !!civ && hasActivePolicy(civ, 'hallyu');
+  return PROMOTIONS.filter((promotion) => promotionAllowedForUnit(unit, promotion.id) &&
+    (unit.type !== 'rockBand' || hallyu || !unit.rockBandPromotionOffers || unit.rockBandPromotionOffers.includes(promotion.id)))
+    .map((promotion) => promotion.id);
 }
 
 /** Promotions a unit could take if it receives a free promotion level. */
@@ -2077,12 +2088,15 @@ export function promoteUnit(state: GameState, unit: Unit, promotionId: string): 
   const promo = PROMOTION_BY_ID[promotionId];
   if (!def || !promo || !promotionAllowedForUnit(unit, promotionId)) return false;
   const freePromotion = (unit.freePromotions ?? 0) > 0;
+  if (unit.type === 'rockBand' && freePromotion && !hasActivePolicy(civ, 'hallyu') &&
+      unit.rockBandPromotionOffers && !unit.rockBandPromotionOffers.includes(promotionId)) return false;
   if (!freePromotion && unit.moves <= 0) return false;
   if (!freePromotion && unit.xp < xpThreshold(unit.level, state.gameSpeed)) return false;
   if (freePromotion) unit.freePromotions = (unit.freePromotions ?? 0) - 1;
   else unit.xp -= xpThreshold(unit.level, state.gameSpeed);
   unit.level += 1;
   unit.promotions.push(promotionId);
+  if (unit.type === 'rockBand') unit.rockBandPromotionOffers = [];
   if (unit.type === 'warriorMonk' && unit.patronSaintPromotionPending) {
     unit.freePromotions = (unit.freePromotions ?? 0) + 1;
     unit.patronSaintPromotionPending = false;

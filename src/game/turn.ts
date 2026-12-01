@@ -1,8 +1,9 @@
+import { hasActiveGovernment, hasActivePolicy } from './government';
 import type { Civ, GameState, Unit } from './types';
 import { eraIndex } from './types';
 import { cityBuildings, cityHousedGreatWorkTourism, cityStats, civYields } from './yields';
-import { processCityProduction, processCityYieldExtras } from './cities';
-import { processResearch, processWorldEraTransition } from './research';
+import { processCityProduction, processCityYieldExtras, processPendingHippodromeCavalry, processPendingMvembaApostles, processPendingScythianUnitCopies } from './cities';
+import { processPendingByzantineTagma, processResearch, processWorldEraTransition } from './research';
 import { processReligion, religiousTourism, religiousTourismForCity } from './religion';
 import { processTradeRoutes } from './trade';
 import { processDiplomacy, meetVisibleCivs, syncSuzerainWars } from './diplomacy';
@@ -20,7 +21,7 @@ import { GOVERNMENT_BY_ID } from './data/governments';
 import { BUILDING_BY_ID } from './data/buildings';
 import { WONDER_BY_ID } from './data/wonders';
 import { UNIT_BY_ID } from './data/units';
-import { processPendingFreeProphets } from './greatPeople';
+import { processPendingFreeProphets, processPendingNobelGreatPeople } from './greatPeople';
 import { processPendingComandanteGenerals } from './granColombia';
 import { processPendingCreePotteryTraders } from './cree';
 import { processCityLoyalty } from './loyalty';
@@ -28,14 +29,15 @@ import { processCityPower } from './power';
 import { decayWarWeariness } from './warWeariness';
 import { processGovernors } from './governors';
 import { activeAllianceAgreements, allianceAgreement } from './alliances';
-import { hasActiveGovernment } from './government';
 import { processGlobalClimate } from './climate';
 import { processBlizzards, processDroughts, processHurricanes, processRiverFloods } from './disasters';
 import { gameHasExpansion } from './ruleset';
 import { processSpyTurn } from './espionage';
+import { processPendingFreeUnitGrants } from './spawn';
+import { gainDiplomaticFavor, processNobelCongressSchedule } from './swedenCompetitions';
 
 const TIER_3_OR_4_GOVERNMENTS = new Set(['democracy', 'communism', 'fascism', 'digitalDemocracy', 'corporateLibertarianism', 'syntheticTechnocracy']);
-const NON_MILITARY_UNIT_CLASSES = new Set(['settler', 'builder', 'trader', 'missionary', 'naturalist', 'archaeologist', 'greatPerson']);
+const NON_MILITARY_UNIT_CLASSES = new Set(['settler', 'builder', 'trader', 'missionary', 'naturalist', 'archaeologist', 'rockBand', 'greatPerson']);
 
 function tourismGovernmentPenalty(owner: Civ, target: Civ): number {
   const government = hasActiveGovernment(owner) ? owner.government : null;
@@ -68,11 +70,8 @@ function disbandUnit(state: GameState, civ: Civ): boolean {
 export function processCivEconomy(state: GameState, civ: Civ): void {
   if (!civ.alive) return;
   if ((civ.anarchyTurnsRemaining ?? 0) > 0) {
-    for (const city of state.cities) {
-      if (city.owner !== civ.id) continue;
-      processCityProduction(state, city);
-      processCityYieldExtras(state, city);
-    }
+    // Anarchy suspends the empire's economy, including city production and
+    // city-level yield extras. Do not advance queues or accumulate overflow.
     civ.anarchyTurnsRemaining = Math.max(0, (civ.anarchyTurnsRemaining ?? 0) - 1);
     civ.score = scoreCiv(state, civ);
     scanBoosts(state, civ.id);
@@ -82,47 +81,49 @@ export function processCivEconomy(state: GameState, civ: Civ): void {
     civ.governmentTenureTurns ??= {};
     civ.governmentTenureTurns[civ.government] = (civ.governmentTenureTurns[civ.government] ?? 0) + 1;
   }
-  if (gameHasExpansion(state, 'gatheringStorm')) {
-  civ.diplomaticFavor += Object.values(civ.diplomacy).reduce((sum, relation) =>
-    sum + activeAllianceAgreements(relation).reduce((allianceSum, [, agreement]) => allianceSum + agreement.level, 0), 0);
-  if (civ.government) civ.diplomaticFavor += GOVERNMENT_BY_ID[civ.government]?.diplomaticFavorPerTurn ?? 0;
-  const suzerainedCityStateCount = state.civs.filter((cityState) =>
-    cityState.isCityState && cityState.alive && getSuzerain(state, cityState.id) === civ.id).length;
-  civ.diplomaticFavor += suzerainedCityStateCount;
-  const suzerainFavorBonus = state.tiles
-    .filter((tile) => tile.owner === civ.id && tile.wonder)
-    .reduce((sum, tile) => sum + (WONDER_BY_ID[tile.wonder!]?.diplomaticFavorPerSuzerainedCityState ?? 0), 0);
-  civ.diplomaticFavor += suzerainedCityStateCount * suzerainFavorBonus;
-  if (civ.civ === 'america') civ.diplomaticFavor += policySlots(state, civ).filter((slot) => slot === 'wildcard').length;
-  if (civ.government === 'monarchy') {
-    civ.diplomaticFavor += state.cities.filter((city) => city.owner === civ.id &&
-      cityBuildings(state, city).some((id) => id === 'renaissanceWalls' || id === 'tsikhe')).length * 2;
-  }
-  for (const city of state.cities.filter((entry) => entry.owner === civ.id)) {
-    const builtIds = cityBuildings(state, city);
-    civ.diplomaticFavor += builtIds.reduce((sum, id) => sum + (BUILDING_BY_ID[id]?.diplomaticFavorPerTurn ?? 0), 0);
-    if (civ.policies.includes('disinformationCampaign')) {
-      civ.diplomaticFavor += builtIds.filter((id) => id === 'broadcastCenter').length * 3;
-    }
-  }
-  if (!civ.isCityState) {
-    const grievancesAgainstCiv = state.civs.reduce((sum, other) => {
-      if (other.id === civ.id || other.isCityState || !other.alive) return sum;
-      return sum + Math.max(0, -(civ.diplomacy[other.id]?.grievanceBalance ?? 0));
-    }, 0);
-    const grievancePenalty = Math.min(10, Math.floor(Math.max(0, grievancesAgainstCiv - 200) / 50));
-    civ.diplomaticFavor = Math.max(0, civ.diplomaticFavor - grievancePenalty);
-  }
-  if (!civ.isCityState) {
-    const occupiedOriginalCapitals = state.cities.filter((city) => city.owner === civ.id && city.originalCapital &&
-      city.originalOwner !== civ.id && !state.civs.find((owner) => owner.id === city.originalOwner)?.isCityState).length;
-    civ.diplomaticFavor = Math.max(0, civ.diplomaticFavor - occupiedOriginalCapitals * 5);
-  }
-  }
   processStrategicResourceIncome(state, civ);
   processStrategicResourceMaintenance(state, civ);
   if (gameHasExpansion(state, 'gatheringStorm')) processCityPower(state, civ);
   const y = civYields(state, civ);
+  if (gameHasExpansion(state, 'gatheringStorm')) {
+    let favorGained = Object.values(civ.diplomacy).reduce((sum, relation) =>
+      sum + activeAllianceAgreements(relation).reduce((allianceSum, [, agreement]) => allianceSum + agreement.level, 0), 0);
+    if (civ.government) favorGained += GOVERNMENT_BY_ID[civ.government]?.diplomaticFavorPerTurn ?? 0;
+    const suzerainedCityStateCount = state.civs.filter((cityState) =>
+      cityState.isCityState && cityState.alive && getSuzerain(state, cityState.id) === civ.id).length;
+    favorGained += suzerainedCityStateCount;
+    const suzerainFavorBonus = state.tiles
+      .filter((tile) => tile.owner === civ.id && tile.wonder)
+      .reduce((sum, tile) => sum + (WONDER_BY_ID[tile.wonder!]?.diplomaticFavorPerSuzerainedCityState ?? 0), 0);
+    favorGained += suzerainedCityStateCount * suzerainFavorBonus;
+    if (civ.civ === 'america') favorGained += policySlots(state, civ).filter((slot) => slot === 'wildcard').length;
+    if (civ.government === 'monarchy') {
+      favorGained += state.cities.filter((city) => city.owner === civ.id &&
+        cityBuildings(state, city).some((id) => id === 'renaissanceWalls' || id === 'tsikhe')).length * 2;
+    }
+    for (const city of state.cities.filter((entry) => entry.owner === civ.id)) {
+      const builtIds = cityBuildings(state, city);
+      favorGained += builtIds.reduce((sum, id) => sum + (BUILDING_BY_ID[id]?.diplomaticFavorPerTurn ?? 0), 0);
+      if (hasActivePolicy(civ, 'disinformationCampaign')) {
+        favorGained += builtIds.filter((id) => id === 'broadcastCenter').length * 3;
+      }
+    }
+    if (civ.civ === 'canada') favorGained += Math.floor(y.tourism / 100);
+    gainDiplomaticFavor(state, civ, favorGained);
+    if (!civ.isCityState) {
+      const grievancesAgainstCiv = state.civs.reduce((sum, other) => {
+        if (other.id === civ.id || other.isCityState || !other.alive) return sum;
+        return sum + Math.max(0, -(civ.diplomacy[other.id]?.grievanceBalance ?? 0));
+      }, 0);
+      const grievancePenalty = Math.min(10, Math.floor(Math.max(0, grievancesAgainstCiv - 200) / 50));
+      civ.diplomaticFavor = Math.max(0, civ.diplomaticFavor - grievancePenalty);
+    }
+    if (!civ.isCityState) {
+      const occupiedOriginalCapitals = state.cities.filter((city) => city.owner === civ.id && city.originalCapital &&
+        city.originalOwner !== civ.id && !state.civs.find((owner) => owner.id === city.originalOwner)?.isCityState).length;
+      civ.diplomaticFavor = Math.max(0, civ.diplomaticFavor - occupiedOriginalCapitals * 5);
+    }
+  }
   civ.gold += y.goldIncome;
   const deficit = Math.max(0, -civ.gold);
   civ.flags['bankruptcyAmenityPenalty'] = Math.floor(deficit / 10);
@@ -140,9 +141,6 @@ export function processCivEconomy(state: GameState, civ: Civ): void {
   if (!civ.isCityState) {
     civ.cultureLifetime += y.culture;
     civ.tourism += y.tourism;
-    if (civ.civ === 'canada' && gameHasExpansion(state, 'gatheringStorm')) {
-      civ.diplomaticFavor += Math.floor(y.tourism / 100);
-    }
     const mods = civMods(state, civ);
     const computerTourismBonus = hasTech(civ, 'computers')
       ? gameHasExpansion(state, 'gatheringStorm') ? 25 : 100
@@ -168,7 +166,8 @@ export function processCivEconomy(state: GameState, civ: Civ): void {
       const hasInternationalRoute = civ.tradeRoutes.some((route) =>
         state.cities.find((city) => city.id === route.toCity)?.owner === other.id);
       const routeBonus = hasInternationalRoute
-        ? 25 + (civ.policies.includes('onlineCommunities') ? 50 : 0) + (mods.tradeRouteTourismPct ?? 0)
+        ? 25 + (hasActivePolicy(civ, 'onlineCommunities') ? 50 : 0) + (mods.tradeRouteTourismPct ?? 0) -
+          (civ.leaderVariantId === 'tokugawa' ? 25 : 0)
         : 0;
       const governmentPenalty = tourismGovernmentPenalty(civ, other) + tourismGovernmentPenalty(other, civ);
       const relationshipBonus = (diplomacy?.openBorders ? 25 : 0) + routeBonus + governmentPenalty;
@@ -213,12 +212,21 @@ function resetBarbarianUnit(state: GameState, unit: Unit): void {
 
 export function endTurn(state: GameState): void {
   if (state.winner || state.defeated) return;
+  // Free Government/policy reconfiguration opportunities expire when the
+  // human ends the turn. New opportunities produced by Civic/building/Wonder
+  // completions below remain available for the next player turn.
+  for (const civ of state.civs) if (civ.isHuman) civ.freePolicyChangeAvailable = false;
   // Resolve civilization turns in order. The human has already taken their
   // actions; for each AI, run its actions before collecting that turn's yields
   // and completing its research, growth, and production.
   for (const civ of state.civs) {
     if (!civ.alive) continue;
-    if (!civ.isHuman) aiTurn(state, civ);
+    if (!civ.isHuman) {
+      aiTurn(state, civ);
+      // AI gets its one decision window above; unused free changes expire
+      // before any new Civic completions in this economy phase.
+      civ.freePolicyChangeAvailable = false;
+    }
     processCivEconomy(state, civ);
     processSpyTurn(state, civ);
     if ((civ.flags['australiaProductionBoostTurnsRemaining'] ?? 0) > 0) {
@@ -252,11 +260,16 @@ export function endTurn(state: GameState): void {
       .reduce((era, civ) => eraIndex(civ.era) > eraIndex(era) ? civ.era : era, 'ancient' as GameState['worldEra']);
   }
   processPendingComandanteGenerals(state);
+  processPendingFreeUnitGrants(state);
+  processPendingByzantineTagma(state);
+  processPendingHippodromeCavalry(state);
+  processPendingMvembaApostles(state);
   processPendingCreePotteryTraders(state);
   syncSuzerainWars(state);
   // Barbarians act after the major powers.
   barbarianTurn(state);
   processPendingFreeProphets(state);
+  processPendingNobelGreatPeople(state);
   processDiplomacy(state);
   processReligion(state);
   processTradeRoutes(state);
@@ -264,6 +277,7 @@ export function endTurn(state: GameState): void {
   if (state.winner) return;
 
   state.turn += 1;
+  processNobelCongressSchedule(state);
   if (gameHasExpansion(state, 'gatheringStorm')) {
     processRiverFloods(state);
     processDroughts(state);
@@ -277,6 +291,7 @@ export function endTurn(state: GameState): void {
     if (unit.owner >= 0) resetUnitTurn(state, unit);
     else resetBarbarianUnit(state, unit);
   }
+  processPendingScythianUnitCopies(state);
   syncMovementEscortMovement(state);
   // Continue multi-turn journeys for everyone who still has a destination.
   for (const unit of state.units) {

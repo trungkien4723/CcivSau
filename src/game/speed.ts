@@ -5,14 +5,17 @@ export interface GameSpeedDef {
   label: string;
   costMultiplier: number;
   turnLimit: number;
+  policyChangeCostMaximum: number;
+  policyChangeCostDrop: number;
+  policyChangeCostMinimum: number;
 }
 
 export const GAME_SPEEDS: Record<GameSpeedId, GameSpeedDef> = {
-  online: { id: 'online', label: 'Online', costMultiplier: 0.5, turnLimit: 250 },
-  quick: { id: 'quick', label: 'Quick', costMultiplier: 0.67, turnLimit: 330 },
-  standard: { id: 'standard', label: 'Standard', costMultiplier: 1, turnLimit: 500 },
-  epic: { id: 'epic', label: 'Epic', costMultiplier: 1.5, turnLimit: 750 },
-  marathon: { id: 'marathon', label: 'Marathon', costMultiplier: 3, turnLimit: 1500 },
+  online: { id: 'online', label: 'Online', costMultiplier: 0.5, turnLimit: 250, policyChangeCostMaximum: 50, policyChangeCostDrop: 5, policyChangeCostMinimum: 10 },
+  quick: { id: 'quick', label: 'Quick', costMultiplier: 0.67, turnLimit: 330, policyChangeCostMaximum: 75, policyChangeCostDrop: 10, policyChangeCostMinimum: 15 },
+  standard: { id: 'standard', label: 'Standard', costMultiplier: 1, turnLimit: 500, policyChangeCostMaximum: 100, policyChangeCostDrop: 10, policyChangeCostMinimum: 20 },
+  epic: { id: 'epic', label: 'Epic', costMultiplier: 1.5, turnLimit: 750, policyChangeCostMaximum: 150, policyChangeCostDrop: 15, policyChangeCostMinimum: 30 },
+  marathon: { id: 'marathon', label: 'Marathon', costMultiplier: 3, turnLimit: 1500, policyChangeCostMaximum: 300, policyChangeCostDrop: 30, policyChangeCostMinimum: 60 },
 };
 
 /** Convert saves/settings created before speed IDs were introduced. */

@@ -112,6 +112,7 @@ export type UnitClass =
   | 'naturalist'
   | 'archaeologist'
   | 'spy'
+  | 'rockBand'
   | 'greatPerson'
   | 'airFighter'
   | 'airBomber';
@@ -773,6 +774,7 @@ export interface PromotionDef {
   strengthVsClass?: Partial<Record<UnitClass, number>>;
   strengthVsNonCavalryUnits?: number;
   strengthVsDomain?: Partial<Record<Domain, number>>;
+  defenseVsDomain?: Partial<Record<Domain, number>>;
   strengthVsCavalryRole?: Partial<Record<NonNullable<UnitDef['cavalryRole']>, number>>;
   defenseVsClass?: Partial<Record<UnitClass, number>>;
   /** Defensive bonus against named anti-air unit definitions. */
@@ -809,6 +811,28 @@ export interface PromotionDef {
   movementDiscountFeatures?: Feature[];
   movementDiscountHills?: boolean;
   camouflage?: boolean;
+  /** District venue restriction for Rock Band promotions. */
+  rockBandVenueDistricts?: DistrictType[];
+  /** Rock Band promotions may target a listed tile improvement. */
+  rockBandVenueImprovements?: string[];
+  /** Rock Band promotions may target a built World Wonder tile. */
+  rockBandWonderVenue?: boolean;
+  /** Rock Band promotions may target a National Park tile. */
+  rockBandNationalParkVenue?: boolean;
+  /** Rock Band promotions may target a Natural Wonder tile. */
+  rockBandNaturalWonderVenue?: boolean;
+  /** Raises the performance table level at a matching Rock Band venue. */
+  rockBandPerformanceLevelBonus?: number;
+  /** Adds a fixed base Tourism value at matching Rock Band venues. */
+  rockBandVenueTourismBonus?: number;
+  /** Fraction of concert Tourism paid to the owner as Gold. */
+  rockBandGoldFromTourismPct?: number;
+  /** One-time Loyalty loss applied to the city hosting the concert. */
+  rockBandVenueLoyaltyLoss?: number;
+  /** Half of the concert Tourism is also applied to other nearby civilizations. */
+  rockBandNearbyTourismRadius?: number;
+  /** Applies the Rock Band owner's Religion as the host city's majority Religion. */
+  rockBandConvertsReligion?: boolean;
 }
 
 export interface PolicyDef {
@@ -1009,6 +1033,12 @@ export interface CivDef {
   uniqueImprovement?: string;
   startBias?: Terrain[];
   startBiasHills?: boolean;
+  /** Terrain-specific Hills preferences, used when the source lists only certain Hill types. */
+  startBiasHillTerrains?: Terrain[];
+  /** Lower-priority terrain preferences from source Tier 3 start biases. */
+  startBiasTier3Terrains?: Terrain[];
+  /** Lower-priority Hills preferences from source Tier 3 start biases. */
+  startBiasTier3HillTerrains?: Terrain[];
   startBiasRivers?: boolean;
   startBiasMountains?: boolean;
   /** Specific resources with a lower-priority start preference. */
@@ -1355,6 +1385,14 @@ export interface Unit {
   promotionRewards?: string[];
   /** Moksha Patron Saint bonus reserved for this Warrior Monk's first promotion. */
   patronSaintPromotionPending?: boolean;
+  /** Khmer Missionary produced in a Prasat city creates a Relic if killed in theological combat. */
+  relicOnTheologicalDeath?: boolean;
+  /** Cumulative album sales used to scale Rock Band concert Tourism. */
+  rockBandAlbumSales?: number;
+  /** Current random three-promotion offer for the Rock Band's next promotion. */
+  rockBandPromotionOffers?: string[];
+  /** Tile keys where this Rock Band has already performed. */
+  rockBandConcertTiles?: string[];
   charges?: number;
   religion?: number;
   tradeRouteId?: number;
@@ -1422,6 +1460,21 @@ export interface AllianceAgreement {
 }
 
 export type AllianceType = 'research' | 'cultural' | 'military' | 'religious' | 'economic';
+
+export type NobelCompetitionType = 'nobelPeacePrize' | 'nobelPrizeInPhysics' | 'nobelPrizeInLiterature';
+
+export interface ActiveNobelCompetition {
+  type: NobelCompetitionType;
+  startedTurn: number;
+  endsTurn: number;
+  /** Competition points earned while active, keyed by civilization id. */
+  scores: Record<number, number>;
+}
+
+export interface WorldCongressNobelProposal {
+  type: NobelCompetitionType;
+  votes: Record<number, { approve: boolean; favor: number }>;
+}
 
 export type CityStateQuestType = 'clearBarbarianCamp' | 'sendTradeRoute' | 'triggerTechBoost' | 'triggerCivicBoost' | 'trainUnit' | 'constructDistrict' | 'recruitGreatPerson' | 'convertCityStateReligion';
 
@@ -1542,6 +1595,10 @@ export interface Civ {
   anarchyTurnsRemaining?: number;
   /** Civics-tree unlocks grant one free Government/policy configuration change. */
   freePolicyChangeAvailable?: boolean;
+  /** Turn on which the current policy configuration was unlocked for editing. */
+  policyReconfigurationTurn?: number;
+  /** Turn of the last Civic completion or paid policy reconfiguration. */
+  policyChangeCostAnchorTurn?: number;
   policies: string[];
   pantheon: string | null;
   religion: number | null;
@@ -1560,6 +1617,17 @@ export interface Civ {
   comandanteGeneralsGranted?: string[];
   /** Era-granted Comandantes waiting for available military-unit spawn tiles. */
   pendingComandanteGeneralIds?: string[];
+  /** Free unit rewards waiting for a legal map spawn tile. */
+  pendingFreeUnitGrants?: {
+    unitType: string;
+    cityId?: number;
+    trainedInCity?: boolean;
+    noResourceMaintenance?: boolean;
+    religion?: number;
+    combatStrengthBonus?: number;
+  }[];
+  /** Nobel Peace Prize Great People waiting for a legal activation tile or offer. */
+  pendingNobelGreatPeople?: { class: GreatPersonClass; count: number }[];
   /** Spies are strategic agents assigned to cities, not map units. */
   spies?: Spy[];
   /** Gain Sources bonuses, keyed by the foreign city where the operation succeeded. */
@@ -1670,6 +1738,12 @@ export interface GameState {
   victoryTypes: SelectableVictoryType[];
   /** Persisted shared offer for each Great Person class. */
   greatPeopleOffers?: Partial<Record<GreatPersonClass, string>>;
+  /** Active Swedish Nobel Prize Scored Competition, once World Congress support is enabled. */
+  activeNobelCompetition?: ActiveNobelCompetition;
+  /** Turn of the next scheduled World Congress session (Gathering Storm). */
+  worldCongressNextSessionTurn?: number;
+  /** Swedish Nobel competition awaiting the Congress vote. */
+  worldCongressNobelProposal?: WorldCongressNobelProposal;
   defeated: boolean;
   defeatReason?: 'elimination' | 'time';
   worldEra: Era;

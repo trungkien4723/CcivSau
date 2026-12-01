@@ -1,3 +1,4 @@
+import { hasActivePolicy } from './government';
 import type { City, Civ, Domain, GameState, Tile, Unit, UnitDef } from './types';
 import { isWaterTerrain, roadTierMovementCost, tileKey } from './types';
 import { HEX_DIRS, hexDistance, hexLines, hexSpiral } from './hex';
@@ -409,7 +410,7 @@ function canCrossForeignTerritory(state: GameState, unit: Unit, ownerId: number)
     const envoyCount = effectiveEnvoyCount(state, visitor.id, ownerId);
     const isSuzerain = envoyCount >= 3 && state.civs.every((other) =>
       other.isCityState || !other.alive || other.id === visitor.id || effectiveEnvoyCount(state, other.id, ownerId) < envoyCount);
-    if (isSuzerain || visitor.policies.includes('gunboatDiplomacy')) return true;
+    if (isSuzerain || hasActivePolicy(visitor, 'gunboatDiplomacy')) return true;
   }
   // Borders close when their owner adopts Early Empire. Before that civic,
   // civilizations have not established closed borders yet.
@@ -496,6 +497,9 @@ export function tileMovementCost(
   if (hexDistance(from.q, from.r, to.q, to.r) !== 1 && !usesQhapaqNanPortal(state, from, to)) return 999;
   const def = UNIT_BY_ID[unit.type];
   if (!def) return 999;
+  // Qhapaq Ñan connects land movement across a mountain range; it must not
+  // create an artificial sea lane between coastal tiles beside two portals.
+  if (def.domain !== 'land' && usesQhapaqNanPortal(state, from, to)) return 999;
   const enemyCityTarget = opts.allowEnemyCity && state.cities.some((city) => city.q === to.q && city.r === to.r && city.owner !== unit.owner);
   const targetDistrict = to.district && (DISTRICT_BY_ID[to.district.type]?.replaces ?? to.district.type);
   const enemyDefensibleDistrictTarget = opts.allowEnemyDefensibleDistrict && to.owner !== unit.owner &&
@@ -823,7 +827,7 @@ export function computeVisibility(state: GameState, civId: number): void {
             });
             triggerBoost(state, civId, 'naturalWonder');
             if (scoutingUnit && UNIT_BY_ID[scoutingUnit.type]?.class === 'scout') {
-              addUnitExperience(scoutingUnit, civ.policies.includes('survey') ? 20 : 10, state.gameSpeed);
+              addUnitExperience(scoutingUnit, hasActivePolicy(civ, 'survey') ? 20 : 10, state.gameSpeed);
             }
           }
           const kandy = state.civs.find((candidate) => candidate.isCityState && candidate.civ === 'kandy' && candidate.alive);

@@ -12,7 +12,7 @@ import {
   openReligionPanel, openResearchPanel, openSavePanel,
 } from './panels';
 import {
-  activateGreatPersonAction, activateGreatWorkAction, airPillageAction, attackCityAction, attackDefensibleDistrictAction, attackUnitAction, buildImprovementAction, buildMilitaryRoadAction, canLiberateCityAction, canRazeCityAction, condemnHereticAction, convertAdjacentBarbariansAction, disbandAction, endTurnAction, formMilitaryFormationAction, formMovementEscortAction, releaseMovementEscortAction, liberateCityAction, razeCityAction, retireGreatGeneralAction, retireGreatGeneralForPromotionAction, retireGreatGeneralForCombatStrengthAction, retireGreatAdmiralAction, retireGreatAdmiralForPromotionAction, retireGreatAdmiralToCityStateAction, evangelizeBeliefAction, foundReligionWithProphetAction, harvestFeatureAction, harvestResourceAction, healReligiousUnitsAction, launchInquisitionAction, plantWoodsAction, pillageImprovementAction, removeHeresyAction, repairImprovementAction, royalSocietyAction, rushDistrictAction, rushEngineeringDistrictAction, rushWonderAction, theologicalCombatAction, upgradeUnitAction, excavateAntiquitySiteAction,
+  activateGreatPersonAction, activateGreatWorkAction, airPillageAction, attackCityAction, attackDefensibleDistrictAction, attackUnitAction, buildImprovementAction, buildMilitaryRoadAction, canLiberateCityAction, canRazeCityAction, condemnHereticAction, convertAdjacentBarbariansAction, disbandAction, endTurnAction, formMilitaryFormationAction, formMovementEscortAction, releaseMovementEscortAction, liberateCityAction, razeCityAction, retireGreatGeneralAction, retireGreatGeneralForPromotionAction, retireGreatGeneralForCombatStrengthAction, retireGreatAdmiralAction, retireGreatAdmiralForPromotionAction, retireGreatAdmiralToCityStateAction, evangelizeBeliefAction, foundReligionWithProphetAction, harvestFeatureAction, harvestResourceAction, healReligiousUnitsAction, launchInquisitionAction, plantWoodsAction, pillageImprovementAction, removeHeresyAction, repairImprovementAction, royalSocietyAction, rockBandConcertAction, rushDistrictAction, rushEngineeringDistrictAction, rushWonderAction, theologicalCombatAction, upgradeUnitAction, excavateAntiquitySiteAction,
   establishTradeRouteAction, fortifyAction, foundCityAction, moveUnitAction, paradropUnitAction, promoteAction, rebaseAircraftAction, patrolAircraftAction,
   cityBombardAction, encampmentBombardAction, oppidumBombardAction, declareWarAction, purchaseCityTileAction,
   greetAction, openBordersAction, tradeAgreementAction,
@@ -1160,9 +1160,10 @@ export class GameApp {
     const needs = this.turnBlockers();
     const movableUnits = this.movableUnits();
     const hasMovable = movableUnits.length > 0;
-    const nextLabel = needs.dedication ? '✨ Choose Dedication' : needs.research ? '🔬 Choose Research' : needs.civic ? '🎭 Choose Civic' : needs.production ? '🏛️ Choose Production' : needs.policies ? '🃏 Fill Policies' : hasMovable ? `➡️ Select Unit (${movableUnits.length})` : 'Next Turn  ›';
+    const nextLabel = needs.congress ? '🏛️ Vote in Congress' : needs.dedication ? '✨ Choose Dedication' : needs.research ? '🔬 Choose Research' : needs.civic ? '🎭 Choose Civic' : needs.production ? '🏛️ Choose Production' : needs.policies ? '🃏 Fill Policies' : hasMovable ? `➡️ Select Unit (${movableUnits.length})` : 'Next Turn  ›';
     const nextAction = () => {
-      if (needs.dedication) this.openDedicationPicker();
+      if (needs.congress) openDiplomacyPanel(this);
+      else if (needs.dedication) this.openDedicationPicker();
       else if (needs.research) this.openPanel('research');
       else if (needs.civic) this.openPanel('civics');
       else if (needs.production) {
@@ -1183,21 +1184,22 @@ export class GameApp {
         el('div', { className: 'turn-num', text: String(state.turn) }),
         el('div', { className: 'turn-label', text: `/${state.turnLimit}` }),
       ),
-      button(nextLabel, `btn ${needs.dedication || needs.research || needs.civic || needs.production || needs.policies ? 'btn-gold' : 'btn-primary'} next-turn`, nextAction, { disabled: this.busy, title: needs.policies ? 'Fill all Government policy slots before ending the turn' : needs.dedication ? 'Choose this Era’s Dedication' : 'End turn (Space)' }),
-      hasMovable && !needs.dedication ? button('End Turn', 'btn btn-ghost end-turn-alt', () => this.endTurn(), { disabled: this.busy || needs.policies, title: needs.policies ? 'Fill all Government policy slots first' : 'End turn now' }) : null,
+      button(nextLabel, `btn ${needs.congress || needs.dedication || needs.research || needs.civic || needs.production || needs.policies ? 'btn-gold' : 'btn-primary'} next-turn`, nextAction, { disabled: this.busy, title: needs.congress ? 'Cast the required World Congress vote' : needs.policies ? 'Fill all Government policy slots before ending the turn' : needs.dedication ? 'Choose this Era’s Dedication' : 'End turn (Space)' }),
+      hasMovable && !needs.dedication && !needs.congress ? button('End Turn', 'btn btn-ghost end-turn-alt', () => this.endTurn(), { disabled: this.busy || needs.policies, title: needs.policies ? 'Fill all Government policy slots first' : 'End turn now' }) : null,
     );
     this.topbarStatus.append(left, yields, right);
     void diff;
   }
 
-  private turnBlockers(): { dedication: boolean; research: boolean; civic: boolean; production: boolean; policies: boolean } {
+  private turnBlockers(): { congress: boolean; dedication: boolean; research: boolean; civic: boolean; production: boolean; policies: boolean } {
     const civ = this.human;
+    const congress = !!this.state.worldCongressNobelProposal && !this.state.worldCongressNobelProposal.votes[civ.id];
     const dedication = gameHasExpansion(this.state, 'riseAndFall') && !!civ.dedicationPending;
     const research = !civ.researching && availableTechs(this.state, civ).length > 0;
     const civic = !civ.civic && availableCivics(this.state, civ).length > 0;
     const production = this.state.cities.some((c) => c.owner === civ.id && c.production.length === 0);
     const policies = !!policySlotsBlocker(this.state, civ);
-    return { dedication, research, civic, production, policies };
+    return { congress, dedication, research, civic, production, policies };
   }
 
   private openDedicationPicker(): void {
@@ -2032,7 +2034,7 @@ export class GameApp {
         this.updateOverlays();
         this.refresh();
       }, { disabled: !canRetire, title: canRetire
-        ? 'Enemy military units within 2 tiles lose 30 HP.'
+        ? 'Opposing units within 2 tiles lose 30 HP.'
         : 'No enemy units are within 2 tiles, or this Comandante has no movement or charge remaining.' }));
     }
     if (unit.type === 'greatGeneral' && GREAT_PERSON_BY_ID[unit.greatPersonId ?? '']?.retireStrongestAvailableUnit) {
@@ -2121,6 +2123,15 @@ export class GameApp {
         this.updateOverlays();
         this.refresh();
       }, { disabled: !view.canActivateGreatWork, title: view.canActivateGreatWork ? `Use one charge to create a Great Work of ${label}.` : `Move this Great Person onto a building or Wonder with a compatible, empty ${label} slot.` }));
+    }
+    if (unit.type === 'rockBand') {
+      actions.append(button('🎸 Perform Rock Concert', 'btn btn-sm btn-primary', () => {
+        const result = rockBandConcertAction(this.state, unit.id);
+        if (!result.ok) toast(result.reason ?? 'Cannot perform here.', 'bad');
+        if (!this.state.units.some((candidate) => candidate.id === unit.id)) this.selectedUnitId = null;
+        this.updateOverlays();
+        this.refresh();
+      }, { disabled: !view.canPerformRockBandConcert, title: view.canPerformRockBandConcert ? 'Perform here to add Tourism pressure against this civilization.' : 'Requires movement and an unused foreign Wonder or concert-building venue.' }));
     }
     if (unit.type === 'apostle' && view.canEvangelizeBelief) {
       actions.append(button('✨ Evangelize Belief', 'btn btn-sm', () => this.openEvangelizePicker(unit.id)));
@@ -2915,6 +2926,7 @@ export class GameApp {
 
   endTurn(): void {
     if (this.busy || this.state.winner || this.state.defeated) return;
+    if (this.state.worldCongressNobelProposal && !this.state.worldCongressNobelProposal.votes[this.human.id]) { openDiplomacyPanel(this); return; }
     if (gameHasExpansion(this.state, 'riseAndFall') && this.human.dedicationPending) { this.openDedicationPicker(); return; }
     const policyBlocker = policySlotsBlocker(this.state, this.human);
     if (policyBlocker) { toast(policyBlocker, 'bad'); openGovernmentPanel(this); return; }

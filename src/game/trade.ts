@@ -1,3 +1,4 @@
+import { hasActiveGovernment, hasGovernmentEffect, hasActivePolicy } from './government';
 import type { City, Civ, GameState, Tile, TradeRoute, Unit } from './types';
 import { addYields, advanceRoadTier, emptyYields, roadTierForEra, roadTierIndex } from './types';
 import { civMods, hasSuzerainBonus } from './mods';
@@ -12,10 +13,9 @@ import { DISTRICT_BY_ID } from './data/districts';
 import { BUILDING_BY_ID } from './data/buildings';
 import { WONDER_BY_ID } from './data/wonders';
 import { RESOURCE_BY_ID } from './data/terrain';
-import { cityBuildingIsPillaged, cityBuildings } from './yields';
+import { cityBuildingIsPillaged, cityBuildings, isSpecialtyDistrict } from './yields';
 import { progressCityStateQuests } from './cityStateQuests';
 import { activeAllianceAgreements, hasActiveAlliance } from './alliances';
-import { hasActiveGovernment, hasGovernmentEffect } from './government';
 import { domesticTourists, visitingTouristsFrom } from './victory';
 import { goldenAgeDedicationApplies, normalAgeDedicationApplies } from './dedications';
 import { addEraScore } from './moments';
@@ -332,11 +332,11 @@ export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: 
       if (type === 'religious') y.faith += 2;
       if (type === 'economic') y.gold += 6;
     }
-    if (civ.policies.includes('tradeConfederation')) {
+    if (hasActivePolicy(civ, 'tradeConfederation')) {
       y.science += 1;
       y.culture += 1;
     }
-    if (civ.policies.includes('marketEconomy')) {
+    if (hasActivePolicy(civ, 'marketEconomy')) {
       y.science += 2;
       y.culture += 2;
       y.gold += state.tiles.filter((tile) => tile.cityId === toCity.id && tile.owner === toCity.owner &&
@@ -347,7 +347,7 @@ export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: 
     const destinationOwner = getCiv(state, toCity.owner);
     if (destinationOwner && !destinationOwner.isCityState && destinationOwner.alive &&
       visitingTouristsFrom(state, civ, destinationOwner) > domesticTourists(destinationOwner)) y.gold += 4;
-    if (destinationOwner?.isCityState && civ.policies.includes('raj')) y.gold += 2;
+    if (destinationOwner?.isCityState && hasActivePolicy(civ, 'raj')) y.gold += 2;
     if (destinationOwner?.civ === 'egypt' && !destinationOwner.leaderVariantId) y.food += 2;
     const alliedDestination = destinationOwner && hasActiveAlliance(civ.diplomacy[destinationOwner.id]);
     const suzerainedCityStateDestination = destinationOwner?.isCityState && getSuzerain(state, destinationOwner.id) === civ.id;
@@ -355,7 +355,7 @@ export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: 
       y.food += 4;
       y.production += 4;
     }
-    if (civ.policies.includes('wisselbanken') && (alliedDestination || suzerainedCityStateDestination)) {
+    if (hasActivePolicy(civ, 'wisselbanken') && (alliedDestination || suzerainedCityStateDestination)) {
       y.food += 2;
       y.production += 2;
     }
@@ -376,13 +376,13 @@ export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: 
     y.faith += 2 * multiplier;
     y.production += multiplier;
   }
-  if (domestic && civ.policies.includes('collectivization')) y.food += 4;
-  if (domestic && civ.policies.includes('isolationism')) {
+  if (domestic && hasActivePolicy(civ, 'collectivization')) y.food += 4;
+  if (domestic && hasActivePolicy(civ, 'isolationism')) {
     y.food += 2;
     y.production += 2;
   }
   if (domestic && hasGovernorPromotion(state, toCity.id, 'magnus', 'surplusLogistics')) y.food += 2;
-  if (civ.policies.includes('ecommerce')) {
+  if (hasActivePolicy(civ, 'ecommerce')) {
     y.gold += 5;
     y.production += 2;
   }
@@ -408,6 +408,13 @@ export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: 
   if (domestic) {
     y.food += countDistricts('campus', 'holySite', 'theaterSquare', 'entertainmentComplex', 'governmentPlaza', 'diplomaticQuarter', 'waterPark');
     y.production += countDistricts('commercialHub', 'harbor', 'industrialZone', 'encampment', 'governmentPlaza', 'diplomaticQuarter');
+    if (civ.leaderVariantId === 'tokugawa') {
+      const specialtyDistricts = state.tiles.filter((tile) => tile.cityId === toCity.id && tile.district?.complete &&
+        !tile.district.pillaged && isSpecialtyDistrict(tile.district.type)).length;
+      y.culture += specialtyDistricts;
+      y.science += specialtyDistricts;
+      y.gold += specialtyDistricts * 2;
+    }
   } else {
     if (districts.has('governmentPlaza')) y.gold += 2;
     if (districts.has('campus')) y.science += 1;
@@ -480,6 +487,9 @@ export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: 
   if (routeYieldPct !== 0) {
     const multiplier = Math.max(0, 1 + routeYieldPct / 100);
     for (const key of Object.keys(y) as Array<keyof typeof y>) y[key] *= multiplier;
+  }
+  if (!domestic && civ.leaderVariantId === 'tokugawa') {
+    for (const key of Object.keys(y) as Array<keyof typeof y>) y[key] *= 0.75;
   }
   if (civ.civ === 'portugal' && !domestic) {
     for (const key of Object.keys(y) as Array<keyof typeof y>) y[key] *= 1.5;

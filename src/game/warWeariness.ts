@@ -1,3 +1,4 @@
+import { hasActivePolicy } from './government';
 import type { City, Civ, GameState } from './types';
 import { ERAS } from './types';
 import { getCiv, getTile } from './map';
@@ -107,7 +108,7 @@ export function recordWarWearinessCombat(
     const casualtyMultiplier = died ? 3 : 0;
     const leaderMultiplier = isGandhi(opponent) ? 2 : 1;
     const reductionPct = Math.min(100, civMods(state, civ).warWearinessReductionPct ?? 0);
-    const immuneToHomeCombatWeariness = ownTerritory && civ.policies.includes('defenseOfMotherland');
+    const immuneToHomeCombatWeariness = ownTerritory && hasActivePolicy(civ, 'defenseOfMotherland');
     const points = immuneToHomeCombatWeariness ? 0
       : Math.round(eraBase(civ) * (locationMultiplier + casualtyMultiplier) * leaderMultiplier * base * (1 - reductionPct / 100));
     if (!civ.warWearinessPointsByOpponent) {

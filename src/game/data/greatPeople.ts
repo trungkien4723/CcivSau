@@ -796,7 +796,7 @@ export const COMANDANTE_GENERALS: GreatPersonDef[] = COMANDANTE_GENERAL_NAMES.ma
                 : id === 'marianoMontilla'
                   ? '+4 Combat Strength versus District Defenses for nearby units.'
                   : id === 'joseFelixRibas'
-                    ? 'Enemy units within 2 tiles lose 30 HP.'
+                    ? 'Opposing units within 2 tiles lose 30 HP.'
                     : id === 'antonioJoseDeSucre'
                       ? 'Creates the strongest unit you can build with one free promotion; in Gathering Storm it has no resource maintenance.'
     : 'Grants +5 Combat Strength to friendly land military units within 2 tiles; unique retirement ability pending.',
@@ -817,7 +817,7 @@ export const COMANDANTE_GENERALS: GreatPersonDef[] = COMANDANTE_GENERAL_NAMES.ma
                 : id === 'marianoMontilla'
                   ? 'Retire to permanently grant nearby friendly units +4 Combat Strength when attacking District Defenses.'
                   : id === 'joseFelixRibas'
-                    ? 'Retire to deal 30 damage to enemy units within 2 tiles.'
+                    ? 'Retire to deal 30 damage to opposing units within 2 tiles.'
                     : id === 'antonioJoseDeSucre'
                       ? 'Retire to create the strongest currently buildable unit with one free promotion; no resource maintenance in Gathering Storm.'
     : 'Gran Colombian Comandante General. Its unique retirement ability is still being implemented.',

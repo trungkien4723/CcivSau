@@ -24,6 +24,12 @@ export interface MapGenOptions {
   startBiases?: Terrain[][];
   /** Whether each major civilization has a Hills start bias, in start order. */
   startBiasHills?: boolean[];
+  /** Terrain-specific Hill preferences, in start order. */
+  startBiasHillTerrains?: Terrain[][];
+  /** Lower-priority terrain biases, in start order. */
+  startBiasTier3Terrains?: Terrain[][];
+  /** Lower-priority terrain-specific Hill biases, in start order. */
+  startBiasTier3HillTerrains?: Terrain[][];
   /** Whether each major civilization has a River start bias, in start order. */
   startBiasRivers?: boolean[];
   /** Whether each major civilization has a Mountain start bias, in start order. */
@@ -53,8 +59,8 @@ function isWaterT(t: Terrain): boolean {
   return t === 'coast' || t === 'ocean' || t === 'lake';
 }
 
-function startBiasScore(tile: Tile, biases: Terrain[], hillsBias: boolean, riversBias: boolean, mountainsBias: boolean, resourceBiases: string[], featureBiases: Feature[], map: Map<string, Tile>): number {
-  if (!biases.length && !hillsBias && !riversBias && !mountainsBias && !resourceBiases.length && !featureBiases.length) return 0;
+function startBiasScore(tile: Tile, biases: Terrain[], hillsBias: boolean, hillTerrains: Terrain[], tier3Terrains: Terrain[], tier3HillTerrains: Terrain[], riversBias: boolean, mountainsBias: boolean, resourceBiases: string[], featureBiases: Feature[], map: Map<string, Tile>): number {
+  if (!biases.length && !hillsBias && !hillTerrains.length && !tier3Terrains.length && !tier3HillTerrains.length && !riversBias && !mountainsBias && !resourceBiases.length && !featureBiases.length) return 0;
   const nearby: { tile: Tile; distance: number }[] = [{ tile, distance: 0 }];
   for (const first of neighborsOf(map, tile)) {
     nearby.push({ tile: first, distance: 1 });
@@ -74,6 +80,24 @@ function startBiasScore(tile: Tile, biases: Terrain[], hillsBias: boolean, river
     if (distance === 0) score += 12;
     else if (distance === 1) score += 8;
     else if (distance === 2) score += 3;
+  }
+  for (const terrain of hillTerrains) {
+    const distance = Math.min(...nearby.filter((entry) => entry.tile.hills && entry.tile.terrain === terrain).map((entry) => entry.distance), Infinity);
+    if (distance === 0) score += 12;
+    else if (distance === 1) score += 8;
+    else if (distance === 2) score += 3;
+  }
+  // The game exposes ordered start-bias tiers, but not their exact scoring
+  // curve. Keep Tier 3 materially below the primary and secondary heuristics.
+  for (const terrain of tier3Terrains) {
+    const distance = Math.min(...nearby.filter((entry) => entry.tile.terrain === terrain).map((entry) => entry.distance), Infinity);
+    if (distance === 0) score += 2;
+    else if (distance === 1) score += 1;
+  }
+  for (const terrain of tier3HillTerrains) {
+    const distance = Math.min(...nearby.filter((entry) => entry.tile.hills && entry.tile.terrain === terrain).map((entry) => entry.distance), Infinity);
+    if (distance === 0) score += 2;
+    else if (distance === 1) score += 1;
   }
   if (riversBias) {
     const distance = Math.min(...nearby.filter((entry) => entry.tile.river || (entry.tile.riverEdges ?? 0) !== 0).map((entry) => entry.distance), Infinity);
@@ -477,6 +501,9 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
   while (starts.length < startCount) {
     const biases = opts.startBiases?.[starts.length] ?? [];
     const hillsBias = opts.startBiasHills?.[starts.length] ?? false;
+    const hillTerrainBiases = opts.startBiasHillTerrains?.[starts.length] ?? [];
+    const tier3TerrainBiases = opts.startBiasTier3Terrains?.[starts.length] ?? [];
+    const tier3HillTerrainBiases = opts.startBiasTier3HillTerrains?.[starts.length] ?? [];
     const riversBias = opts.startBiasRivers?.[starts.length] ?? false;
     const mountainsBias = opts.startBiasMountains?.[starts.length] ?? false;
     const resourceBiases = opts.startBiasResources?.[starts.length] ?? [];
@@ -488,7 +515,7 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
         if (starts.some((start) => mapDistance(start, { q, r }) < minDist)) return [];
         const tile = map.get(key);
         if (!tile) return [];
-        return [{ q, r, score: baseScore + startBiasScore(tile, biases, hillsBias, riversBias, mountainsBias, resourceBiases, featureBiases, map) }];
+        return [{ q, r, score: baseScore + startBiasScore(tile, biases, hillsBias, hillTerrainBiases, tier3TerrainBiases, tier3HillTerrainBiases, riversBias, mountainsBias, resourceBiases, featureBiases, map) }];
       });
       candidates.sort((a, b) => b.score - a.score);
       if (candidates.length) selected = { q: candidates[0].q, r: candidates[0].r };

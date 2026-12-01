@@ -1,3 +1,4 @@
+import { baseGovernmentLegacyPct, hasActivePolicy, hasActiveGovernment, hasGovernmentEffect } from './government';
 import type { AllianceType, Civ, Diplomacy, GameState } from './types';
 import { activeAllianceAgreements, allianceAgreement, allianceAgreements, clearAllianceAgreements, hasActiveAlliance, setAllianceAgreement } from './alliances';
 import { eraIndex } from './types';
@@ -13,15 +14,14 @@ import { grantAllianceTechBoost, triggerBoost } from './boosts';
 import { UNIT_BY_ID } from './data/units';
 import { BUILDING_BY_ID } from './data/buildings';
 import { expandCityStateBordersForEnvoys } from './borders';
-import { baseGovernmentLegacyPct } from './government';
 import { gameHasExpansion } from './ruleset';
 import { effectiveEnvoyCount, envoyAssignmentMultiplier } from './governors';
 import { hasIbrahimForeignCapitalPromotion } from './governors';
 import { assignCityStateQuest, cancelCityStateQuest, refreshCityStateQuests } from './cityStateQuests';
 import { reduceWarWearinessForPeace } from './warWeariness';
 import { hasAgeDedication } from './dedications';
-import { hasActiveGovernment, hasGovernmentEffect } from './government';
 import { processLuxuryResourceDeals } from './luxuryDeals';
+import { religionById } from './religion';
 
 export function emptyDiplomacy(): Diplomacy {
   return {
@@ -637,7 +637,7 @@ export function meetVisibleCivs(state: GameState, civ: Civ): number[] {
   return met;
 }
 
-export type WarDeclarationType = 'surprise' | 'formal' | 'protectorate' | 'goldenAge' | 'liberation' | 'territorialExpansion';
+export type WarDeclarationType = 'surprise' | 'formal' | 'holy' | 'protectorate' | 'goldenAge' | 'liberation' | 'territorialExpansion';
 
 /** Scotland's Bannockburn grants an early Liberation War against a conqueror
  * of a friend or ally. The standard Casus Belli remains unlocked at Diplomatic
@@ -669,7 +669,27 @@ export function canDeclareLiberationWar(state: GameState, civId: number, targetI
   return { ok: true };
 }
 
-/** Chandragupta gets the Territorial Expansion Casus Belli at Military Training. */
+/** Holy War is available at Diplomatic Service against the founder of a Religion that converted one of your cities. */
+export function canDeclareHolyWar(state: GameState, civId: number, targetId: number): { ok: boolean; reason?: string } {
+  const basic = canDeclareWar(state, civId, targetId, 'formal');
+  if (!basic.ok) return basic;
+  const civ = getCiv(state, civId);
+  const target = getCiv(state, targetId);
+  if (!civ || !target || civ.isCityState || target.isCityState) {
+    return { ok: false, reason: 'Holy War requires two major civilizations.' };
+  }
+  if (!hasCivic(civ, 'diplomaticService')) {
+    return { ok: false, reason: 'Holy War requires Diplomatic Service.' };
+  }
+  const convertedCity = state.cities.some((city) => city.owner === civId && city.religion !== null &&
+    religionById(state, city.religion)?.founder === targetId);
+  if (!convertedCity) {
+    return { ok: false, reason: 'Holy War requires this civilization’s Religion to have converted one of your cities.' };
+  }
+  return canDeclareFormalWar(state, civId, targetId);
+}
+
+/** Territorial Expansion is unlocked at Mobilization, or early for Chandragupta at Military Training. */
 export function canDeclareTerritorialExpansionWar(state: GameState, civId: number, targetId: number): { ok: boolean; reason?: string } {
   const basic = canDeclareWar(state, civId, targetId, 'formal');
   if (!basic.ok) return basic;
@@ -678,11 +698,12 @@ export function canDeclareTerritorialExpansionWar(state: GameState, civId: numbe
   if (!civ || !target || civ.isCityState || target.isCityState) {
     return { ok: false, reason: 'Territorial Expansion War requires two major civilizations.' };
   }
-  if (civ.civ !== 'india' || civ.leaderVariantId !== 'chandragupta') {
-    return { ok: false, reason: 'Only Chandragupta can use this early Casus Belli.' };
-  }
-  if (!hasCivic(civ, 'militaryTrainingCivic')) {
-    return { ok: false, reason: 'Arthashastra requires Military Training.' };
+  const chandragupta = civ.civ === 'india' && civ.leaderVariantId === 'chandragupta';
+  const requiredCivic = chandragupta ? 'militaryTrainingCivic' : 'mobilization';
+  if (!hasCivic(civ, requiredCivic)) {
+    return { ok: false, reason: chandragupta
+      ? 'Arthashastra requires Military Training.'
+      : 'War of Territorial Expansion requires Mobilization.' };
   }
   const ourCities = state.cities.filter((city) => city.owner === civId);
   const targetCities = state.cities.filter((city) => city.owner === targetId);
@@ -753,6 +774,7 @@ export function declareWar(state: GameState, attackerId: number, defenderId: num
   const defender = getCiv(state, defenderId);
   if (!attacker || !defender || !attacker.alive || !defender.alive) return false;
   if (type === 'formal' && !canDeclareFormalWar(state, attackerId, defenderId).ok) return false;
+  if (type === 'holy' && !canDeclareHolyWar(state, attackerId, defenderId).ok) return false;
   if (type === 'goldenAge' && !canDeclareGoldenAgeWar(state, attackerId, defenderId).ok) return false;
   if (type === 'protectorate' && !canDeclareProtectorateWar(state, attackerId, defenderId).ok) return false;
   if (type === 'liberation' && !canDeclareLiberationWar(state, attackerId, defenderId).ok) return false;
@@ -833,6 +855,7 @@ export function declareWar(state: GameState, attackerId: number, defenderId: num
     const cyrusTreatsSurpriseAsFormal = type === 'surprise' && attacker.civ === 'persia' && attacker.leader === 'Cyrus';
     adjustGrievances(state, defenderId, attackerId,
       type === 'formal' || cyrusTreatsSurpriseAsFormal ? 100
+        : type === 'holy' ? 50
         : type === 'territorialExpansion' ? 75
         : type === 'goldenAge' ? 25
           : type === 'protectorate' || type === 'liberation' ? 0 : 150, true);
@@ -1004,10 +1027,10 @@ export function previewEnvoyAssignment(state: GameState, civId: number, cityStat
     return { ok: false, reason: 'You cannot send Envoys to a City-State you directly declared war on.' };
   }
   const previouslySent = civ.envoysSent[cityStateId] ?? 0;
-  const diplomaticLeagueBonus = previouslySent === 0 && civ.policies.includes('diplomaticLeague') ? 1 : 0;
+  const diplomaticLeagueBonus = previouslySent === 0 && hasActivePolicy(civ, 'diplomaticLeague') ? 1 : 0;
   const suzerainId = getSuzerain(state, cityStateId);
   const suzerain = suzerainId === null ? undefined : getCiv(state, suzerainId);
-  const containmentBonus = suzerain && suzerain.government !== civ.government && civ.policies.includes('containment') ? count : 0;
+  const containmentBonus = suzerain && suzerain.government !== civ.government && hasActivePolicy(civ, 'containment') ? count : 0;
   const city = state.cities.find((candidate) => candidate.owner === cityStateId);
   const envoyMultiplier = envoyAssignmentMultiplier(state, civId, cityStateId);
   const majorityReligion = civ.civ === 'georgia' ? civilizationMajorityReligion(state, civ.id) : null;
@@ -1153,7 +1176,7 @@ export function processDiplomacy(state: GameState): void {
       const occupationModifier = occupiedCities.some((city) => city.originalCapital) ? 3 : occupiedCities.length ? 1 : 0;
       const grievanceTransgressorId = balance > 0 ? otherId : civ.id;
       const ibrahimCapouAghaBonus = hasIbrahimForeignCapitalPromotion(state, grievanceTransgressorId, victimId, 'capouAgha') ? 1 : 0;
-      const cyberWarfareBlocksDecay = getCiv(state, grievanceTransgressorId)?.policies.includes('cyberWarfare') ?? false;
+      const cyberWarfareBlocksDecay = hasActivePolicy(getCiv(state, grievanceTransgressorId), 'cyberWarfare');
       const decay = cyberWarfareBlocksDecay ? 0 :
         Math.max(0, grievanceDecay + (balance > 0 ? -occupationModifier : occupationModifier) + ibrahimCapouAghaBonus);
       const next = Math.sign(balance) * Math.max(0, Math.abs(balance) - decay);
@@ -1185,8 +1208,8 @@ export function processDiplomacy(state: GameState): void {
           if (civ.civ === 'egypt' && !civ.leaderVariantId) agreement.points += 0.25;
         }
         if (incoming) agreement.points += 0.25;
-        if (civ.policies.includes('wisselbanken')) agreement.points += 0.25;
-        if (other.policies.includes('wisselbanken')) agreement.points += 0.25;
+        if (hasActivePolicy(civ, 'wisselbanken')) agreement.points += 0.25;
+        if (hasActivePolicy(other, 'wisselbanken')) agreement.points += 0.25;
         if (hasGovernmentEffect(civ, 'democracy')) agreement.points += 0.25;
         if (hasGovernmentEffect(other, 'democracy')) agreement.points += 0.25;
         const sumerianCommonWar = (civ.civ === 'sumeria' || other.civ === 'sumeria') &&

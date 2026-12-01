@@ -17,6 +17,7 @@ import {
   canExcavateAntiquitySite, excavateAntiquitySite, rebaseAircraftUnit, patrolAircraftUnit,
 } from './units';
 import { activateGreatWorkUnit, canActivateGreatWorkUnit } from './greatWorks';
+import { canPerformRockBandConcert, performRockBandConcert } from './rockBands';
 import {
   availableCivics, availableTechs, civicPercent, researchPercent, startCivic, startResearch,
 } from './research';
@@ -27,10 +28,10 @@ import {
 } from './religion';
 import { activateGreatPersonUnit, canRecruit, recruitGreatPerson, availableGreatPeople, passGreatPerson, retireGreatGeneralForPromotion, retireGreatGeneralForCombatStrength, retireGreatAdmiralForPromotion, retireGreatAdmiralToCityState } from './greatPeople';
 import {
-  canDeclareFormalWar, canDeclareGoldenAgeWar, canDeclareLiberationWar, canDeclareProtectorateWar, canDeclareTerritorialExpansionWar, canDeclareWar, canMakePeace, declareFriendship, declareWar, denounce, formAlliance, giftGold, greetCiv, makePeace, syncSuzerainWars,
+  canDeclareFormalWar, canDeclareGoldenAgeWar, canDeclareHolyWar, canDeclareLiberationWar, canDeclareProtectorateWar, canDeclareTerritorialExpansionWar, canDeclareWar, canMakePeace, declareFriendship, declareWar, denounce, formAlliance, giftGold, greetCiv, makePeace, syncSuzerainWars,
   levyCityState, previewEnvoyAssignment, sendEnvoy, toggleOpenBorders, toggleTradeAgreement,
 } from './diplomacy';
-import { adoptGovernment, availableGovernments, policySlots, policySlotsBlocker, setPolicies, togglePolicy } from './politics';
+import { adoptGovernment, availableGovernments, policySlots, policySlotsBlocker, setPolicies, togglePolicy, unlockPolicyReconfiguration } from './politics';
 import { tradeRouteCapacity, tradeRouteTargets } from './trade';
 import { endTurn } from './turn';
 import { autosave } from './save';
@@ -45,6 +46,7 @@ import { formMilitaryFormation, retireGreatGeneralToFormation, retireGreatAdmira
 import { applyDedicationSelectionRewards } from './dedicationRewards';
 import { gameHasExpansion } from './ruleset';
 import { createLuxuryResourceDeal } from './luxuryDeals';
+import { castNobelCompetitionVote } from './swedenCompetitions';
 
 export interface ActionResult {
   ok: boolean;
@@ -354,6 +356,12 @@ export function activateGreatWorkAction(state: GameState, unitId: number): Actio
   return activateGreatWorkUnit(state, unit);
 }
 
+export function rockBandConcertAction(state: GameState, unitId: number): ActionResult {
+  const unit = ownUnit(state, unitId);
+  if (!unit) return { ok: false, reason: 'No such unit.' };
+  return performRockBandConcert(state, unit);
+}
+
 export function buildImprovementAction(state: GameState, unitId: number, improvementId: string, target?: { q: number; r: number }): ActionResult {
   const unit = ownUnit(state, unitId);
   if (!unit) return { ok: false, reason: 'No such unit.' };
@@ -430,6 +438,9 @@ export function establishTradeRouteAction(state: GameState, unitId: number, dest
 
 export function endTurnAction(state: GameState): ActionResult {
   const civ = humanCiv(state);
+  if (state.worldCongressNobelProposal && civ && !state.worldCongressNobelProposal.votes[civ.id]) {
+    return { ok: false, reason: 'Cast your World Congress vote before ending the turn.' };
+  }
   if (gameHasExpansion(state, 'riseAndFall') && civ?.dedicationPending) return { ok: false, reason: 'Choose an Age Dedication before ending the turn.' };
   if (civ) {
     const policyBlocker = policySlotsBlocker(state, civ);
@@ -438,6 +449,14 @@ export function endTurnAction(state: GameState): ActionResult {
   endTurn(state);
   autosave(state);
   return { ok: true };
+}
+
+export function castNobelCompetitionVoteAction(state: GameState, approve: boolean, favor: number): ActionResult {
+  const civ = humanCiv(state);
+  if (!civ) return { ok: false, reason: 'No civilization.' };
+  return castNobelCompetitionVote(state, civ, approve, favor)
+    ? { ok: true }
+    : { ok: false, reason: 'Invalid vote or Diplomatic Favor amount.' };
 }
 
 export function setResearchAction(state: GameState, techId: string): ActionResult {
@@ -612,6 +631,12 @@ export function togglePolicyAction(state: GameState, policyId: string): ActionRe
   return togglePolicy(state, civ, policyId);
 }
 
+export function unlockPolicyReconfigurationAction(state: GameState): ActionResult {
+  const civ = humanCiv(state);
+  if (!civ) return { ok: false, reason: 'No civilization.' };
+  return unlockPolicyReconfiguration(state, civ);
+}
+
 export function foundPantheonAction(state: GameState, beliefId: string): ActionResult {
   const civ = humanCiv(state);
   if (!civ) return { ok: false, reason: 'No civilization.' };
@@ -678,8 +703,9 @@ export function levyCityStateAction(state: GameState, cityStateId: number): Acti
   return result.ok ? { ok: true } : { ok: false, reason: result.reason ?? 'Cannot levy this City-State army.' };
 }
 
-export function declareWarAction(state: GameState, targetId: number, type: 'surprise' | 'formal' | 'protectorate' | 'goldenAge' | 'liberation' | 'territorialExpansion' = 'surprise'): ActionResult {
+export function declareWarAction(state: GameState, targetId: number, type: 'surprise' | 'formal' | 'holy' | 'protectorate' | 'goldenAge' | 'liberation' | 'territorialExpansion' = 'surprise'): ActionResult {
   const check = type === 'formal' ? canDeclareFormalWar(state, state.humanCiv, targetId)
+    : type === 'holy' ? canDeclareHolyWar(state, state.humanCiv, targetId)
     : type === 'goldenAge' ? canDeclareGoldenAgeWar(state, state.humanCiv, targetId)
       : type === 'liberation' ? canDeclareLiberationWar(state, state.humanCiv, targetId)
         : type === 'territorialExpansion' ? canDeclareTerritorialExpansionWar(state, state.humanCiv, targetId)
@@ -789,6 +815,7 @@ export interface ActionView {
   canRushEngineeringDistrict: boolean;
   canUseRoyalSociety: boolean;
   canActivateGreatWork: boolean;
+  canPerformRockBandConcert: boolean;
   canBuildRoad: boolean;
   canBuildRailroad: boolean;
   upgrades?: Array<{ targetId: string; targetName: string; goldCost: number; resourceCost: number; resourceName?: string; reason?: string }>;
@@ -797,7 +824,7 @@ export interface ActionView {
 export function unitActionView(state: GameState, unitId: number): ActionView {
   const unit = ownUnit(state, unitId);
   if (!unit) {
-    return { canFoundCity: false, improvements: [], attackTargets: [], attackCities: [], attackDistricts: [], promotions: [], canRepairImprovement: false, canHarvestFeature: false, canPlantWoods: false, canHarvestResource: false, canSpreadReligion: false, canConvertBarbarians: false, canEvangelizeBelief: false, canLaunchInquisition: false, canRemoveHeresy: false, canHealReligiousUnits: false, canFoundReligion: false, theologicalTargets: [], canEstablishRoute: false, canPillage: false, canCondemnHeretic: false, canRushDistrict: false, canRushWonder: false, canRushEngineeringDistrict: false, canUseRoyalSociety: false, canActivateGreatWork: false, canBuildRoad: false, canBuildRailroad: false };
+    return { canFoundCity: false, improvements: [], attackTargets: [], attackCities: [], attackDistricts: [], promotions: [], canRepairImprovement: false, canHarvestFeature: false, canPlantWoods: false, canHarvestResource: false, canSpreadReligion: false, canConvertBarbarians: false, canEvangelizeBelief: false, canLaunchInquisition: false, canRemoveHeresy: false, canHealReligiousUnits: false, canFoundReligion: false, theologicalTargets: [], canEstablishRoute: false, canPillage: false, canCondemnHeretic: false, canRushDistrict: false, canRushWonder: false, canRushEngineeringDistrict: false, canUseRoyalSociety: false, canActivateGreatWork: false, canPerformRockBandConcert: false, canBuildRoad: false, canBuildRailroad: false };
   }
   const tile = getTile(state, unit.q, unit.r);
   const check = canFoundCity(state, unit.owner, unit.q, unit.r);
@@ -831,6 +858,7 @@ export function unitActionView(state: GameState, unitId: number): ActionView {
     canRushEngineeringDistrict: canRushEngineeringDistrict(state, unit),
     canUseRoyalSociety: canUseRoyalSociety(state, unit),
     canActivateGreatWork: canActivateGreatWorkUnit(state, unit),
+    canPerformRockBandConcert: canPerformRockBandConcert(state, unit),
     canBuildRoad: canBuildMilitaryRoad(state, unit),
     canBuildRailroad: canBuildRailroad(state, unit),
     upgrades: upgrades.length ? upgrades.map((upgrade) => ({

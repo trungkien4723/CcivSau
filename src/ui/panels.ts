@@ -35,14 +35,15 @@ import {
 import { allGreatPersonProgress, canActivateGreatPerson, canRecruit, greatPersonPatronageCost } from '../game/greatPeople';
 import { currentGreatPersonOffer } from '../game/greatPersonOffers';
 import { canMoveGreatWorkToCity, moveGreatWorkToCity } from '../game/greatWorks';
-import { currentGovernment, assignedPolicySlots, availableGovernments, unlockedPolicies } from '../game/politics';
+import { currentGovernment, assignedPolicySlots, availableGovernments, unlockedPolicies, policyReconfigurationCost } from '../game/politics';
 import { governmentInherentText } from '../game/government';
-import { attitudeLabel, canDeclareFormalWar, canDeclareGoldenAgeWar, canDeclareLiberationWar, canDeclareProtectorateWar, canDeclareTerritorialExpansionWar, canDeclareWar, canMakePeace, canLevyCityState, cityStateLevyCost, diplomaticVisibilityLevel, diplomaticVisibilityName, relationshipSummary, suzerainOf, previewEnvoyAssignment } from '../game/diplomacy';
+import { attitudeLabel, canDeclareFormalWar, canDeclareGoldenAgeWar, canDeclareHolyWar, canDeclareLiberationWar, canDeclareProtectorateWar, canDeclareTerritorialExpansionWar, canDeclareWar, canMakePeace, canLevyCityState, cityStateLevyCost, diplomaticVisibilityLevel, diplomaticVisibilityName, relationshipSummary, suzerainOf, previewEnvoyAssignment } from '../game/diplomacy';
 import { allianceAgreements, hasActiveAlliance } from '../game/alliances';
 import { scoreCiv, victoryProgress, victoryName } from '../game/victory';
 import { tradeRouteCapacity, tradeRouteTargets, tradeSummary, routeYields } from '../game/trade';
 import { sendSpyToCity, selectSpyPromotion, spyCapacity, spyMissionBlocker, spyMissionDuration, spyRankName, startSpyMission } from '../game/espionage';
 import { SPY_PROMOTION_BY_ID } from '../game/data/spyPromotions';
+import { nobelCompetitionName } from '../game/swedenCompetitions';
 import { civMods, getSuzerain } from '../game/mods';
 import { getCiv, getTile, getCity, tileDistance } from '../game/map';
 import { gameHasExpansion, rulesetIncludes } from '../game/ruleset';
@@ -54,10 +55,11 @@ import {
   formAllianceAction, giftGoldAction, greetAction, levyCityStateAction, makePeaceAction, openBordersAction, confirmEnvoyAssignmentsAction,
   recruitGovernorAction, promoteGovernorAction, assignGovernorAction,
   tradeAgreementAction, luxuryResourceDealAction,
-  adoptGovernmentAction, togglePolicyAction, foundPantheonAction,
+  adoptGovernmentAction, togglePolicyAction, unlockPolicyReconfigurationAction, foundPantheonAction,
   recruitGreatPersonAction, setCityProductionAction, cancelProductionAction, moveProductionAction,
   passGreatPersonAction,
   setCityFocusAction, setCityTileLockAction, setCitySpecialistsAction,
+  castNobelCompetitionVoteAction,
 } from '../game/actions';
 import {
   DISTRICT_ICON, ERA_ICON, GREAT_PERSON_ICON, POLICY_SLOT_ICON, YIELD_COLOR, YIELD_ICON,
@@ -858,6 +860,17 @@ export function openGovernmentPanel(app: GameApp): void {
           el('h3', { text: gov?.name ?? 'No Government' }),
           el('p', { className: 'muted small', text: gov ? governmentInherentText(state, gov) : 'Develop the Political Philosophy civic to choose a government.' }),
           civ.freePolicyChangeAvailable ? el('p', { className: 'small', text: 'A free Government or policy change is available from a recent Civic unlock.' }) : null,
+          el('p', { className: 'small muted', text: civ.policyReconfigurationTurn === state.turn
+            ? 'Government and policy changes are unlocked for this turn; rearrange cards freely until turn end.'
+            : `Unlock all Government and policy changes this turn for ${civ.freePolicyChangeAvailable ? 'Free' : `${policyReconfigurationCost(state, civ)} Gold`}. One unlock covers every change this turn.` }),
+          civ.policyReconfigurationTurn !== state.turn ? button(
+            civ.freePolicyChangeAvailable ? 'Unlock Free Changes' : `Unlock Changes (${policyReconfigurationCost(state, civ)} Gold)`,
+            'btn btn-sm btn-primary', () => {
+              const r = unlockPolicyReconfigurationAction(state);
+              if (!r.ok) toast(r.reason ?? 'Cannot unlock policy changes.', 'bad');
+              app.refresh(); render();
+            }, { disabled: !civ.freePolicyChangeAvailable && civ.gold < policyReconfigurationCost(state, civ) },
+          ) : null,
           el('div', { className: 'slot-row' },
             ...slots.map(({ slot, policy }) => el('span', {
               className: `policy-slot ${policy ? 'filled' : ''}`,
@@ -879,11 +892,11 @@ export function openGovernmentPanel(app: GameApp): void {
           el('div', { className: 'small', text: governmentInherentText(state, g) }),
           g.mods ? el('div', { className: 'small muted', text: modsText(g.mods) }) : null,
         ),
-        active ? el('span', { className: 'pill pill-green', text: 'Current' }) : button('Adopt', 'btn btn-sm btn-primary', () => {
+        active ? el('span', { className: 'pill pill-green', text: 'Current' }) : button(`Adopt${civ.policyReconfigurationTurn === state.turn || civ.freePolicyChangeAvailable ? '' : ` · ${policyReconfigurationCost(state, civ)} Gold`}`, 'btn btn-sm btn-primary', () => {
           const r = adoptGovernmentAction(state, g.id);
           if (!r.ok) toast(r.reason ?? 'Cannot adopt.', 'bad');
           app.refresh(); render();
-        }),
+        }, { disabled: civ.policyReconfigurationTurn !== state.turn && !civ.freePolicyChangeAvailable && civ.gold < policyReconfigurationCost(state, civ) }),
       ));
     }
 
@@ -1226,6 +1239,7 @@ export function openDiplomacyPanel(app: GameApp): void {
       const war = d.war;
       const checkWar = canDeclareWar(state, civ.id, other.id);
       const checkFormalWar = canDeclareFormalWar(state, civ.id, other.id);
+      const checkHolyWar = canDeclareHolyWar(state, civ.id, other.id);
       const checkGoldenAgeWar = canDeclareGoldenAgeWar(state, civ.id, other.id);
       const checkProtectorateWar = canDeclareProtectorateWar(state, civ.id, other.id);
       const checkLiberationWar = canDeclareLiberationWar(state, civ.id, other.id);
@@ -1254,6 +1268,13 @@ export function openDiplomacyPanel(app: GameApp): void {
               app.refresh(); render();
             }, 'Formal War');
           }, { disabled: !checkFormalWar.ok, title: checkFormalWar.reason ?? 'Uses the Formal War Casus Belli.' }),
+          ...(civ.civics.includes('diplomaticService') ? [button('Holy War', 'btn btn-sm btn-danger', () => {
+            confirmDialog(`Declare a Holy War on ${civLeader(other)} of ${civName(other)}?`, () => {
+              const r = declareWarAction(state, other.id, 'holy');
+              if (!r.ok) toast(r.reason ?? 'Cannot declare a Holy War.', 'bad');
+              app.refresh(); render();
+            }, 'Holy War');
+          }, { disabled: !checkHolyWar.ok, title: checkHolyWar.reason ?? 'Uses the Holy War Casus Belli.' })] : []),
           button('Golden Age War', 'btn btn-sm btn-danger', () => {
             confirmDialog(`Declare a Golden Age War on ${civLeader(other)} of ${civName(other)}?`, () => {
               const r = declareWarAction(state, other.id, 'goldenAge');
@@ -1275,13 +1296,16 @@ export function openDiplomacyPanel(app: GameApp): void {
               app.refresh(); render();
             }, 'Liberation War');
           }, { disabled: !checkLiberationWar.ok, title: checkLiberationWar.reason ?? 'Uses Bannockburn: +100% Production and +2 Movement for 10 turns.' })] : []),
-          ...(civ.civ === 'india' && civ.leaderVariantId === 'chandragupta' ? [button('Territorial Expansion War', 'btn btn-sm btn-danger', () => {
+          ...(civ.civics.includes('mobilization') || (civ.civ === 'india' && civ.leaderVariantId === 'chandragupta') ? [button('Territorial Expansion War', 'btn btn-sm btn-danger', () => {
             confirmDialog(`Declare a Territorial Expansion War on ${civLeader(other)} of ${civName(other)}?`, () => {
               const r = declareWarAction(state, other.id, 'territorialExpansion');
               if (!r.ok) toast(r.reason ?? 'Cannot declare a Territorial Expansion War.', 'bad');
               app.refresh(); render();
             }, 'Territorial Expansion War');
-          }, { disabled: !checkTerritorialExpansionWar.ok, title: checkTerritorialExpansionWar.reason ?? 'Uses Arthashastra: +2 Movement and +5 Combat Strength for 10 turns.' })] : []),
+          }, { disabled: !checkTerritorialExpansionWar.ok, title: checkTerritorialExpansionWar.reason ??
+            (civ.civ === 'india' && civ.leaderVariantId === 'chandragupta'
+              ? 'Uses Arthashastra: +2 Movement and +5 Combat Strength for 10 turns.'
+              : 'Uses the Territorial Expansion Casus Belli.') })] : []),
           button('Friendship', 'btn btn-sm btn-ghost', () => {
             const r = declareFriendshipAction(state, other.id);
             if (!r.ok) toast(r.reason ?? 'Cannot declare friendship.', 'bad');
@@ -1574,6 +1598,47 @@ export function openDiplomacyPanel(app: GameApp): void {
       ));
     }
 
+    const congressProposal = state.worldCongressNobelProposal;
+    if (congressProposal && !congressProposal.votes[civ.id]) {
+      const favorInput = el('input', { className: 'input' });
+      favorInput.type = 'number';
+      favorInput.min = '0';
+      favorInput.max = String(Math.floor(civ.diplomaticFavor));
+      favorInput.value = '0';
+      const castVote = (approve: boolean) => {
+        const favor = Number(favorInput.value);
+        const result = castNobelCompetitionVoteAction(state, approve, favor);
+        if (!result.ok) toast(result.reason ?? 'Could not cast the vote.', 'bad');
+        else toast('World Congress vote recorded.', 'good');
+        app.refresh(); render();
+      };
+      m.body.append(section('World Congress', el('div', { className: 'diplo-card' },
+        el('div', { className: 'diplo-head' },
+          el('div', { className: 'option-icon', text: '🏛️' }),
+          el('div', { className: 'diplo-name' },
+            el('strong', { text: `Proposal · ${nobelCompetitionName(congressProposal.type)}` }),
+            el('div', { className: 'small muted', text: 'Vote to approve the 30-turn competition. Each Diplomatic Favor spent adds one vote.' }),
+          ),
+        ),
+        el('div', { className: 'diplo-actions' },
+          el('label', { className: 'small muted', text: `Favor to spend (available: ${Math.floor(civ.diplomaticFavor)})` }),
+          favorInput,
+          button('Approve', 'btn btn-sm btn-primary', () => castVote(true)),
+          button('Reject', 'btn btn-sm btn-ghost', () => castVote(false)),
+        ),
+      )));
+    } else if (state.activeNobelCompetition) {
+      const active = state.activeNobelCompetition;
+      const standings = state.civs.filter((other) => other.alive && !other.isCityState)
+        .sort((a, b) => (active.scores[b.id] ?? 0) - (active.scores[a.id] ?? 0));
+      const maxScore = Math.max(1, ...standings.map((other) => active.scores[other.id] ?? 0));
+      m.body.append(section('World Congress', el('div', { className: 'diplo-card' },
+        el('strong', { text: `Active · ${nobelCompetitionName(active.type)}` }),
+        el('div', { className: 'small muted', text: `${Math.max(0, active.endsTurn - state.turn)} turns remaining · Your score: ${active.scores[civ.id] ?? 0}` }),
+        ...standings.map((other, index) => progressLine(active.scores[other.id] ?? 0, maxScore,
+          `${index + 1}. ${civName(other)} · ${active.scores[other.id] ?? 0}`, other.color)),
+      )));
+    }
     if (civ.envoys > 0) m.body.append(
       el('div', { className: 'envoy-confirm' },
         el('span', { text: `${civ.envoys - allocated} in reserve${allocated ? ` · ${allocated} allocated` : ''}` }),
@@ -1584,6 +1649,8 @@ export function openDiplomacyPanel(app: GameApp): void {
           render();
         }, { disabled: allocated === 0 }),
       ),
+    );
+    m.body.append(
       section(`City-States (${cityStates.length})`, csList),
       section(`Known Civilizations (${known.length})`, majorList),
       section(`Espionage (${spies.length}/${spyCapacity(civ)} Spies)`, spyList),

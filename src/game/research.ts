@@ -18,8 +18,9 @@ import { hasSuzerainBonus } from './mods';
 import { grantCatherineCastleSpy } from './espionage';
 import { grantComandanteGeneral } from './granColombia';
 import { grantCreePotteryTrader } from './cree';
-import { spawnUnit } from './spawn';
+import { grantFreeUnitOrQueue, spawnUnit } from './spawn';
 import { civYields } from './yields';
+import { gainDiplomaticFavor } from './swedenCompetitions';
 export { addEraScore } from './moments';
 
 /** Standard Rules and Rise & Fall Future Tech has these four direct prerequisites. */
@@ -341,11 +342,19 @@ export function processWorldEraTransition(state: GameState): void {
     if (civ.eraScore >= goldenAgeThreshold) age = previousAge === 'dark' ? 'heroic' : 'golden';
     else if (civ.eraScore < darkAgeThreshold) age = 'dark';
     civ.age = age;
-    if (age !== 'dark') {
-      // Dark Age policy cards stop being active when their qualifying Age ends.
-      // The free policy change granted above lets the player refill that slot.
-      civ.policies = civ.policies.filter((policyId) => !POLICY_BY_ID[policyId]?.darkAgeOnly);
-    }
+    // Age- and World-Era-limited cards stop being active as soon as their
+    // eligibility ends. Civilopedia documents Dark Age cards as active only
+    // during a Dark Age; the shipped patch notes also fixed cards persisting
+    // beyond their appropriate era. A free reconfiguration opportunity is
+    // granted above for this Rise & Fall / Gathering Storm transition.
+    civ.policies = civ.policies.filter((policyId) => {
+      const policy = POLICY_BY_ID[policyId];
+      if (!policy) return true;
+      if (policy.darkAgeOnly && age !== 'dark') return false;
+      if (policy.minWorldEra && eraIndex(nextWorldEra) < eraIndex(policy.minWorldEra)) return false;
+      if (policy.maxWorldEra && eraIndex(nextWorldEra) > eraIndex(policy.maxWorldEra)) return false;
+      return true;
+    });
     if (age === 'golden' || age === 'heroic') {
       civ.goldenAgesEntered = (civ.goldenAgesEntered ?? 0) + 1;
     }
@@ -403,13 +412,13 @@ export function completeTech(state: GameState, civ: Civ, techId: string, overflo
   if (firstCompletion && techId === 'pottery') grantCreePotteryTrader(state, civ);
   if (firstCompletion && techId === 'sailing' && civ.civ === 'norway' && civ.leader === 'Harald Hardrada') {
     const capital = state.cities.find((city) => city.owner === civ.id && city.isCapital);
-    if (capital) spawnUnit(state, civ.id, 'vikingLongship', capital.q, capital.r);
+    if (capital) grantFreeUnitOrQueue(state, civ.id, 'vikingLongship', capital.q, capital.r);
   }
   const ottomanGunpowderCapital = firstCompletion && techId === 'gunpowder' && civ.civ === 'ottomans'
     ? state.cities.find((city) => city.owner === civ.id && city.isCapital) ?? state.cities.find((city) => city.owner === civ.id)
     : undefined;
   const freeJanissary = ottomanGunpowderCapital
-    ? spawnUnit(state, civ.id, 'janissary', ottomanGunpowderCapital.q, ottomanGunpowderCapital.r)
+    ? grantFreeUnitOrQueue(state, civ.id, 'janissary', ottomanGunpowderCapital.q, ottomanGunpowderCapital.r)
     : null;
   const ottomanGovernorTitle = firstCompletion && techId === 'gunpowder' && civ.civ === 'ottomans' &&
     gameHasExpansion(state, 'riseAndFall');
@@ -458,6 +467,9 @@ export function completeTech(state: GameState, civ: Civ, techId: string, overflo
 export function completeCivic(state: GameState, civ: Civ, civicId: string, overflow: number): void {
   const c = CIVIC_BY_ID[civicId];
   if (!c || !rulesetIncludes(state, c.requiresRuleset)) return;
+  // A new Civic resets the estimate; decay begins on the following turn if
+  // the player does not use the free Government/policy change immediately.
+  civ.policyChangeCostAnchorTurn = state.turn;
   const repeatable = isRepeatableCivic(civicId);
   const firstCompletion = !hasCivic(civ, civicId);
   if (!firstCompletion && !repeatable) return;
@@ -467,6 +479,11 @@ export function completeCivic(state: GameState, civ: Civ, civicId: string, overf
   const byzantineFreeTagma = firstCompletion && byzantineCapital
     ? spawnUnit(state, civ.id, 'tagma', byzantineCapital.q, byzantineCapital.r)
     : null;
+  if (firstCompletion && byzantineCapital && !byzantineFreeTagma) {
+    // A one-time civic reward must not disappear just because every nearby
+    // unit tile is occupied when Divine Right completes.
+    civ.flags['pendingByzantineTagma'] = 1;
+  }
   const newlyUnlockedGovernmentOrPolicy = firstCompletion && (
     GOVERNMENTS.some((government) => government.civic === civicId && rulesetIncludes(state, government.requiresRuleset)) ||
     POLICIES.some((policy) => policy.civic === civicId &&
@@ -517,7 +534,7 @@ export function completeCivic(state: GameState, civ: Civ, civicId: string, overf
     civ.futureCivicCompletions += 1;
     if (gameHasExpansion(state, 'gatheringStorm')) {
       civ.governorTitles += 1;
-      civ.diplomaticFavor += 50;
+      gainDiplomaticFavor(state, civ, 50);
     }
   }
   if (civicId === 'nearFutureGovernance') civ.governorTitles += 1;
@@ -550,6 +567,26 @@ export function completeCivic(state: GameState, civ: Civ, civicId: string, overf
     if (!civ.civic) autoCivic(state, civ);
   }
   scanBoosts(state, civ.id);
+}
+
+/** Retry Basil II's blocked Divine Right reward once an owned city has space. */
+export function processPendingByzantineTagma(state: GameState): void {
+  for (const civ of state.civs) {
+    if (!civ.alive || civ.civ !== 'byzantium' || civ.leader !== 'Basil II' ||
+        !(civ.flags['pendingByzantineTagma'] ?? 0)) continue;
+    const cities = state.cities.filter((city) => city.owner === civ.id)
+      .sort((a, b) => Number(b.isCapital) - Number(a.isCapital) || a.id - b.id);
+    for (const city of cities) {
+      const unit = spawnUnit(state, civ.id, 'tagma', city.q, city.r);
+      if (!unit) continue;
+      delete civ.flags['pendingByzantineTagma'];
+      if (civ.isHuman) state.notifications.push({
+        id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+        text: 'A Tagma joins your army from Divine Right.', type: 'good', q: unit.q, r: unit.r,
+      });
+      break;
+    }
+  }
 }
 
 export function processResearch(state: GameState, civ: Civ, science: number, culture: number): void {
