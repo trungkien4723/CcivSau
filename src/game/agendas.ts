@@ -106,6 +106,18 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
   }).length;
   const result = (likes: boolean, dislikes: boolean): number => likes === dislikes ? 0 : likes ? 14 : -14;
 
+  if (actor.leaderVariantId === 'eleanorAquitaine') {
+    const nearbyCities = (cities: typeof state.cities, rivals: typeof state.cities) => cities.filter((city) =>
+      rivals.some((rival) => hexDistance(city.q, city.r, rival.q, rival.r) <= 9));
+    const targetNearby = nearbyCities(theirs, ours);
+    const ownNearby = nearbyCities(ours, theirs);
+    const averagePopulation = (cities: typeof state.cities) => cities.length
+      ? cities.reduce((sum, city) => sum + city.pop, 0) / cities.length
+      : 0;
+    return result(targetNearby.length > 0 && averagePopulation(targetNearby) > averagePopulation(ownNearby),
+      targetNearby.length > 0 && averagePopulation(targetNearby) < averagePopulation(ownNearby));
+  }
+
   if (actor.leaderVariantId === 'kublaiKhan') {
     const militaryPower = (army: Unit[]) => army.reduce((sum, unit) => {
       const def = UNIT_BY_ID[unit.type];

@@ -687,6 +687,7 @@ export const UNITS: UnitDef[] = [
   {
     id: 'redcoat', name: 'Redcoat', class: 'melee', domain: 'land', era: 'industrial', cost: 360, maintenance: 5,
     strength: 70, movement: 2, sight: 2, tech: 'militaryScience', resource: 'niter', resourceCost: 10, resourceRequiredRuleset: 'gatheringStorm', uniqueTo: 'england', replaces: 'lineInfantry',
+    unavailableToLeaderVariants: ['eleanorAquitaine'],
     ignoresDisembarkMovementPenalty: true,
     desc: 'English unique Line Infantry. +10 Combat Strength on continents other than your Capital’s; no disembark movement cost.',
     icon: '🔫',

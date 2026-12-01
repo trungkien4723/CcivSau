@@ -47,6 +47,38 @@ function citizenPressureByCivilization(state: GameState, target: City): Map<numb
   return pressure;
 }
 
+/** Eleanor's housed Great Works each apply a flat one-point Loyalty loss to foreign cities within 9 tiles. */
+function eleanorGreatWorkInfluence(state: GameState, target: City): Map<number, number> {
+  const influence = new Map<number, number>();
+  if (!gameHasExpansion(state, 'riseAndFall')) return influence;
+  const citiesById = new Map(state.cities.map((city) => [city.id, city]));
+  for (const work of state.greatWorks ?? []) {
+    if (work.cityId === undefined) continue;
+    const source = citiesById.get(work.cityId);
+    const owner = source && state.civs.find((civ) => civ.id === source.owner);
+    if (!source || !owner?.alive || owner.isCityState || owner.leaderVariantId !== 'eleanorAquitaine' ||
+        owner.id === target.owner || hexDistance(source.q, source.r, target.q, target.r) > LOYALTY_PRESSURE_RADIUS) continue;
+    influence.set(owner.id, (influence.get(owner.id) ?? 0) + 1);
+  }
+  return influence;
+}
+
+/** The leader whose civilization exerts the greatest foreign influence when a city revolts. */
+function strongestForeignLoyaltyInfluence(state: GameState, target: City): Civ | undefined {
+  const pressure = citizenPressureByCivilization(state, target);
+  const courtInfluence = eleanorGreatWorkInfluence(state, target);
+  for (const mapuche of mapucheToquiInfluencers(state, target)) {
+    pressure.set(mapuche.id, (pressure.get(mapuche.id) ?? 0) + 4);
+  }
+  const candidates = state.civs.filter((civ) => civ.alive && !civ.isCityState && civ.id !== target.owner);
+  const scores = candidates.map((civ) => ({
+    civ,
+    value: (pressure.get(civ.id) ?? 0) + (courtInfluence.get(civ.id) ?? 0),
+  })).sort((a, b) => b.value - a.value || a.civ.id - b.civ.id);
+  if (!scores[0] || scores[0].value <= 0 || scores[0].value === scores[1]?.value) return undefined;
+  return scores[0].civ;
+}
+
 function mapucheToquiInfluencers(state: GameState, target: City): Civ[] {
   return state.civs.filter((civ) => civ.alive && !civ.isCityState && civ.civ === 'mapuche' &&
     state.cities.some((governorCity) => governorCity.owner === civ.id &&
@@ -87,6 +119,8 @@ export function loyaltyPerTurn(state: GameState, city: City): number {
   const foreignPressure = [...pressures].reduce((sum, [civId, pressure]) => civId === owner.id ? sum : sum + pressure, 0);
 
   let result = pressureLoyaltyDelta(friendlyPressure, foreignPressure);
+  const courtInfluence = eleanorGreatWorkInfluence(state, city);
+  result -= [...courtInfluence.values()].reduce((sum, amount) => sum + amount, 0);
   const currentCapital = state.cities.find((candidate) => candidate.owner === owner.id && candidate.isCapital);
   const capitalTile = currentCapital && state.tiles.find((tile) => tile.q === currentCapital.q && tile.r === currentCapital.r);
   const cityTile = state.tiles.find((tile) => tile.q === city.q && tile.r === city.r);
@@ -297,6 +331,14 @@ export function processCityLoyalty(state: GameState): void {
     const delta = loyaltyPerTurn(state, city);
     city.loyaltyPerTurn = delta;
     city.loyalty = Math.max(0, Math.min(100, current + delta));
-    if (current + delta <= 0 && delta < 0 && owner && !owner.isCityState) makeFreeCity(state, city, owner);
+    if (current + delta <= 0 && delta < 0 && owner && !owner.isCityState) {
+      const strongestInfluence = strongestForeignLoyaltyInfluence(state, city);
+      if (strongestInfluence?.leaderVariantId === 'eleanorAquitaine' &&
+          (eleanorGreatWorkInfluence(state, city).get(strongestInfluence.id) ?? 0) > 0) {
+        joinFreeCity(state, city, strongestInfluence);
+      } else {
+        makeFreeCity(state, city, owner);
+      }
+    }
   }
 }
