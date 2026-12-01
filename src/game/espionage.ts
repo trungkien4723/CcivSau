@@ -11,12 +11,79 @@ import { goldenAgeDedicationApplies, normalAgeDedicationApplies } from './dedica
 import { TECHS, TECH_BY_ID } from './data/techs';
 import { grantTechBoost } from './boosts';
 import { stealableGreatWorks, stealGreatWork } from './greatWorks';
+import { getTile } from './map';
+import { hexDistance } from './hex';
 
-export type SpyMissionId = 'gainSources' | 'listeningPost' | 'siphonFunds' | 'stealTechBoost' | 'greatWorkHeist' | 'sabotageProduction';
+export type SpyMissionId = 'gainSources' | 'listeningPost' | 'siphonFunds' | 'stealTechBoost' | 'greatWorkHeist' | 'sabotageProduction' | 'counterspy';
 
 const missionName = (mission: SpyMissionId | string | undefined): string => ({
-  gainSources: 'Gain Sources', listeningPost: 'Listening Post', siphonFunds: 'Siphon Funds', stealTechBoost: 'Steal Tech Boost', greatWorkHeist: 'Great Work Heist', sabotageProduction: 'Sabotage Production',
+  gainSources: 'Gain Sources', listeningPost: 'Listening Post', siphonFunds: 'Siphon Funds', stealTechBoost: 'Steal Tech Boost', greatWorkHeist: 'Great Work Heist', sabotageProduction: 'Sabotage Production', counterspy: 'Counterspy',
 })[mission as SpyMissionId] ?? 'Spy Operation';
+
+function targetDistrictForMission(state: GameState, cityId: number, mission: SpyMissionId) {
+  if (mission === 'siphonFunds') return cityDistricts(state, state.cities.find((city) => city.id === cityId)!)
+    .find(({ type, tile }) => (type === 'commercialHub' || DISTRICT_BY_ID[type]?.replaces === 'commercialHub') && !tile.district?.pillaged);
+  if (mission === 'stealTechBoost') return campusTarget(state, cityId);
+  if (mission === 'greatWorkHeist') {
+    const city = state.cities.find((entry) => entry.id === cityId);
+    return city && cityDistricts(state, city).find(({ type }) => type === 'theaterSquare' || DISTRICT_BY_ID[type]?.replaces === 'theaterSquare');
+  }
+  if (mission === 'sabotageProduction') return industrialZoneTarget(state, cityId);
+  return undefined;
+}
+
+function counterspyCoversTarget(state: GameState, defendingCiv: Civ, cityId: number, q: number, r: number): Spy[] {
+  return (defendingCiv.spies ?? []).filter((spy) => {
+    if (spy.status !== 'counterspy' || spy.mission !== 'counterspy' || spy.targetCityId === undefined ||
+        spy.missionTargetTileQ === undefined || spy.missionTargetTileR === undefined) return false;
+    // A Counterspy protects its assigned District and adjacent Districts.
+    // The selected district can cover a neighboring city district as well.
+    const protectedTile = getTile(state, spy.missionTargetTileQ, spy.missionTargetTileR);
+    const targetTile = getTile(state, q, r);
+    const targetCity = state.cities.find((city) => city.id === cityId);
+    return !!protectedTile && !!targetTile && !!targetCity && targetCity.owner === defendingCiv.id &&
+      hexDistance(protectedTile.q, protectedTile.r, targetTile.q, targetTile.r) <= 1;
+  });
+}
+
+function resolveCounterspyInterception(state: GameState, attacker: Civ, spy: Spy, city: GameState['cities'][number]): boolean {
+  if (!['siphonFunds', 'stealTechBoost', 'greatWorkHeist', 'sabotageProduction'].includes(spy.mission ?? '') ||
+      spy.missionTargetTileQ === undefined || spy.missionTargetTileR === undefined) return false;
+  const defendingCiv = state.civs.find((entry) => entry.id === city.owner);
+  if (!defendingCiv) return false;
+  const defenders = counterspyCoversTarget(state, defendingCiv, city.id, spy.missionTargetTileQ, spy.missionTargetTileR);
+  for (const defender of defenders) {
+    // No Counterspy interception probability is listed in its operation
+    // briefing. This uses a provisional 20% placeholder; relative Spy ranks
+    // and Seduction modify the first-pass capture roll. Native
+    // executable odds and capture/recovery outcomes remain an audit item.
+    const defenseLevel = defender.level + Number(defender.promotions.includes('seduction')) * 2;
+    const attackLevel = spyOperationalLevel(attacker, spy);
+    const captureChance = Math.max(5, Math.min(80, 20 + (defenseLevel - attackLevel) * 10));
+    const rng = new RNG(state.rngState);
+    const caught = rng.int(0, 99) < captureChance;
+    state.rngState = rng.state;
+    if (!caught) continue;
+    attacker.spies = (attacker.spies ?? []).filter((entry) => entry.id !== spy.id);
+    if (defender.level < 4) {
+      defender.level += 1;
+      if (defender.promotionChoices?.length) defender.pendingPromotionCount = (defender.pendingPromotionCount ?? 0) + 1;
+      else giveFreePromotionChoice(state, defender);
+    }
+    if (attacker.isHuman) state.notifications.push({
+      id: state.nextNotificationId++, turn: state.turn, civ: attacker.id,
+      text: `Spy ${spy.id} was caught by a Counterspy in ${city.name}; the operation failed.`,
+      type: 'bad', q: city.q, r: city.r,
+    });
+    if (defendingCiv.isHuman) state.notifications.push({
+      id: state.nextNotificationId++, turn: state.turn, civ: defendingCiv.id,
+      text: `A Counterspy caught an enemy Spy attempting an operation in ${city.name}.`,
+      type: 'good', q: city.q, r: city.r,
+    });
+    return true;
+  }
+  return false;
+}
 
 function hasCommercialHub(state: GameState, cityId: number): boolean {
   const city = state.cities.find((entry) => entry.id === cityId);
@@ -73,11 +140,15 @@ export function migrateBlackQueenSpyPromotions(state: GameState, civ: Civ): void
   }
 }
 
-export function selectSpyPromotion(civ: Civ, spyId: number, promotionId: string): boolean {
+export function selectSpyPromotion(state: GameState, civ: Civ, spyId: number, promotionId: string): boolean {
   const spy = civ.spies?.find((entry) => entry.id === spyId);
   if (!spy || !spy.promotionChoices?.includes(promotionId)) return false;
   spy.promotions.push(promotionId);
   spy.promotionChoices = undefined;
+  if ((spy.pendingPromotionCount ?? 0) > 0) {
+    spy.pendingPromotionCount!--;
+    giveFreePromotionChoice(state, spy);
+  }
   return true;
 }
 
@@ -89,9 +160,10 @@ export function spyOperationalLevel(civ: Civ, spy: Spy): number {
   return spy.level + Number(civ.civ === 'china' && civ.leaderVariantId === 'wuZetian');
 }
 
-export function spyMissionDuration(state: GameState, spy: Spy, offensive = false): number {
+export function spyMissionDuration(state: GameState, spy: Spy, offensive = false, mission?: SpyMissionId): number {
   const owner = state.civs.find((civ) => civ.spies?.includes(spy));
-  const linguistTurns = spy.promotions.includes('linguist') ? 6 : 8;
+  const baseTurns = mission === 'counterspy' ? 16 : 8;
+  const linguistTurns = spy.promotions.includes('linguist') ? Math.round(baseTurns * 0.75) : baseTurns;
   const standardTurns = offensive && owner && goldenAgeDedicationApplies(owner, 'bodyguardLies')
     ? Math.round(linguistTurns * 0.75) : linguistTurns;
   return scaledTurns(standardTurns, state);
@@ -175,7 +247,7 @@ export function sendSpyToCity(state: GameState, civId: number, spyId: number, ta
   const spy = civ?.spies?.find((entry) => entry.id === spyId);
   const target = state.cities.find((entry) => entry.id === targetCityId);
   if (!civ || !spy || !target) return { ok: false, reason: 'Spy or destination city no longer exists.' };
-  if (spy.status !== 'idle') return { ok: false, reason: 'This Spy is already traveling or on an operation.' };
+  if (spy.status !== 'idle' && spy.status !== 'counterspy') return { ok: false, reason: 'This Spy is already traveling or on an operation.' };
   if (spy.cityId === target.id) return { ok: false, reason: 'This Spy is already established in that city.' };
   if (!civ.explored[tileKey(target.q, target.r)]) return { ok: false, reason: 'The destination city must be revealed first.' };
   if (target.owner !== civ.id) {
@@ -200,6 +272,29 @@ export function sendSpyToCity(state: GameState, civId: number, spyId: number, ta
   spy.missionGreatWorkId = undefined;
   spy.missionTargetTileQ = undefined;
   spy.missionTargetTileR = undefined;
+  spy.targetDistrict = undefined;
+  return { ok: true };
+}
+
+/** Assigns a home-city Spy to defend its selected District and adjacent Districts for 16 Standard turns. */
+export function startCounterspy(state: GameState, civId: number, spyId: number, q: number, r: number): { ok: boolean; reason?: string } {
+  const civ = state.civs.find((entry) => entry.id === civId);
+  const spy = civ?.spies?.find((entry) => entry.id === spyId);
+  const city = spy?.cityId == null ? undefined : state.cities.find((entry) => entry.id === spy.cityId);
+  const tile = getTile(state, q, r);
+  if (!civ || !spy || !city || city.owner !== civ.id) return { ok: false, reason: 'Counterspy requires an established Spy in one of your cities.' };
+  if (spy.status !== 'idle' && spy.status !== 'counterspy') return { ok: false, reason: 'This Spy is already traveling or on an operation.' };
+  if (!tile || (tile.q !== city.q || tile.r !== city.r) && (tile.cityId !== city.id || !tile.district?.complete)) {
+    return { ok: false, reason: 'Choose this city center or one of its completed Districts.' };
+  }
+  spy.status = 'counterspy';
+  spy.mission = 'counterspy';
+  spy.targetCityId = city.id;
+  spy.targetDistrict = tile.district?.type ?? 'cityCenter';
+  spy.missionTargetOwner = civ.id;
+  spy.missionTargetTileQ = q;
+  spy.missionTargetTileR = r;
+  spy.turnsRemaining = spyMissionDuration(state, spy, false, 'counterspy');
   return { ok: true };
 }
 
@@ -227,6 +322,12 @@ export function startSpyMission(state: GameState, civId: number, spyId: number, 
   spy.missionTargetOwner = city.owner;
   spy.turnsRemaining = spyMissionDuration(state, spy, mission === 'siphonFunds' || mission === 'stealTechBoost' || mission === 'greatWorkHeist' || mission === 'sabotageProduction');
   if (mission === 'siphonFunds') spy.missionGoldAccumulated = 0;
+  const districtTarget = targetDistrictForMission(state, city.id, mission);
+  if (districtTarget) {
+    spy.targetDistrict = districtTarget.type;
+    spy.missionTargetTileQ = districtTarget.tile.q;
+    spy.missionTargetTileR = districtTarget.tile.r;
+  }
   if (mission === 'stealTechBoost') {
     const targetCiv = state.civs.find((entry) => entry.id === city.owner)!;
     const rng = new RNG(state.rngState);
@@ -267,6 +368,7 @@ function finishMission(state: GameState, civ: Civ, spy: Spy): void {
     spy.missionTargetTileR = undefined;
     return;
   }
+  if (resolveCounterspyInterception(state, civ, spy, city)) return;
   if (spy.mission === 'siphonFunds') {
     // Civ VI exposes target security and spy-level odds; this first pass uses
     // a community-reported 50/34/16 baseline until those systems are modeled.
@@ -521,6 +623,21 @@ export function processSpyTurn(state: GameState, civ: Civ): void {
       if (civ.isHuman) state.notifications.push({
         id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
         text: `Spy established in ${destination.name}.`, type: 'diplo', q: destination.q, r: destination.r,
+      });
+      continue;
+    }
+    if (spy.status === 'counterspy' && (spy.turnsRemaining ?? 0) <= 0) {
+      spy.status = 'idle';
+      spy.mission = undefined;
+      spy.targetCityId = undefined;
+      spy.targetDistrict = undefined;
+      spy.missionTargetOwner = undefined;
+      spy.missionTargetTileQ = undefined;
+      spy.missionTargetTileR = undefined;
+      spy.turnsRemaining = undefined;
+      if (civ.isHuman) state.notifications.push({
+        id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+        text: `Spy ${spy.id} completed its Counterspy assignment and is available again.`, type: 'diplo',
       });
       continue;
     }

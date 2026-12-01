@@ -25,7 +25,7 @@ import {
   purchaseCostFaith, itemName, productionBlockerReason, productionQueueBlockerReason, cityIsBesieged, unitBuildBlocker,
   faithBuildingPurchaseAvailable, faithUnitPurchaseAvailable, apostlePromotionOptions,
 } from '../game/cities';
-import { cityStats, cityBuildings, civYields, cityDefenseStrength, tileCanBeWorkedByCiv } from '../game/yields';
+import { cityStats, cityBuildings, cityDistricts, civYields, cityDefenseStrength, tileCanBeWorkedByCiv } from '../game/yields';
 import { findUnitSpawnTile } from '../game/spawn';
 import { formationProductionBlocker } from '../game/formations';
 import {
@@ -41,7 +41,7 @@ import { attitudeLabel, canDeclareFormalWar, canDeclareGoldenAgeWar, canDeclareH
 import { allianceAgreements, hasActiveAlliance } from '../game/alliances';
 import { scoreCiv, victoryProgress, victoryName } from '../game/victory';
 import { tradeRouteCapacity, tradeRouteTargets, tradeSummary, routeYields } from '../game/trade';
-import { sendSpyToCity, selectSpyPromotion, spyCapacity, spyMissionBlocker, spyMissionDuration, spyOperationalLevel, spyRankName, startSpyMission } from '../game/espionage';
+import { sendSpyToCity, selectSpyPromotion, spyCapacity, spyMissionBlocker, spyMissionDuration, spyOperationalLevel, spyRankName, startCounterspy, startSpyMission } from '../game/espionage';
 import { SPY_PROMOTION_BY_ID } from '../game/data/spyPromotions';
 import { nobelCompetitionName } from '../game/swedenCompetitions';
 import { civMods, getSuzerain } from '../game/mods';
@@ -1542,9 +1542,11 @@ export function openDiplomacyPanel(app: GameApp): void {
         ? `Traveling · ${spy.turnsRemaining ?? 0} turn${spy.turnsRemaining === 1 ? '' : 's'} left`
         : spy.status === 'operating'
           ? `${spy.mission === 'gainSources' ? 'Gain Sources' : spy.mission === 'listeningPost' ? 'Listening Post' : spy.mission === 'siphonFunds' ? 'Siphon Funds' : spy.mission === 'stealTechBoost' ? `Steal Tech Boost · ${TECH_BY_ID[spy.missionTechId ?? '']?.name ?? 'target selected'}` : spy.mission === 'greatWorkHeist' ? `Great Work Heist · ${state.greatWorks?.find((work) => work.id === spy.missionGreatWorkId)?.title ?? 'target selected'}` : 'Sabotage Production'} · ${spy.turnsRemaining ?? 0} turn${spy.turnsRemaining === 1 ? '' : 's'} left`
+          : spy.status === 'counterspy'
+            ? `Counterspy · ${DISTRICT_BY_ID[spy.targetDistrict ?? 'cityCenter']?.name ?? 'District'} · ${spy.turnsRemaining ?? 0} turn${spy.turnsRemaining === 1 ? '' : 's'} left`
           : stationedCity ? `Established in ${stationedCity.name}` : 'Awaiting assignment';
       const actions = el('div', { className: 'diplo-actions' });
-      if (spy.status === 'idle') {
+      if (spy.status === 'idle' || spy.status === 'counterspy') {
         const select = el('select', { className: 'select' });
         for (const city of destinationCities) {
           const owner = state.civs.find((entry) => entry.id === city.owner);
@@ -1600,6 +1602,27 @@ export function openDiplomacyPanel(app: GameApp): void {
             }, { disabled: !!sabotageProductionBlocker, title: sabotageProductionBlocker ?? undefined }),
           );
         }
+        if (stationedCity && stationedCity.owner === civ.id) {
+          const center = getTile(state, stationedCity.q, stationedCity.r);
+          const protectionTargets = [
+            ...(center ? [{ type: 'cityCenter' as DistrictType, tile: center }] : []),
+            ...cityDistricts(state, stationedCity),
+          ];
+          const targetSelect = el('select', { className: 'select' });
+          for (const target of protectionTargets) {
+            const name = DISTRICT_BY_ID[target.type]?.name ?? 'City Center';
+            targetSelect.append(el('option', {
+              text: `${name} (${target.tile.q}, ${target.tile.r})`,
+              attrs: { value: `${target.tile.q},${target.tile.r}` },
+            }));
+          }
+          actions.append(targetSelect, button(`Counterspy (${spyMissionDuration(state, spy, false, 'counterspy')} turns)`, 'btn btn-sm btn-ghost', () => {
+            const [q, r] = targetSelect.value.split(',').map(Number);
+            const result = startCounterspy(state, civ.id, spy.id, q, r);
+            if (!result.ok) toast(result.reason ?? 'Cannot assign Counterspy.', 'bad');
+            app.refresh(); render();
+          }, { disabled: protectionTargets.length === 0 }));
+        }
       }
       if (spy.status === 'idle' && spy.promotionChoices?.length) {
         actions.append(el('span', { className: 'small muted', text: 'Choose a free Spy promotion:' }));
@@ -1607,7 +1630,7 @@ export function openDiplomacyPanel(app: GameApp): void {
           const promotion = SPY_PROMOTION_BY_ID[promotionId];
           if (!promotion) continue;
           actions.append(button(`Promote: ${promotion.name}`, 'btn btn-sm btn-primary', () => {
-            if (!selectSpyPromotion(civ, spy.id, promotionId)) toast('That Spy promotion is no longer available.', 'bad');
+            if (!selectSpyPromotion(state, civ, spy.id, promotionId)) toast('That Spy promotion is no longer available.', 'bad');
             app.refresh(); render();
           }, { title: promotion.desc }));
         }

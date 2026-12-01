@@ -1679,6 +1679,8 @@ export interface Spy {
   promotions: string[];
   /** Random Base Game promotion options awaiting the player's selection. */
   promotionChoices?: string[];
+  /** Additional promotion choices earned while an earlier choice is unselected. */
+  pendingPromotionCount?: number;
   status: 'idle' | 'traveling' | 'operating' | 'counterspy';
   targetCityId?: number;
   targetDistrict?: DistrictType;
