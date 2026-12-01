@@ -32,7 +32,7 @@ import {
   availablePantheons, beliefDescription, canFoundPantheon, pantheonFaithCost,
   religionById, cityPressureSummary, cityFollowers,
 } from '../game/religion';
-import { allGreatPersonProgress, canActivateGreatPerson, canRecruit, greatPersonPatronageCost } from '../game/greatPeople';
+import { allGreatPersonProgress, canActivateGreatPerson, canRecruit, greatPersonPatronageCost, greatPersonRestriction } from '../game/greatPeople';
 import { currentGreatPersonOffer } from '../game/greatPersonOffers';
 import { canMoveGreatWorkToCity, moveGreatWorkToCity } from '../game/greatWorks';
 import { currentGovernment, assignedPolicySlots, availableGovernments, unlockedPolicies, policyReconfigurationCost } from '../game/politics';
@@ -1103,6 +1103,7 @@ export function openGreatPeoplePanel(app: GameApp): void {
     for (const cls of GREAT_PERSON_CLASSES) {
       const p = progress[cls];
       const check = p.def ? canRecruit(state, civ, p.def) : null;
+      const restriction = p.def ? greatPersonRestriction(civ, p.def) : undefined;
       const globalOffer = currentGreatPersonOffer(state, cls);
       const waitingOnPassedOffer = !!globalOffer && civ.greatPeoplePassed.includes(globalOffer.id);
       const activationEligible = !!p.def && canActivateGreatPerson(state, civ, p.def, activationCityId);
@@ -1119,6 +1120,7 @@ export function openGreatPeoplePanel(app: GameApp): void {
             ? `Passed on ${globalOffer!.name}; ${Math.floor(p.points)} points retained until another civilization recruits it.`
             : `${Math.floor(p.points)} points retained. No Great Person is currently available in this class.` }) : null,
           p.def?.desc ? el('div', { className: 'small', text: p.def.desc }) : null,
+          restriction ? el('div', { className: 'small muted', text: restriction }) : null,
           el('div', { className: 'gp-actions' },
             p.def ? button(check?.ok ? `Recruit (${p.cost} GP)` : `${Math.floor(p.points)}/${p.cost}`, `btn btn-sm ${check?.ok ? 'btn-primary' : ''}`, () => {
               const r = recruitGreatPersonAction(state, p.def!.id, activationCityId);
@@ -1134,12 +1136,12 @@ export function openGreatPeoplePanel(app: GameApp): void {
               const r = recruitGreatPersonAction(state, p.def!.id, activationCityId, 'gold');
               if (!r.ok) toast(r.reason ?? 'Cannot patronize this Great Person.', 'bad');
               app.refresh(); render();
-            }, { disabled: !p.def || !activationEligible || civ.gold < greatPersonPatronageCost(state, civ, p.def, 'gold'), title: activationEligible ? undefined : p.def?.activationUnitType ? 'Select an owned city with a legal tile for this Great Person unit.' : `Select a city with a completed ${p.def?.activationDistrict ?? 'required'} district.` }) : null,
+            }, { disabled: !p.def || !!restriction || !activationEligible || civ.gold < greatPersonPatronageCost(state, civ, p.def, 'gold'), title: restriction ?? (activationEligible ? undefined : p.def?.activationUnitType ? 'Select an owned city with a legal tile for this Great Person unit.' : `Select a city with a completed ${p.def?.activationDistrict ?? 'required'} district.`) }) : null,
             p.def ? button(`Patronage (${greatPersonPatronageCost(state, civ, p.def, 'faith')} Faith)`, 'btn btn-sm', () => {
               const r = recruitGreatPersonAction(state, p.def!.id, activationCityId, 'faith');
               if (!r.ok) toast(r.reason ?? 'Cannot patronize this Great Person.', 'bad');
               app.refresh(); render();
-            }, { disabled: !p.def || !activationEligible || civ.faith < greatPersonPatronageCost(state, civ, p.def, 'faith'), title: activationEligible ? undefined : p.def?.activationUnitType ? 'Select an owned city with a legal tile for this Great Person unit.' : `Select a city with a completed ${p.def?.activationDistrict ?? 'required'} district.` }) : null,
+            }, { disabled: !p.def || !!restriction || !activationEligible || civ.faith < greatPersonPatronageCost(state, civ, p.def, 'faith'), title: restriction ?? (activationEligible ? undefined : p.def?.activationUnitType ? 'Select an owned city with a legal tile for this Great Person unit.' : `Select a city with a completed ${p.def?.activationDistrict ?? 'required'} district.`) }) : null,
           ),
         ),
       );

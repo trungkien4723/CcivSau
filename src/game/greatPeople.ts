@@ -62,6 +62,12 @@ export function greatPersonPoints(state: GameState, civ: Civ, cls: GreatPersonCl
   return civ.greatPeoplePoints[cls] ?? 0;
 }
 
+export function greatPersonRestriction(civ: Civ, def: GreatPersonDef): string | undefined {
+  return civ.civ === 'maori' && def.class === 'writer'
+    ? 'Māori cannot earn or recruit Great Writers (Mana).'
+    : undefined;
+}
+
 export function canActivateGreatPerson(state: GameState, civ: Civ, def: GreatPersonDef, cityId?: number): boolean {
   if (def.activationUnitType) {
     const city = state.cities.find((entry) => entry.id === cityId && entry.owner === civ.id);
@@ -176,6 +182,8 @@ export function nextGreatPerson(state: GameState, civ: Civ, cls: GreatPersonClas
 export function canRecruit(state: GameState, civ: Civ, def: GreatPersonDef): { ok: boolean; reason?: string; cost: number; points: number } {
   const cost = greatPersonCost(state, civ, def);
   const points = greatPersonPoints(state, civ, def.class);
+  const restriction = greatPersonRestriction(civ, def);
+  if (restriction) return { ok: false, reason: restriction, cost, points };
   if (isGreatPersonTaken(state, def)) return { ok: false, reason: 'Already recruited.', cost, points };
   const currentOffer = nextGreatPerson(state, civ, def.class);
   if (!currentOffer || currentOffer.id !== def.id) {
@@ -188,6 +196,8 @@ export function canRecruit(state: GameState, civ: Civ, def: GreatPersonDef): { o
 export function passGreatPerson(state: GameState, civ: Civ, personId: string): { ok: boolean; reason?: string } {
   const def = GREAT_PERSON_BY_ID[personId];
   if (!def) return { ok: false, reason: 'Unknown Great Person.' };
+  const restriction = greatPersonRestriction(civ, def);
+  if (restriction) return { ok: false, reason: restriction };
   if (isGreatPersonTaken(state, def) || civ.greatPeoplePassed.includes(def.id)) {
     return { ok: false, reason: 'This Great Person is no longer available to pass.' };
   }
@@ -240,6 +250,8 @@ export function recruitGreatPerson(
 ): { ok: boolean; reason?: string } {
   const def = GREAT_PERSON_BY_ID[personId];
   if (!def) return { ok: false, reason: 'Unknown Great Person.' };
+  const restriction = greatPersonRestriction(civ, def);
+  if (restriction) return { ok: false, reason: restriction };
   const capital = capitalOf(state, civ.id);
   const activationCity = state.cities.find((city) => city.id === activationCityId && city.owner === civ.id) ?? capital;
   if (!canActivateGreatPerson(state, civ, def, activationCity?.id)) {
