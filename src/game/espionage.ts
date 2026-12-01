@@ -4,8 +4,22 @@ import { gameSpeedCostMultiplier } from './speed';
 import { gameHasExpansion } from './ruleset';
 import { RNG } from './rng';
 import { SPY_PROMOTIONS } from './data/spyPromotions';
+import { DISTRICT_BY_ID } from './data/districts';
+import { cityDistricts, cityStats } from './yields';
+import { addEraScore } from './moments';
+import { goldenAgeDedicationApplies, normalAgeDedicationApplies } from './dedications';
 
-export type SpyMissionId = 'gainSources' | 'listeningPost';
+export type SpyMissionId = 'gainSources' | 'listeningPost' | 'siphonFunds';
+
+const missionName = (mission: SpyMissionId | string | undefined): string => ({
+  gainSources: 'Gain Sources', listeningPost: 'Listening Post', siphonFunds: 'Siphon Funds',
+})[mission as SpyMissionId] ?? 'Spy Operation';
+
+function hasCommercialHub(state: GameState, cityId: number): boolean {
+  const city = state.cities.find((entry) => entry.id === cityId);
+  return !!city && cityDistricts(state, city)
+    .some(({ type, tile }) => (type === 'commercialHub' || DISTRICT_BY_ID[type]?.replaces === 'commercialHub') && !tile.district?.pillaged);
+}
 
 const isBlackQueen = (civ: Civ): boolean => civ.civ === 'france' && civ.leader === 'Catherine de Medici' &&
   civ.leaderVariantId !== 'catherineMagnificence';
@@ -54,8 +68,11 @@ export function spyOperationalLevel(civ: Civ, spy: Spy): number {
   return spy.level + Number(civ.civ === 'china' && civ.leaderVariantId === 'wuZetian');
 }
 
-export function spyMissionDuration(state: GameState, spy: Spy): number {
-  const standardTurns = spy.promotions.includes('linguist') ? 6 : 8;
+export function spyMissionDuration(state: GameState, spy: Spy, offensive = false): number {
+  const owner = state.civs.find((civ) => civ.spies?.includes(spy));
+  const linguistTurns = spy.promotions.includes('linguist') ? 6 : 8;
+  const standardTurns = offensive && owner && goldenAgeDedicationApplies(owner, 'bodyguardLies')
+    ? Math.round(linguistTurns * 0.75) : linguistTurns;
   return scaledTurns(standardTurns, state);
 }
 
@@ -101,11 +118,14 @@ export function grantCatherineCastleSpy(state: GameState, civ: Civ): boolean {
 }
 
 export function spyMissionBlocker(state: GameState, civId: number, spyId: number, targetCityId: number, mission: SpyMissionId): string | null {
+  if (mission === 'siphonFunds' && !hasCommercialHub(state, targetCityId)) {
+    return 'Siphon Funds requires a completed, unpillaged Commercial Hub.';
+  }
   const alreadyAssigned = state.civs.some((owner) => owner.spies?.some((other) =>
     (owner.id !== civId || other.id !== spyId) && other.status === 'operating' &&
       other.targetCityId === targetCityId && other.mission === mission,
   ));
-  return alreadyAssigned ? `A Spy is already performing ${mission === 'gainSources' ? 'Gain Sources' : 'Listening Post'} in this city.` : null;
+  return alreadyAssigned ? `A Spy is already performing ${missionName(mission)} in this city.` : null;
 }
 
 const scaledTurns = (standardTurns: number, state: GameState): number =>
@@ -140,6 +160,7 @@ export function sendSpyToCity(state: GameState, civId: number, spyId: number, ta
   spy.status = 'traveling';
   spy.turnsRemaining = scaledTurns(3, state);
   spy.mission = undefined;
+  spy.missionTargetOwner = undefined;
   spy.targetDistrict = undefined;
   return { ok: true };
 }
@@ -159,26 +180,74 @@ export function startSpyMission(state: GameState, civId: number, spyId: number, 
   if (Object.values(relation?.alliances ?? {}).some((alliance) => alliance.turns > 0) || (relation?.allianceTurns ?? 0) > 0) {
     return { ok: false, reason: 'Spies cannot operate in an ally’s city.' };
   }
-  if (mission !== 'gainSources' && mission !== 'listeningPost') return { ok: false, reason: 'Unknown Spy operation.' };
+  if (!['gainSources', 'listeningPost', 'siphonFunds'].includes(mission)) return { ok: false, reason: 'Unknown Spy operation.' };
   const blocker = spyMissionBlocker(state, civ.id, spy.id, city.id, mission);
   if (blocker) return { ok: false, reason: blocker };
   spy.status = 'operating';
   spy.mission = mission;
   spy.targetCityId = city.id;
-  spy.turnsRemaining = spyMissionDuration(state, spy);
+  spy.missionTargetOwner = city.owner;
+  spy.turnsRemaining = spyMissionDuration(state, spy, mission === 'siphonFunds');
+  if (mission === 'siphonFunds') spy.missionGoldAccumulated = 0;
   return { ok: true };
 }
 
 function finishMission(state: GameState, civ: Civ, spy: Spy): void {
   const city = state.cities.find((entry) => entry.id === spy.targetCityId);
-  if (!city || city.owner === civ.id) {
+  if (!city || city.owner === civ.id ||
+      spy.missionTargetOwner !== undefined && city.owner !== spy.missionTargetOwner ||
+      spy.mission === 'siphonFunds' && !hasCommercialHub(state, city.id)) {
     spy.status = 'idle';
     spy.mission = undefined;
+    spy.missionTargetOwner = undefined;
     spy.targetCityId = undefined;
     spy.turnsRemaining = undefined;
+    spy.missionGoldAccumulated = undefined;
     return;
   }
-  if (spy.mission === 'gainSources') {
+  if (spy.mission === 'siphonFunds') {
+    // Civ VI exposes target security and spy-level odds; this first pass uses
+    // a community-reported 50/34/16 baseline until those systems are modeled.
+    const rng = new RNG(state.rngState);
+    const outcome = rng.int(0, 99);
+    state.rngState = rng.state;
+    const rankBonus = Math.max(0, spyOperationalLevel(civ, spy) - 1);
+    const successChance = Math.min(80, 50 + rankBonus * 10);
+    const failureCutoff = 100 - Math.max(4, 16 - rankBonus * 4);
+    if (outcome < successChance) {
+      const targetCiv = state.civs.find((entry) => entry.id === city.owner);
+      const stolen = Math.max(0, Math.round(spy.missionGoldAccumulated ?? 0));
+      civ.gold += stolen;
+      if (targetCiv) targetCiv.gold = Math.max(0, targetCiv.gold - stolen);
+      const targetYields = cityStats(state, city).yields;
+      if (civ.leaderVariantId === 'wuZetian') {
+        civ.scienceOverflow += targetYields.science;
+        civ.cultureOverflow += targetYields.culture;
+        civ.faith += targetYields.faith;
+      }
+      if (normalAgeDedicationApplies(civ, 'bodyguardLies')) {
+        addEraScore(state, civ, 1, 'completed a successful offensive Spy operation');
+      }
+      if (civ.isHuman) state.notifications.push({
+        id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+        text: `Siphon Funds succeeded in ${city.name}: +${stolen} Gold${civ.leaderVariantId === 'wuZetian' ? `, +${targetYields.science} Science, +${targetYields.culture} Culture, +${targetYields.faith} Faith` : ''}.`,
+        type: 'good', q: city.q, r: city.r,
+      });
+    } else if (outcome < failureCutoff) {
+      if (civ.isHuman) state.notifications.push({
+        id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+        text: `Siphon Funds failed in ${city.name}; the Spy escaped detection.`, type: 'bad', q: city.q, r: city.r,
+      });
+    } else {
+      civ.spies = (civ.spies ?? []).filter((entry) => entry.id !== spy.id);
+      if (civ.isHuman) state.notifications.push({
+        id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+        text: `The Spy was caught and lost during Siphon Funds in ${city.name}.`, type: 'bad', q: city.q, r: city.r,
+      });
+      return;
+    }
+    spy.missionGoldAccumulated = undefined;
+  } else if (spy.mission === 'gainSources') {
     civ.spySourceBoosts ??= {};
     civ.spySourceBoosts[city.id] = { levelBonus: 2, turnsRemaining: scaledTurns(24, state) };
   } else if (spy.mission === 'listeningPost') {
@@ -188,18 +257,19 @@ function finishMission(state: GameState, civ: Civ, spy: Spy): void {
       relation.spyVisibilityTurns = scaledTurns(8, state);
     }
   }
-  if (civ.isHuman) state.notifications.push({
+  if (civ.isHuman && spy.mission !== 'siphonFunds') state.notifications.push({
     id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
-    text: `${spy.mission === 'gainSources' ? 'Gain Sources' : 'Listening Post'} completed in ${city.name}.`,
+    text: `${missionName(spy.mission)} completed in ${city.name}.`,
     type: 'diplo', q: city.q, r: city.r,
   });
   spy.status = 'idle';
   spy.mission = undefined;
+  spy.missionTargetOwner = undefined;
   spy.targetCityId = city.id;
   spy.turnsRemaining = undefined;
 }
 
-/** Advance agent travel, timed safe operations and their temporary effects. */
+/** Advance Spy travel, timed operations and their temporary effects. */
 export function processSpyTurn(state: GameState, civ: Civ): void {
   // Tick already active effects before finishing current operations so a new
   // 8/24-turn effect retains its full duration when first granted.
@@ -218,6 +288,13 @@ export function processSpyTurn(state: GameState, civ: Civ): void {
     }
   }
   for (const spy of civ.spies ?? []) {
+    if (spy.status === 'operating' && spy.mission === 'siphonFunds' && spy.targetCityId !== undefined) {
+      const targetCity = state.cities.find((city) => city.id === spy.targetCityId);
+      if (targetCity && targetCity.owner === (spy.missionTargetOwner ?? targetCity.owner) &&
+          targetCity.owner !== civ.id && hasCommercialHub(state, targetCity.id)) {
+        spy.missionGoldAccumulated = (spy.missionGoldAccumulated ?? 0) + cityStats(state, targetCity!).yields.gold;
+      }
+    }
     if ((spy.turnsRemaining ?? 0) > 0) spy.turnsRemaining!--;
     if (spy.status === 'traveling' && (spy.turnsRemaining ?? 0) <= 0) {
       const destination = state.cities.find((city) => city.id === spy.targetCityId);

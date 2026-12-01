@@ -1683,6 +1683,9 @@ export interface Spy {
   targetCityId?: number;
   targetDistrict?: DistrictType;
   mission?: string;
+  missionTargetOwner?: number;
+  /** Gold accumulated by an active Siphon Funds operation. */
+  missionGoldAccumulated?: number;
   turnsRemaining?: number;
 }
 
