@@ -2547,7 +2547,7 @@ export function cityStats(state: GameState, city: City): CityStats {
             ? (tile.district.type === 'campus' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'campus')
             : (tile.district.type === 'industrialZone' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'industrialZone'))).length * scotlandHappinessBonus
       : 0;
-    let v = civ?.civ === 'kongo' && civ.leader === 'Mvemba a Nzinga' && cls === 'prophet' || civ?.civ === 'maori' && cls === 'writer' ? 0 :
+    let v = civ?.civ === 'kongo' && civ.leader === 'Mvemba a Nzinga' && cls === 'prophet' ? 0 :
       (greatPeople[cls] + allianceDistrictPoints + capitalPolicyPoints + militaryOrganizationPoints + scotlandDistrictPoints) *
       (1 + ((mods.greatPeoplePct ?? 0) + pingalaGrantsPct) / 100);
     if (city.isCapital && cls === 'scientist') {
@@ -2564,6 +2564,12 @@ export function cityStats(state: GameState, city: City): CityStats {
     if (cls === 'scientist') v *= 1 + (mods.greatScientistPct ?? 0) / 100;
     if (cls === 'prophet') v *= 1 + (mods.greatProphetPct ?? 0) / 100;
     if (civ?.civ === 'kongo' && ['artist', 'musician', 'merchant'].includes(cls)) v *= 1.5;
+    // Mana converts every Great Writer point into Faith instead of silently
+    // discarding it. Keep the converted amount outside Faith-yield modifiers.
+    if (civ?.civ === 'maori' && cls === 'writer') {
+      y.faith += v;
+      v = 0;
+    }
     greatPeople[cls] = v;
   }
   tourism += state.tiles.filter((tile) => tile.cityId === city.id && tile.owner === city.owner &&

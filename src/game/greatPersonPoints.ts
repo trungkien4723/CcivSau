@@ -8,6 +8,10 @@ import { recordNobelGreatPersonPoints } from './swedenCompetitions';
 export function addGreatPersonPoints(state: GameState, civ: Civ, cls: GreatPersonClass, amount: number, cityYieldAlreadyModified = false): void {
   if (!cityYieldAlreadyModified && hasActivePolicy(civ, 'collectivism')) amount *= 0.5;
   if (amount <= 0) return;
+  if (civ.civ === 'maori' && cls === 'writer') {
+    civ.faith += amount;
+    return;
+  }
   const claimed = (personClass: GreatPersonClass) => state.civs.reduce((count, player) =>
     count + player.greatPeopleRecruited.filter((entry) => entry.startsWith(`${personClass}:`)).length, 0);
   const prophetUnavailable = cls === 'prophet' && (
