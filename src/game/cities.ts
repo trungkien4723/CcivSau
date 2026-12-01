@@ -3027,6 +3027,11 @@ export function purchaseCostFaith(state: GameState, city: City, item: Production
       return Math.round(2 * productionCost(state, city, item) *
         (1 - Math.min(100, (mods.faithPurchaseDiscount ?? 0) + localPurchaseDiscount) / 100));
     }
+    if (unit?.class === 'spy' && owner?.civ === 'china' && owner.leaderVariantId === 'wuZetian') {
+      const mods = civMods(state, owner);
+      return Math.round(2 * productionCost(state, city, item) *
+        (1 - Math.min(100, (mods.faithPurchaseDiscount ?? 0) + localPurchaseDiscount) / 100));
+    }
     if (unit?.faithCost) {
       const civ = getCiv(state, city.owner);
       const mods = civ ? civMods(state, civ) : {};
@@ -3186,7 +3191,8 @@ export function faithUnitPurchaseAvailable(state: GameState, city: City, unitId:
   // This answers whether Faith is a purchase currency for the row. Legality
   // (technology, civic and resource requirements) is reported separately so
   // the UI keeps the Faith control visible but disabled when blocked.
-  return !!unit.faithCost || civ.civ === 'ethiopia' && unitId === 'archaeologist' || civ.civ === 'indonesia' && unit.domain === 'sea' || landMilitaryFaithPurchaseAvailable(state, city, unit) ||
+  return !!unit.faithCost || civ.civ === 'china' && civ.leaderVariantId === 'wuZetian' && unit.class === 'spy' ||
+    civ.civ === 'ethiopia' && unitId === 'archaeologist' || civ.civ === 'indonesia' && unit.domain === 'sea' || landMilitaryFaithPurchaseAvailable(state, city, unit) ||
     goldenAgeDedicationApplies(civ, 'monumentality') && isMonumentalityFaithCivilian(unit);
 }
 

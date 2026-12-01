@@ -41,7 +41,7 @@ import { attitudeLabel, canDeclareFormalWar, canDeclareGoldenAgeWar, canDeclareH
 import { allianceAgreements, hasActiveAlliance } from '../game/alliances';
 import { scoreCiv, victoryProgress, victoryName } from '../game/victory';
 import { tradeRouteCapacity, tradeRouteTargets, tradeSummary, routeYields } from '../game/trade';
-import { sendSpyToCity, selectSpyPromotion, spyCapacity, spyMissionBlocker, spyMissionDuration, spyRankName, startSpyMission } from '../game/espionage';
+import { sendSpyToCity, selectSpyPromotion, spyCapacity, spyMissionBlocker, spyMissionDuration, spyOperationalLevel, spyRankName, startSpyMission } from '../game/espionage';
 import { SPY_PROMOTION_BY_ID } from '../game/data/spyPromotions';
 import { nobelCompetitionName } from '../game/swedenCompetitions';
 import { civMods, getSuzerain } from '../game/mods';
@@ -1590,7 +1590,7 @@ export function openDiplomacyPanel(app: GameApp): void {
         el('div', { className: 'diplo-head' },
           el('div', { className: 'option-icon', text: '🕵️' }),
           el('div', { className: 'diplo-name' },
-            el('strong', { text: `Spy ${spy.id} · ${spyRankName(spy.level)}` }),
+            el('strong', { text: `Spy ${spy.id} · ${spyRankName(spyOperationalLevel(civ, spy))}` }),
             el('div', { className: 'small muted', text: currentStatus }),
           ),
         ),

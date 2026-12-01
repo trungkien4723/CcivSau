@@ -19,7 +19,7 @@ import { GREAT_PERSON_BY_ID } from './data/greatPeople';
 import { restoreGreatWorks } from './greatWorks';
 import { RESOURCE_BY_ID } from './data/terrain';
 import { ALL_CONTENT_PACKS, contentPackIncludes, rulesetIncludes } from './ruleset';
-import { grantCatherineCastleSpy, migrateBlackQueenSpyPromotions } from './espionage';
+import { grantCatherineCastleSpy, grantWuDefensiveTacticsSpy, migrateBlackQueenSpyPromotions } from './espionage';
 import { outerDefenseMaxHp } from './cityDefense';
 
 export const SAVE_VERSION = 91;
@@ -555,7 +555,10 @@ export function deserializeGame(raw: string): GameState {
       }
     }
   }
-  for (const civ of state.civs) grantCatherineCastleSpy(state, civ);
+  for (const civ of state.civs) {
+    grantCatherineCastleSpy(state, civ);
+    grantWuDefensiveTacticsSpy(state, civ);
+  }
   // Great Work yields are now based on actual housed records. Rebuild records
   // for legacy saves from the Great People that produced them.
   for (const civ of state.civs) restoreGreatWorks(state, civ, saveVersion < 74);

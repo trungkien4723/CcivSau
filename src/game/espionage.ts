@@ -50,6 +50,10 @@ export function spyRankName(level: number): string {
   return ['Recruit', 'Agent', 'Secret Agent', 'Master Spy'][Math.max(1, Math.min(4, Math.floor(level))) - 1] ?? 'Recruit';
 }
 
+export function spyOperationalLevel(civ: Civ, spy: Spy): number {
+  return spy.level + Number(civ.civ === 'china' && civ.leaderVariantId === 'wuZetian');
+}
+
 export function spyMissionDuration(state: GameState, spy: Spy): number {
   const standardTurns = spy.promotions.includes('linguist') ? 6 : 8;
   return scaledTurns(standardTurns, state);
@@ -64,7 +68,22 @@ export function spyCapacity(civ: Civ): number {
     Number(civ.techs.includes('computers'));
   const catherineCapacity = civ.civ === 'france' && civ.leader === 'Catherine de Medici' &&
     civ.leaderVariantId !== 'catherineMagnificence' && civ.techs.includes('castles') ? 1 : 0;
-  return baseCapacity + catherineCapacity;
+  const wuCapacity = civ.civ === 'china' && civ.leaderVariantId === 'wuZetian' && civ.civics.includes('defensiveTactics') ? 1 : 0;
+  return baseCapacity + catherineCapacity + wuCapacity;
+}
+
+/** Wu Zetian gains a free Spy and one additional slot at Defensive Tactics. */
+export function grantWuDefensiveTacticsSpy(state: GameState, civ: Civ): boolean {
+  if (civ.civ !== 'china' || civ.leaderVariantId !== 'wuZetian' ||
+      !civ.civics.includes('defensiveTactics') || civ.flags.wuDefensiveTacticsSpyGranted) return false;
+  civ.spies ??= [];
+  civ.spies.push(createSpy(state, civ, civ.spies.reduce((max, spy) => Math.max(max, spy.id), 0) + 1, null));
+  civ.flags.wuDefensiveTacticsSpyGranted = 1;
+  if (civ.isHuman) state.notifications.push({
+    id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+    text: 'Wu Zetian’s Manual of Entrapment grants a free Spy and +1 Spy capacity.', type: 'diplo',
+  });
+  return true;
 }
 
 /** Catherine's Black Queen receives one free Spy and one capacity at Castles. */
@@ -165,7 +184,7 @@ function finishMission(state: GameState, civ: Civ, spy: Spy): void {
   } else if (spy.mission === 'listeningPost') {
     const relation = civ.diplomacy[city.owner];
     if (relation) {
-      relation.spyVisibilityLevel = Math.max(relation.spyVisibilityLevel ?? 0, spy.level >= 3 ? 2 : 1);
+      relation.spyVisibilityLevel = Math.max(relation.spyVisibilityLevel ?? 0, spyOperationalLevel(civ, spy) >= 3 ? 2 : 1);
       relation.spyVisibilityTurns = scaledTurns(8, state);
     }
   }

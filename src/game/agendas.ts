@@ -165,6 +165,10 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
       return result(!cityStateCompetition, cityStateCompetition);
     }
     case 'china': {
+      if (actor.leaderVariantId === 'wuZetian') {
+        const nearbyCity = theirs.some((city) => ours.some((own) => hexDistance(city.q, city.r, own.q, own.r) <= 6));
+        return result(armyRatio < 0.9 && !nearbyCity, armyRatio > 1.2 || nearbyCity);
+      }
       if (actor.leaderVariantId === 'qinUnifier') {
         const destroyedBarbarianCamp = (target.flags['clearedBarbCamp'] ?? 0) > 0;
         return result(!destroyedBarbarianCamp, destroyedBarbarianCamp);

@@ -69,6 +69,11 @@ export const CIVS: CivDef[] = [
       abilityName: 'Gerege',
       abilityDesc: 'One extra Economic policy slot in any Government. Receive a random Eureka and Inspiration when establishing a Trading Post in another civilization’s city for the first time.',
       agenda: 'Pax Mongolica: likes civilizations with both a strong military and high Gold income; dislikes those with a weak military or low income.',
+    }, {
+      id: 'wuZetian', leader: 'Wu Zetian', leaderTitle: 'Empress of China',
+      abilityName: 'Manual of Entrapment',
+      abilityDesc: 'All Spies operate one level higher. Successful offensive missions grant Culture, Science, and Faith equal to 100% of the targeted city’s yields that turn. Defensive Tactics grants a free Spy and +1 Spy capacity; Spies may be purchased with Faith.',
+      agenda: 'Court Intrigue: likes civilizations that pose no threat; dislikes strong militaries and nearby cities.',
     }],
     mods: { eurekaPct: 10, inspirationPct: 10 },
     uniqueUnit: 'crouchingTiger', uniqueImprovement: 'greatWall',

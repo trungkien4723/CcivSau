@@ -15,7 +15,7 @@ import { dedicationsAvailableInEra, goldenAgeDedicationApplies, requiredDedicati
 import { applyDedicationSelectionRewards } from './dedicationRewards';
 import { gameHasExpansion, rulesetIncludes } from './ruleset';
 import { hasSuzerainBonus } from './mods';
-import { grantCatherineCastleSpy } from './espionage';
+import { grantCatherineCastleSpy, grantWuDefensiveTacticsSpy } from './espionage';
 import { grantComandanteGeneral } from './granColombia';
 import { grantCreePotteryTrader } from './cree';
 import { grantFreeUnitOrQueue, spawnUnit } from './spawn';
@@ -498,6 +498,7 @@ export function completeCivic(state: GameState, civ: Civ, civicId: string, overf
   );
   if (firstCompletion) awardFirstResearchOfEra(state, civ, c.era, 'civic');
   if (firstCompletion) civ.civics.push(civicId);
+  if (firstCompletion && civicId === 'defensiveTactics') grantWuDefensiveTacticsSpy(state, civ);
   // Code of Laws is the first Civic: completing it establishes the default
   // Chiefdom government so the newly unlocked Military/Economic cards can be
   // equipped immediately, as in Civ VI. Requiring a separate Government
