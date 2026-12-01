@@ -320,6 +320,12 @@ export const CIVS: CivDef[] = [
     color: '#8e2f4f', color2: '#e8c547',
     abilityName: 'Satrapies', abilityDesc: '+1 Trade Route capacity after Political Philosophy. Domestic Trade Routes provide +2 Gold and +1 Culture; roads in Persian territory are one level more advanced.',
     leaderAbilityName: 'Fall of Babylon', leaderAbilityDesc: '+2 Movement for all units for the first 10 turns after declaring a Surprise War on a major civilization; +5 Loyalty per turn in occupied cities with a garrisoned unit.',
+    alternateLeaders: [{
+      id: 'naderShah', leader: 'Nader Shah', leaderTitle: 'Shah of Persia',
+      abilityName: 'Sword of Persia',
+      abilityDesc: '+5 Combat Strength when attacking full-Health Units. Cities not founded by Nader Shah receive +2 Faith and +3 Gold on Domestic Trade Routes.',
+      agenda: 'Jazayerchi: likes civilizations with many Land units and dislikes those with few.',
+    }],
     mods: {},
     uniqueUnit: 'immortal', uniqueImprovement: 'pairidaeza',
     agenda: 'Opportunist: likes leaders who have declared Surprise Wars; dismisses leaders who do not use Surprise War declarations.',

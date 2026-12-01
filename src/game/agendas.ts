@@ -320,6 +320,13 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
     case 'scythia': return result(!!target.diplomacy[actor.id]?.friendship,
       (target.flags[`surpriseWarAgainstFriend:${actor.id}`] ?? 0) > 0);
     case 'persia': {
+      if (actor.leaderVariantId === 'naderShah') {
+        const landArmySize = (civ: Civ) => militaryUnits(state, civ)
+          .filter((unit) => UNIT_BY_ID[unit.type]?.domain === 'land').length;
+        const ourLandUnits = landArmySize(actor);
+        const theirLandUnits = landArmySize(target);
+        return result(theirLandUnits >= ourLandUnits, theirLandUnits < ourLandUnits * 0.6);
+      }
       const surpriseDeclarations = target.flags['surpriseWarDeclarations'] ?? 0;
       // A calendar-turn cutoff is not part of the agenda. Treat a recorded
       // ordinary declaration as evidence that the leader has chosen war

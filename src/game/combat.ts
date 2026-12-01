@@ -1003,6 +1003,8 @@ function effectiveStrength(state: GameState, unit: Unit, attacking: boolean, isD
     + (unit.leaderCombatStrengthBonus ?? 0)
     + (attacking && targetKind === 'city' ? unit.greatPersonDistrictDefenseBonus ?? 0 : 0);
   if (attacking && civ?.leaderVariantId === 'juliusCaesar' && combatTarget?.owner === -1) strength += 5;
+  // Sword of Persia applies to attacks against full-health units, never cities.
+  if (attacking && targetKind === 'unit' && civ?.leaderVariantId === 'naderShah' && opposingUnit?.hp === 100) strength += 5;
   if (def.unusedMovementCombatBonus && unit.moves > 0) {
     // Carolean's Gå-På adds strength for each unused Movement point on either
     // attack or defense; the reference game rounds a remaining fraction up.

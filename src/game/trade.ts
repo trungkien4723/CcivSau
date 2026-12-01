@@ -317,6 +317,12 @@ export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: 
       y.gold += 2;
       y.culture += 1;
     }
+    // Domestic-route yields are credited to the origin city. Captured cities
+    // retain their original founder, which is the eligibility test in Sword of Persia.
+    if (civ.leaderVariantId === 'naderShah' && fromCity.originalOwner !== civ.id) {
+      y.faith += 2;
+      y.gold += 3;
+    }
   } else {
     y.gold = 3;
     // Zhang Qian and Marco Polo add the same Gold to the foreign route's
