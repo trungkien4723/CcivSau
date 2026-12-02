@@ -446,12 +446,20 @@ export function cultureBombAroundTile(state: GameState, ownerId: number, sourceT
     tile.owner = ownerId;
     tile.cityId = sourceTile.cityId;
   }
-  const foundedReligion = owner?.civ === 'poland' ? state.religions.find((religion) => religion.founder === ownerId) : undefined;
-  if (foundedReligion) for (const cityId of affectedCityIds) {
+  // The April 2021 balance update changed Jadwiga's Culture Bomb conversion
+  // from Poland's founded Religion to the Religion followed by a majority of
+  // Polish cities. The older Civilopedia text still describes the old rule.
+  const polishCities = owner?.civ === 'poland' ? state.cities.filter((city) => city.owner === ownerId) : [];
+  const polishReligionCounts = new Map<number, number>();
+  for (const city of polishCities) {
+    if (city.religion !== null) polishReligionCounts.set(city.religion, (polishReligionCounts.get(city.religion) ?? 0) + 1);
+  }
+  const majorityReligionId = [...polishReligionCounts].find(([, count]) => count > polishCities.length / 2)?.[0];
+  if (majorityReligionId !== undefined) for (const cityId of affectedCityIds) {
     const city = state.cities.find((candidate) => candidate.id === cityId);
     if (!city) continue;
     const totalPressure = Object.values(city.pressure).reduce((sum, pressure) => sum + pressure, 0);
-    spreadReligion(state, foundedReligion.id, city, totalPressure + 1);
+    spreadReligion(state, majorityReligionId, city, totalPressure + 1);
   }
   return candidates.length;
 }
