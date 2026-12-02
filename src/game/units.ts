@@ -897,7 +897,7 @@ const IMPROVEMENT_VALID_FEATURES: Record<string, string[]> = {
   stepwell: [],
   terraceFarm: ['volcanicSoil'],
   tradingDome: [],
-  ziggurat: [],
+  ziggurat: ['floodplains'],
 };
 
 export function improvementValidForTile(state: GameState, civ: Civ, tile: Tile, imp: ImprovementDef, opts: { ignoreTech?: boolean } = {}): boolean {
@@ -963,7 +963,7 @@ export function improvementValidForTile(state: GameState, civ: Civ, tile: Tile, 
       !tileNeighbors(state, tile).some((neighbor) => !isWater(neighbor)) ||
       tileNeighbors(state, tile).some((neighbor) => neighbor.improvement === 'feitoria') ||
       !hasEligibleFeitoriaResource)) return false;
-  if (imp.id === 'nubianPyramid' && (tile.terrain !== 'desert' ||
+  if (imp.id === 'nubianPyramid' && ((tile.terrain !== 'desert' && tile.feature !== 'floodplains') ||
       (tile.feature !== undefined && tile.feature !== 'floodplains') || tile.resource !== undefined)) return false;
   // Golf Courses can use Woods or Rainforest only after Mercantilism; no
   // other feature (including Marsh) is a valid Golf Course location.
@@ -1036,6 +1036,7 @@ export function improvementValidForTile(state: GameState, civ: Civ, tile: Tile, 
   }
   if (imp.terrain && !imp.terrain.includes(tile.terrain) &&
       !(imp.id === 'farm' && civ.civ === 'canada' && tile.terrain === 'tundra') &&
+      !(imp.id === 'nubianPyramid' && tile.feature === 'floodplains') &&
       !(imp.id === 'seasideResort' && gsVolcanicSoil) && !(imp.id === 'terraceFarm' && gsVolcanicSoil) &&
       !(imp.id === 'moai' && gsVolcanicSoil)) return false;
   // Outback Stations may use Hills only in Desert; the terrain list alone
