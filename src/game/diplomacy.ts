@@ -52,8 +52,11 @@ export function diplomaticVisibilityLevel(state: GameState, civ: Civ, otherId: n
     state.cities.find((city) => city.id === route.toCity)?.owner === otherId);
   const mongolianTradingPost = civ.civ === 'mongolia' && state.cities.some((city) =>
     city.owner === otherId && city.tradingPostOwners?.includes(civ.id));
-  return printing + blackQueen + Number(activeTradeRoute) + Number(mongolianTradingPost) +
-    (relation.spyVisibilityLevel ?? 0);
+  // Access levels run from None (0) through Top Secret (4). Keep the stored
+  // source tally from exceeding the final level: combat consumes this value
+  // directly, while the UI label is independently clamped for display.
+  return Math.min(4, printing + blackQueen + Number(activeTradeRoute) + Number(mongolianTradingPost) +
+    (relation.spyVisibilityLevel ?? 0));
 }
 
 export function diplomaticVisibilityName(level: number): string {
