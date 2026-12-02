@@ -897,6 +897,13 @@ export function districtAdjacencyYields(state: GameState, city: City, tile: Tile
     case 'royalDockyard':
       y.gold += seaResources + districtAdjacencyBonus;
       if (cityCenterAdj) y.gold += 2;
+      if (type === 'royalDockyard') {
+        const capital = state.cities.find((candidate) => candidate.owner === city.owner && candidate.isCapital);
+        const capitalTile = capital ? getTile(state, capital.q, capital.r) : undefined;
+        // The foreign-continent Dockyard bonus is an adjacency yield, so
+        // Harbor adjacency policy cards also modify it.
+        if (capitalTile && tile.continent !== capitalTile.continent) y.gold += 2;
+      }
       break;
     default:
       break;
@@ -1809,11 +1816,6 @@ export function cityStats(state: GameState, city: City): CityStats {
         amenities += 1;
       }
       defense += dd.defense ?? 0;
-      if (t.district.type === 'royalDockyard') {
-        const capital = state.cities.find((candidate) => candidate.owner === city.owner && candidate.isCapital);
-        const capitalTile = capital ? getTile(state, capital.q, capital.r) : undefined;
-        if (capitalTile && t.continent !== capitalTile.continent) y.gold += 2;
-      }
       for (const cls of GREAT_PERSON_CLASSES) {
         greatPeople[cls] += dd.greatPeople?.[cls] ?? 0;
       }
