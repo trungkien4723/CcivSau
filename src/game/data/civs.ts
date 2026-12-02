@@ -497,7 +497,7 @@ export const CIVS: CivDef[] = [
   },
   {
     id: 'indonesia', name: 'Indonesia', adjective: 'Indonesian', leader: 'Gitarja', leaderTitle: 'Queen', color: '#b72e34', color2: '#f3f1e8',
-    abilityName: 'Great Nusantara', abilityDesc: 'Coast and Lake tiles provide minor adjacency to Holy Sites, Campuses, Industrial Zones, and Theater Squares. Entertainment Complexes adjacent to Coast or Lake provide +1 Amenity.',
+    abilityName: 'Great Nusantara', abilityDesc: 'Coast and Lake tiles provide minor adjacency to Holy Sites, Campuses, Industrial Zones, and Theater Squares. Entertainment Complexes adjacent to Coast provide +1 Amenity.',
     leaderAbilityName: 'Exalted Goddess of the Three Worlds', leaderAbilityDesc: 'Naval units can be purchased with Faith. Religious units pay no Movement to embark or disembark. City Centers adjacent to Coast or Lake provide +2 Faith.',
     mods: {}, uniqueUnit: 'jong', uniqueImprovement: 'kampung', startBias: ['coast'], agenda: 'Archipelagic State: likes civilizations that avoid settling or conquering cities on small landmasses; dislikes those with many cities on small islands.',
     cityNames: ['Jakarta', 'Surabaya', 'Medan', 'Bandung', 'Semarang', 'Makassar', 'Palembang', 'Yogyakarta', 'Malang', 'Manado', 'Denpasar', 'Ambon'],
