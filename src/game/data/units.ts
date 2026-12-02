@@ -457,9 +457,9 @@ export const UNITS: UnitDef[] = [
   {
     id: 'barbaryCorsair', name: 'Barbary Corsair', class: 'navalRaider', domain: 'sea', era: 'medieval', cost: 240, maintenance: 3,
     strength: 40, rangedStrength: 50, range: 2, movement: 4, sight: 2, civic: 'medievalFaires',
-    uniqueTo: 'ottomans', replaces: 'privateer', upgradesTo: 'submarine',
+    uniqueTo: 'ottomans', replaces: 'privateer', upgradeTargets: ['submarine', 'uBoat'],
     hiddenFromNonAdjacent: true, revealsUnitClass: 'navalRaider', coastalRaidsCostNoMovement: true,
-    desc: 'Ottoman unique Medieval Naval Raider replacing the Privateer. Coastal raids do not consume Movement. Hidden from non-Naval Raiders unless adjacent and reveals Naval Raiders within sight.',
+    desc: 'Ottoman unique Medieval Naval Raider replacing the Privateer. Coastal raids do not consume Movement. Hidden from non-Naval Raiders unless adjacent and reveals Naval Raiders within sight. Upgrades to Submarine or U-Boat.',
     icon: '🏴‍☠️',
   },
   {
