@@ -1819,10 +1819,9 @@ export function resolveUnitCombat(state: GameState, attacker: Unit, defender: Un
       const route = routeOwner?.tradeRoutes.find((candidate) => candidate.id === defender.tradeRouteId);
       const plunderer = getCiv(state, attacker.owner);
       if (route && plunderer) {
-        // GS grants Gold for plundering a route; sea routes pay 50% more,
-        // with Great Admirals able to increase that sea-route reward further.
-        // Standard reward scales with speed and pillage-yield modifiers.
-        // Era scaling remains unverified against the executable rules data.
+        // Trade Route plunder is a separate reward action from pillaging an
+        // improvement or district. Its game-speed and percentage modifiers are
+        // modeled here; whether its base reward scales by era is unverified.
         const isSeaRoute = route.path?.some((point) => {
           const tile = getTile(state, point.q, point.r);
           return !!tile && isWater(tile);
