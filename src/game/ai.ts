@@ -233,6 +233,25 @@ function settlerCommitmentCount(state: GameState, civ: Civ): number {
   return units + queued;
 }
 
+function queuePreferredDistrict(state: GameState, civ: Civ, city: City, harborAllowed: boolean): boolean {
+  if (districtCountForCity(state, city) >= maxDistricts(state, city)) return false;
+  const avail = availableDistrictsForCity(state, city);
+  const priority: Record<string, number> = {
+    campus: 100, commercialHub: 92, harbor: 86, royalDockyard: 86, holySite: civ.religion ? 72 : 155, lavra: civ.religion ? 72 : 155, theaterSquare: 62,
+    industrialZone: 58, hansa: 58, encampment: 48, thanh: 48, aqueduct: 52, entertainmentComplex: 36, streetCarnival: 36,
+    neighborhood: 30, mbanza: 30, spaceport: 200,
+  };
+  const sorted = avail.slice().sort((a, b) => (priority[b] ?? 0) - (priority[a] ?? 0));
+  for (const type of sorted) {
+    if (type === 'aqueduct' || type === 'neighborhood' || type === 'mbanza') continue;
+    if (type === 'harbor' && !harborAllowed) continue;
+    const tile = findDistrictTile(state, city, type);
+    if (!tile) continue;
+    if (queueItem(state, city, { kind: 'district', id: type, q: tile.q, r: tile.r, progress: 0 })) return true;
+  }
+  return false;
+}
+
 function aiCityProduction(state: GameState, civ: Civ, city: City): void {
   if (city.production.length > 0) {
     const current = city.production[0];
@@ -304,6 +323,10 @@ function aiCityProduction(state: GameState, civ: Civ, city: City): void {
       if (nhTile && queueItem(state, city, { kind: 'district', id: districtType, q: nhTile.q, r: nhTile.r, progress: 0 })) return;
     }
   }
+  // Amanitore's City Planner agenda always seeks to fill each city's
+  // population-based District capacity; give that plan priority over routine
+  // peacetime military production when a legal, placeable District exists.
+  if (civ.civ === 'nubia' && queuePreferredDistrict(state, civ, city, harborAllowed)) return;
   const militaryTarget = cities.length + (atWar ? 4 : 1);
   if (military.length < militaryTarget) {
     const warriorMonk = availableUnitsForCiv(state, civ).find((unit) => unit.id === 'warriorMonk');
@@ -316,23 +339,9 @@ function aiCityProduction(state: GameState, civ: Civ, city: City): void {
       if (queueItem(state, city, { kind: 'unit', id: best.id, progress: 0 })) return;
     }
   }
-  // Districts are the backbone of a strong economy.
-  if (districtCountForCity(state, city) < maxDistricts(state, city)) {
-    const avail = availableDistrictsForCity(state, city);
-    const priority: Record<string, number> = {
-      campus: 100, commercialHub: 92, harbor: 86, royalDockyard: 86, holySite: civ.religion ? 72 : 155, lavra: civ.religion ? 72 : 155, theaterSquare: 62,
-      industrialZone: 58, hansa: 58, encampment: 48, thanh: 48, aqueduct: 52, entertainmentComplex: 36, streetCarnival: 36,
-      neighborhood: 30, mbanza: 30, spaceport: 200,
-    };
-    const sorted = avail.slice().sort((a, b) => (priority[b] ?? 0) - (priority[a] ?? 0));
-    for (const type of sorted) {
-      if (type === 'aqueduct' || type === 'neighborhood' || type === 'mbanza') continue;
-      if (type === 'harbor' && !harborAllowed) continue;
-      const tile = findDistrictTile(state, city, type);
-      if (!tile) continue;
-      if (queueItem(state, city, { kind: 'district', id: type, q: tile.q, r: tile.r, progress: 0 })) return;
-    }
-  }
+  // Districts are the backbone of a strong economy. Amanitore already got an
+  // earlier chance to prioritize these for City Planner.
+  if (civ.civ !== 'nubia' && queuePreferredDistrict(state, civ, city, harborAllowed)) return;
   // Buildings: cheap and useful first.
   const buildings = availableBuildingsForCity(state, city);
   const built = cityStats(state, city).buildings;
