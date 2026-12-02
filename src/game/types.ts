@@ -1498,7 +1498,7 @@ export interface AllianceAgreement {
 export type AllianceType = 'research' | 'cultural' | 'military' | 'religious' | 'economic';
 
 export type NobelCompetitionType = 'nobelPeacePrize' | 'nobelPrizeInPhysics' | 'nobelPrizeInLiterature';
-export type ScoredCompetitionType = NobelCompetitionType | 'worldGames' | 'internationalSpaceStation';
+export type ScoredCompetitionType = NobelCompetitionType | 'worldGames' | 'internationalSpaceStation' | 'worldsFair';
 
 export interface ActiveNobelCompetition {
   type: ScoredCompetitionType;
