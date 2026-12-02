@@ -337,6 +337,16 @@ function aiCityProduction(state: GameState, civ: Civ, city: City): void {
         .sort((a, b) => cityStats(state, b).yields.production - cityStats(state, a).yields.production)[0]?.id === city.id) {
     if (queueItem(state, city, { kind: 'project', id: 'trainAstronauts', progress: 0 })) return;
   }
+  const climateParticipant = scoredCompetition?.type === 'climateAccords' &&
+    (!scoredCompetition.participants || scoredCompetition.participants.includes(civ.id));
+  const climateProject = climateParticipant && availableProjectsForCity(state, city).find((id) =>
+    ['decommissionCoalPowerPlant', 'decommissionOilPowerPlant', 'decommissionNuclearPowerPlant'].includes(id));
+  if (climateProject && cities.filter((candidate) => candidate.owner === civ.id &&
+      availableProjectsForCity(state, candidate).some((id) =>
+        ['decommissionCoalPowerPlant', 'decommissionOilPowerPlant', 'decommissionNuclearPowerPlant'].includes(id)))
+      .sort((a, b) => cityStats(state, b).yields.production - cityStats(state, a).yields.production)[0]?.id === city.id) {
+    if (queueItem(state, city, { kind: 'project', id: climateProject, progress: 0 })) return;
+  }
   // Amanitore's City Planner agenda always seeks to fill each city's
   // population-based District capacity; give that plan priority over routine
   // peacetime military production when a legal, placeable District exists.

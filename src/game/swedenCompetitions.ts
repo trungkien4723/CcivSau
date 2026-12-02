@@ -47,6 +47,8 @@ export function startNobelCompetition(state: GameState, type: NobelCompetitionTy
 function startScoredCompetition(state: GameState, type: ScoredCompetitionType, participants?: number[]): boolean {
   const eligible = type === 'worldGames'
     ? eraIndex(state.worldEra) >= eraIndex('atomic')
+    : type === 'climateAccords'
+      ? eraIndex(state.worldEra) >= eraIndex('atomic')
     : type === 'internationalSpaceStation'
       ? eraIndex(state.worldEra) >= eraIndex('information')
       : type === 'worldsFair'
@@ -67,6 +69,7 @@ function startScoredCompetition(state: GameState, type: ScoredCompetitionType, p
 
 export function nobelCompetitionName(type: ScoredCompetitionType): string {
   if (type === 'worldGames') return 'World Games';
+  if (type === 'climateAccords') return 'Climate Accords';
   if (type === 'internationalSpaceStation') return 'International Space Station';
   if (type === 'worldsFair') return "World's Fair";
   return type === 'nobelPeacePrize' ? 'Nobel Peace Prize'
@@ -160,6 +163,11 @@ function awardWorldsFairTier(state: GameState, civ: Civ, tier: 1 | 2 | 3): void 
   }
 }
 
+function awardClimateAccordsTier(state: GameState, civ: Civ, tier: 1 | 2 | 3): void {
+  if (tier === 1) civ.diplomaticVictoryPoints += 2;
+  else awardCompetitionFavor(state, civ, tier === 2 ? 100 : 50);
+}
+
 function scoreWorldGamesInfrastructure(state: GameState): void {
   const contest = state.activeNobelCompetition;
   if (!contest || contest.type !== 'worldGames') return;
@@ -182,6 +190,18 @@ function scoreInternationalSpaceStationInfrastructure(state: GameState): void {
       return sum + (type === 'spaceport' ? 5 : type === 'campus' ? 1 : 0);
     }, 0);
     addCompetitionScore(state, civ, points, 'internationalSpaceStation');
+  }
+}
+
+function scoreClimateAccordsEmissions(state: GameState): void {
+  const contest = state.activeNobelCompetition;
+  if (!contest || contest.type !== 'climateAccords') return;
+  const polluters = state.civs.filter((civ) => civ.alive && !civ.isCityState);
+  const highestEmissions = Math.max(0, ...polluters.map((civ) => civ.flags.climateCO2 ?? 0));
+  for (const civ of polluters) {
+    if (!isCompetitionParticipant(state, civ.id)) continue;
+    const emissions = civ.flags.climateCO2 ?? 0;
+    addCompetitionScore(state, civ, Math.max(0, highestEmissions - emissions), 'climateAccords');
   }
 }
 
@@ -214,6 +234,10 @@ function settleNobelCompetition(state: GameState): void {
       else if (contest.type === 'worldsFair') {
         awardWorldsFairTier(state, civ, tier);
         if (tier === 1) awardWorldsFairTier(state, civ, 2);
+      }
+      else if (contest.type === 'climateAccords') {
+        awardClimateAccordsTier(state, civ, tier);
+        if (tier === 1) awardClimateAccordsTier(state, civ, 2);
       }
       else {
         awardNobelTier(state, civ, contest.type, tier);
@@ -292,6 +316,8 @@ function startableNobelCompetition(state: GameState, type: ScoredCompetitionType
   return gameHasExpansion(state, 'gatheringStorm') && !state.activeNobelCompetition &&
     !state.worldCongressNobelProposal && (type === 'worldGames'
       ? eraIndex(state.worldEra) >= eraIndex('atomic')
+      : type === 'climateAccords'
+        ? eraIndex(state.worldEra) >= eraIndex('atomic')
       : type === 'internationalSpaceStation'
         ? eraIndex(state.worldEra) >= eraIndex('information')
         : type === 'worldsFair'
@@ -308,10 +334,11 @@ export function processNobelCongressSchedule(state: GameState): void {
     return;
   }
   const hasSweden = state.civs.some((civ) => civ.alive && civ.civ === 'sweden');
-  if (!hasSweden && state.activeNobelCompetition && !['worldGames', 'internationalSpaceStation', 'worldsFair'].includes(state.activeNobelCompetition.type)) delete state.activeNobelCompetition;
-  if (!hasSweden && state.worldCongressNobelProposal && !['worldGames', 'internationalSpaceStation', 'worldsFair'].includes(state.worldCongressNobelProposal.type)) delete state.worldCongressNobelProposal;
+  if (!hasSweden && state.activeNobelCompetition && !['worldGames', 'climateAccords', 'internationalSpaceStation', 'worldsFair'].includes(state.activeNobelCompetition.type)) delete state.activeNobelCompetition;
+  if (!hasSweden && state.worldCongressNobelProposal && !['worldGames', 'climateAccords', 'internationalSpaceStation', 'worldsFair'].includes(state.worldCongressNobelProposal.type)) delete state.worldCongressNobelProposal;
   scoreWorldGamesInfrastructure(state);
   scoreInternationalSpaceStationInfrastructure(state);
+  scoreClimateAccordsEmissions(state);
   settleNobelCompetition(state);
   if (eraIndex(state.worldEra) < eraIndex('medieval')) return;
   if (state.worldCongressNextSessionTurn === undefined) state.worldCongressNextSessionTurn = state.turn;
@@ -324,6 +351,7 @@ export function processNobelCongressSchedule(state: GameState): void {
     candidates.push('nobelPeacePrize', 'nobelPrizeInPhysics', 'nobelPrizeInLiterature');
   }
   if (eraIndex(state.worldEra) >= eraIndex('atomic')) candidates.push('worldGames');
+  if (eraIndex(state.worldEra) >= eraIndex('atomic')) candidates.push('climateAccords');
   if (eraIndex(state.worldEra) >= eraIndex('information')) candidates.push('internationalSpaceStation');
   if (eraIndex(state.worldEra) >= eraIndex('modern')) candidates.push('worldsFair');
   if (!candidates.length) return;

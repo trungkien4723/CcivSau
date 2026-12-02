@@ -1202,6 +1202,14 @@ export function productionBlockerReason(state: GameState, city: City, item: Prod
         state.activeNobelCompetition.participants && !state.activeNobelCompetition.participants.includes(civ.id))) {
       return 'Train Astronauts is available only to participants in an active International Space Station competition.';
     }
+    if (p.effect === 'climateAccordsDecommission' && (state.activeNobelCompetition?.type !== 'climateAccords' ||
+        state.activeNobelCompetition.participants && !state.activeNobelCompetition.participants.includes(civ.id))) {
+      return 'Power Plant decommission projects are available only to participants in active Climate Accords.';
+    }
+    if (p.requiredBuilding && !city.buildings.includes(p.requiredBuilding) &&
+        !state.tiles.some((tile) => tile.cityId === city.id && tile.district?.complete && tile.district.buildings.includes(p.requiredBuilding!))) {
+      return `Requires the ${BUILDING_BY_ID[p.requiredBuilding]?.name ?? p.requiredBuilding}.`;
+    }
     if (p.id === 'breadAndCircuses') {
       if (!hasDistrict(state, city, 'entertainmentComplex') && !hasDistrict(state, city, 'waterPark')) {
         return 'Requires an Entertainment Complex or Water Park.';
@@ -1603,6 +1611,10 @@ export function availableProjectsForCity(state: GameState, city: City): string[]
         state.activeNobelCompetition.participants && !state.activeNobelCompetition.participants.includes(civ.id))) return false;
     if (p.effect === 'internationalSpaceStationTraining' && (state.activeNobelCompetition?.type !== 'internationalSpaceStation' ||
         state.activeNobelCompetition.participants && !state.activeNobelCompetition.participants.includes(civ.id))) return false;
+    if (p.effect === 'climateAccordsDecommission' && (state.activeNobelCompetition?.type !== 'climateAccords' ||
+        state.activeNobelCompetition.participants && !state.activeNobelCompetition.participants.includes(civ.id))) return false;
+    if (p.requiredBuilding && !city.buildings.includes(p.requiredBuilding) &&
+        !state.tiles.some((tile) => tile.cityId === city.id && tile.district?.complete && tile.district.buildings.includes(p.requiredBuilding!))) return false;
     if (p.effect === 'moveCapital' && (civ.leader !== 'Dido' || city.originalOwner !== civ.id || city.isCapital ||
       !state.tiles.some((tile) => tile.cityId === city.id && tile.district?.complete && !tile.district.pillaged && tile.district.type === 'cothon'))) return false;
     if (p.id === 'carnival' && !hasDistrict(state, city, 'streetCarnival') && !hasDistrict(state, city, 'copacabana')) return false;
@@ -2112,6 +2124,26 @@ function applyProject(state: GameState, civ: Civ, city: City, projectId: string,
         (!competition.participants || competition.participants.includes(civ.id))) {
       competition.scores[civ.id] = (competition.scores[civ.id] ?? 0) + 30;
     }
+    return;
+  }
+  if (p.effect === 'climateAccordsDecommission') {
+    const competition = state.activeNobelCompetition;
+    const buildingId = p.requiredBuilding;
+    if (competition?.type !== 'climateAccords' || !buildingId ||
+        competition.participants && !competition.participants.includes(civ.id)) return;
+    city.buildings = city.buildings.filter((id) => id !== buildingId);
+    city.pillagedBuildings = city.pillagedBuildings?.filter((id) => id !== buildingId);
+    for (const tile of state.tiles) {
+      if (tile.cityId !== city.id || !tile.district) continue;
+      tile.district.buildings = tile.district.buildings.filter((id) => id !== buildingId);
+      tile.district.pillagedBuildings = tile.district.pillagedBuildings?.filter((id) => id !== buildingId);
+    }
+    competition.scores[civ.id] = (competition.scores[civ.id] ?? 0) + 100;
+    if (civ.isHuman) state.notifications.push({
+      id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+      text: `${p.name} completed in ${city.name}: Power Plant removed and +100 Climate Accords points.`,
+      type: 'science', q: city.q, r: city.r,
+    });
     return;
   }
   if (p.effect === 'moveCapital') {

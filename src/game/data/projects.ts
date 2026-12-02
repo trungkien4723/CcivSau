@@ -72,6 +72,21 @@ export const PROJECTS: ProjectDef[] = [
     desc: 'International Space Station competition project. Completing it grants 30 competition points.',
   },
   {
+    id: 'decommissionCoalPowerPlant', requiresRuleset: 'gatheringStorm', name: 'Decommission Coal Power Plant', cost: 400,
+    district: 'industrialZone', requiredBuilding: 'powerPlant', effect: 'climateAccordsDecommission',
+    desc: 'Climate Accords competition project. Removes this city’s Coal Power Plant and grants 100 competition points.',
+  },
+  {
+    id: 'decommissionOilPowerPlant', requiresRuleset: 'gatheringStorm', name: 'Decommission Oil Power Plant', cost: 400,
+    district: 'industrialZone', requiredBuilding: 'oilPowerPlant', effect: 'climateAccordsDecommission',
+    desc: 'Climate Accords competition project. Removes this city’s Oil Power Plant and grants 100 competition points.',
+  },
+  {
+    id: 'decommissionNuclearPowerPlant', requiresRuleset: 'gatheringStorm', name: 'Decommission Nuclear Power Plant', cost: 400,
+    district: 'industrialZone', requiredBuilding: 'nuclearPowerPlant', effect: 'climateAccordsDecommission',
+    desc: 'Climate Accords competition project. Removes this city’s Nuclear Power Plant and grants 100 competition points.',
+  },
+  {
     id: 'encampmentTraining', name: 'Encampment Training', cost: 25, costProgression: 'game', costProgressionParam: 1000, tech: 'bronzeWorking', district: 'encampment',
     effect: 'goldProject', repeatable: true, activeProductionYield: 'gold', completionGreatPersonClass: 'general', greatPersonPointRate: 0.22,
     desc: 'While active, converts 15% of this city’s Production to Gold. Grants Great General points on completion.',

@@ -482,6 +482,7 @@ export interface BuildingDef {
   tech?: string;
   civic?: string;
   district?: DistrictType;
+  requiredBuilding?: string;
   requiresBuilding?: string;
   /** At least one listed building must already be present in the city. */
   requiresAnyBuilding?: string[];
@@ -1132,10 +1133,11 @@ export interface ProjectDef {
   tech?: string;
   civic?: string;
   district?: DistrictType;
+  requiredBuilding?: string;
   resource?: string;
   resourceCost?: number;
   desc: string;
-  effect: 'science' | 'gold' | 'culture' | 'faith' | 'scienceProject' | 'faithProject' | 'cultureProject' | 'goldProject' | 'productionConversion' | 'spaceSatellite' | 'spaceMoon' | 'spaceMars' | 'spaceExoplanet' | 'spaceLagrange' | 'spaceTerrestrial' | 'repairOuterDefenses' | 'carnival' | 'courtFestival' | 'breadAndCircuses' | 'carbonRecapture' | 'moveCapital' | 'worldGamesTraining' | 'internationalSpaceStationTraining';
+  effect: 'science' | 'gold' | 'culture' | 'faith' | 'scienceProject' | 'faithProject' | 'cultureProject' | 'goldProject' | 'productionConversion' | 'spaceSatellite' | 'spaceMoon' | 'spaceMars' | 'spaceExoplanet' | 'spaceLagrange' | 'spaceTerrestrial' | 'repairOuterDefenses' | 'carnival' | 'courtFestival' | 'breadAndCircuses' | 'carbonRecapture' | 'moveCapital' | 'worldGamesTraining' | 'internationalSpaceStationTraining' | 'climateAccordsDecommission';
   amount?: number;
   repeatable?: boolean;
   space?: boolean;
@@ -1498,7 +1500,7 @@ export interface AllianceAgreement {
 export type AllianceType = 'research' | 'cultural' | 'military' | 'religious' | 'economic';
 
 export type NobelCompetitionType = 'nobelPeacePrize' | 'nobelPrizeInPhysics' | 'nobelPrizeInLiterature';
-export type ScoredCompetitionType = NobelCompetitionType | 'worldGames' | 'internationalSpaceStation' | 'worldsFair';
+export type ScoredCompetitionType = NobelCompetitionType | 'worldGames' | 'internationalSpaceStation' | 'worldsFair' | 'climateAccords';
 
 export interface ActiveNobelCompetition {
   type: ScoredCompetitionType;
