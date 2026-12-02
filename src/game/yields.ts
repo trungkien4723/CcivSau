@@ -2398,8 +2398,16 @@ export function cityStats(state: GameState, city: City): CityStats {
   // Aksumite Faith is part of the city's Faith output and therefore receives
   // Faith modifiers before Menelik converts that output into other yields.
   if (civ?.civ === 'ethiopia') {
-    y.faith += state.tiles.filter((tile) => tile.cityId === city.id && tile.owner === city.owner && tile.resource &&
-      tile.improvement && !tile.improvementPillaged && tile.improvement === resourceImprovementForTile(RESOURCE_BY_ID[tile.resource]!, tile)).length;
+    const improvedResourceCopies = new Map<string, number>();
+    for (const tile of state.tiles) {
+      if (tile.cityId !== city.id || tile.owner !== city.owner || !tile.resource || !tile.improvement || tile.improvementPillaged) continue;
+      const resource = RESOURCE_BY_ID[tile.resource];
+      if (!resource || tile.improvement !== resourceImprovementForTile(resource, tile)) continue;
+      improvedResourceCopies.set(tile.resource, (improvedResourceCopies.get(tile.resource) ?? 0) + 1);
+    }
+    // Each improved copy grants +1 Faith for every improved copy of that
+    // resource type owned by the city, so N copies contribute N squared.
+    y.faith += [...improvedResourceCopies.values()].reduce((total, copies) => total + copies * copies, 0);
   }
   const pingalaLibrarianPct = hasGovernorPromotion(state, city.id, 'pingala', 'librarian') ? 15 : 0;
   const monasticismSciencePct = hasActivePolicy(civ, 'monasticism') && state.tiles.some((tile) =>
