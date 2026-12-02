@@ -144,9 +144,9 @@ export const BUILDINGS: BuildingDef[] = [
     yields: { science: 2 }, greatPeople: { scientist: 1 }, desc: '+2 Science, +1 Great Scientist point.',
   },
   {
-    id: 'university', name: 'University', cost: 180, maintenance: 2, tech: 'education', district: 'campus',
-    requiresBuilding: 'library', yields: { science: 4 }, housing: 1, greatPeople: { scientist: 1 }, tourismFromRockConcerts: 500,
-    desc: '+4 Science, +1 Housing, +1 Great Scientist point.',
+    id: 'university', name: 'University', cost: 250, maintenance: 2, tech: 'education', district: 'campus',
+    requiresBuilding: 'library', yields: { science: 4 }, housing: 1, citizenSlots: 1, greatPeople: { scientist: 1 }, tourismFromRockConcerts: 500,
+    desc: '+4 Science, +1 Housing, +1 Citizen slot, +1 Great Scientist point.',
   },
   {
     id: 'navigationSchool', name: 'Navigation School', cost: 250, maintenance: 2, tech: 'education', district: 'campus',
