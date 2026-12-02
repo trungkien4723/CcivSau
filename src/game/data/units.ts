@@ -423,8 +423,9 @@ export const UNITS: UnitDef[] = [
   {
     id: 'janissary', name: 'Janissary', class: 'melee', domain: 'land', era: 'renaissance', cost: 120, maintenance: 4,
     strength: 60, movement: 2, sight: 2, tech: 'gunpowder', resource: 'niter', resourceCost: 10, prereqPopulation: 2,
-    uniqueTo: 'ottomans', unavailableToLeaderVariants: ['suleimanMagnificent'], replaces: 'musketman', freePromotionCount: 1,
-    desc: 'Ottoman unique Musketman replacement. Costs half as much Production and Niter, and begins with a free promotion. Training it in a city founded by the Ottomans costs 1 Population.',
+    uniqueTo: 'ottomans', unavailableToLeaderVariants: ['suleimanMagnificent'], replaces: 'musketman',
+    upgradeTargets: ['lineInfantry', 'gardeImperiale', 'redcoat'], freePromotionCount: 1,
+    desc: 'Ottoman unique Musketman replacement. Costs half as much Production and Niter, and begins with a free promotion. Training it in a city founded by the Ottomans costs 1 Population. Upgrades to Line Infantry, Garde Impériale or Redcoat.',
     icon: '🗡️',
   },
   {
