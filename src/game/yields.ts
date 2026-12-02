@@ -2825,6 +2825,9 @@ export function civYields(state: GameState, civ: Civ): CivYields {
   if (hasActivePolicy(civ, 'inspiration')) greatPeople.scientist += 2;
   if (hasActivePolicy(civ, 'revelation')) greatPeople.prophet += 2;
   if (hasActivePolicy(civ, 'strategos')) greatPeople.general += 2;
+  // Revelation cannot grant Mvemba Prophet points; keep the aggregate yield
+  // summary consistent with the city-level points that actually accrue.
+  if (civ.civ === 'kongo' && civ.leader === 'Mvemba a Nzinga') greatPeople.prophet = 0;
   for (const u of state.units) {
     if (u.owner !== civ.id) continue;
     const def = UNIT_BY_ID[u.type];

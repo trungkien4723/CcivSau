@@ -6,6 +6,9 @@ import { recordNobelGreatPersonPoints } from './swedenCompetitions';
 
 /** Adds Great Person points; only Gathering Storm converts unusable points to Faith. */
 export function addGreatPersonPoints(state: GameState, civ: Civ, cls: GreatPersonClass, amount: number, cityYieldAlreadyModified = false): void {
+  // Mvemba cannot gain Great Prophets from any source, including global
+  // policy/dedication awards that do not pass through cityStats.
+  if (cls === 'prophet' && civ.civ === 'kongo' && civ.leader === 'Mvemba a Nzinga') return;
   if (!cityYieldAlreadyModified && hasActivePolicy(civ, 'collectivism')) amount *= 0.5;
   if (amount <= 0) return;
   if (civ.civ === 'maori' && cls === 'writer') {
