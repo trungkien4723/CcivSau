@@ -246,8 +246,8 @@ export const UNITS: UnitDef[] = [
   {
     id: 'impi', name: 'Impi', class: 'antiCavalry', domain: 'land', era: 'medieval', cost: 125, maintenance: 1,
     strength: 45, movement: 2, sight: 2, tech: 'militaryTactics', uniqueTo: 'zulu', replaces: 'pikeman',
-    combatXpBonusPct: 25, flankingBonusPct: 100,
-    desc: 'Zulu unique Medieval anti-cavalry unit replacing the Pikeman. Costs less, has lower maintenance, earns 25% more combat XP, and doubles its flanking bonus.',
+    upgradeTargets: ['pikeAndShot', 'carolean'], combatXpBonusPct: 25, flankingBonusPct: 100,
+    desc: 'Zulu unique Medieval anti-cavalry unit replacing the Pikeman. Costs less, has lower maintenance, earns 25% more combat XP, and doubles its flanking bonus. Upgrades to Pike and Shot or Carolean.',
     icon: '🛡️',
   },
   {
