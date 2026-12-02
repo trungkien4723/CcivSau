@@ -348,14 +348,15 @@ export function restoreLiberatedCityState(state: GameState, cityStateId: number,
     delete otherView.cityStateQuest;
   }
 
-  // Liberation awards Envoys tied to this City-State. Current game data
-  // references specify 2 in Ancient, 3 in Classical/Medieval, 6 in
-  // Renaissance/Industrial, and 9 from Modern onward.
-  // Vanilla uses each civilization's own era progression; Rise & Fall and
-  // Gathering Storm use the shared World Era for era-based envoy awards.
-  const liberationEra = gameHasExpansion(state, 'riseAndFall') ? state.worldEra : liberator.era;
+  // Liberation awards Envoys tied to this City-State. Base Game uses 2 in
+  // Ancient, then 3/6/9 by era. Rise & Fall raised the early award to 3 before
+  // Medieval; expansions use the shared World Era, while Base Game uses the
+  // liberator's individual Era.
+  const hasRiseAndFallRules = gameHasExpansion(state, 'riseAndFall');
+  const liberationEra = hasRiseAndFallRules ? state.worldEra : liberator.era;
   const era = eraIndex(liberationEra);
-  const liberatedEnvoys = era === 0 ? 2 : era <= 2 ? 3 : era <= 4 ? 6 : 9;
+  const liberatedEnvoys = era <= (hasRiseAndFallRules ? 2 : 0) ? (hasRiseAndFallRules ? 3 : 2)
+    : era <= 2 ? 3 : era <= 4 ? 6 : 9;
   for (const civ of state.civs) delete civ.envoysSent[cityStateId];
   liberator.envoysSent[cityStateId] = liberatedEnvoys;
 
