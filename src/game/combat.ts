@@ -1244,6 +1244,7 @@ function effectiveStrength(state: GameState, unit: Unit, attacking: boolean, isD
     }
   }
   if (unit.type === 'conquistador' && state.units.some((other) => other.id !== unit.id &&
+      other.owner === unit.owner &&
       UNIT_BY_ID[other.type]?.religiousStrength !== undefined &&
       hexDistance(unit.q, unit.r, other.q, other.r) <= 1)) strength += 10;
   if (civ && mods.vsDifferentReligion && combatTarget) {
