@@ -223,6 +223,8 @@ function resolveRiverFlood(state: GameState, riverId: number, severity: FloodSev
   const affectedCities = state.cities.filter((city) => affected.some((tile) => tile.cityId === city.id && tile.owner === city.owner));
   for (const city of affectedCities) {
     const owner = state.civs.find((civ) => civ.id === city.owner);
+    // Iteru prevents all flood damage to Egyptian cities, including the
+    // population loss that can accompany a flood striking the City Center.
     if (!owner || owner.civ === 'egypt' || protectedRiver) continue;
     const center = state.tiles.find((tile) => tile.q === city.q && tile.r === city.r);
     if (center && tileRiverIds(center).includes(riverId) && FLOOD_DAMAGE[severity].unitDamage[1] > 0) {
