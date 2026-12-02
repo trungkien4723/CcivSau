@@ -19,6 +19,7 @@ import { civMods, getSuzerain } from './mods';
 import { processStrategicResourceIncome, processStrategicResourceMaintenance } from './resources';
 import { GOVERNMENT_BY_ID } from './data/governments';
 import { BUILDING_BY_ID } from './data/buildings';
+import { nationalParkTourismForCity } from './nationalParks';
 import { WONDER_BY_ID } from './data/wonders';
 import { UNIT_BY_ID } from './data/units';
 import { processPendingFreeProphets, processPendingNobelGreatPeople } from './greatPeople';
@@ -155,7 +156,8 @@ export function processCivEconomy(state: GameState, civ: Civ): void {
       ? state.cities.filter((city) => city.owner === civ.id && cityBuildings(state, city).includes('filmStudio'))
       : [];
     const filmStudioOrdinaryTourism = filmStudioCities.reduce((sum, city) =>
-      sum + cityStats(state, city).tourism + cityHousedGreatWorkTourism(state, civ, city), 0);
+      sum + cityStats(state, city).tourism + cityHousedGreatWorkTourism(state, civ, city) +
+        nationalParkTourismForCity(state, city), 0);
     const filmStudioReligiousTourism = filmStudioCities.reduce((sum, city) =>
       sum + religiousTourismForCity(state, civ, city), 0);
     const civTourismMultiplier = Math.max(0, 1 + (mods.tourismPct ?? 0) / 100);

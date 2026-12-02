@@ -707,6 +707,10 @@ export interface ImprovementDef {
   pillageYield?: Partial<Yields>;
   pillageHeal?: number;
   pillageable?: boolean;
+  /** Some improvements can be damaged only by natural disasters, not by military pillage. */
+  pillageableByUnits?: boolean;
+  /** False when Builders cannot replace/remove this improvement. */
+  removable?: boolean;
 }
 
 export interface ResourceDef {
@@ -717,6 +721,8 @@ export interface ResourceDef {
   requiresRuleset?: RulesetId;
   /** Optional individual content pack that includes this resource. */
   requiresContentPack?: ContentPackId;
+  /** Luxury types granted directly to a civilization; never generated on map tiles. */
+  offMap?: boolean;
   terrain: Terrain[];
   /** Exact alternative spawn patterns for resources with multiple placement forms. */
   placements?: ResourcePlacement[];
@@ -732,6 +738,12 @@ export interface ResourceDef {
   extractionRate?: number;
   harvestTech?: string;
   amenities?: number;
+  /** Number of cities receiving this Luxury's Amenity; defaults to four. */
+  amenityCityCount?: number;
+  /** Montezuma's extra-city Amenity effect for this off-map Great Merchant Luxury. */
+  montezumaAmenityCityBonus?: number;
+  /** This Great Merchant Luxury counts as an improved type for Montezuma's attack bonus. */
+  montezumaAttackBonus?: boolean;
   icon: string;
   frequency?: number;
   desc?: string;
@@ -955,6 +967,8 @@ export interface GreatPersonDef {
   retireStrongestAvailableUnit?: boolean;
   /** One-time retirement creates one Relic, requiring an available Relic slot. */
   retireRelic?: boolean;
+  /** One-time Great Admiral retirement grants a free copy of the Luxury on its tile. */
+  retireLuxuryResourceFromTile?: boolean;
   /** One-time Great Admiral retirement that creates a unit beside the Admiral. */
   retireFreeUnit?: string;
   /** Free promotion levels granted to a unit created by a Great Person retirement. */
@@ -1004,6 +1018,8 @@ export interface GreatPersonDef {
     freeUnit?: string;
     /** Gold added to both ends of every foreign Trade Route arriving here. */
     foreignTradeRouteGoldBonus?: number;
+    /** Add permanent Luxury copies to the owner's inventory. */
+    luxuryResource?: { resourceId: string; copies: number };
   };
   workshopCultureBonus?: number;
   activationDistrict?: string;
@@ -1028,13 +1044,23 @@ export interface CivDef {
   uniqueUnit?: string;
   /** Leader-specific unique unit in profiles that have multiple unique units. */
   leaderUniqueUnit?: string;
+  additionalUniqueUnits?: string[];
   uniqueBuilding?: string;
+  /** Building granted or unlocked by a leader ability rather than shared civ identity. */
+  leaderUniqueBuilding?: string;
+  additionalUniqueBuildings?: string[];
   uniqueDistrict?: string;
+  additionalUniqueDistricts?: string[];
   uniqueImprovement?: string;
+  additionalUniqueImprovements?: string[];
   startBias?: Terrain[];
   startBiasHills?: boolean;
   /** Terrain-specific Hills preferences, used when the source lists only certain Hill types. */
   startBiasHillTerrains?: Terrain[];
+  /** Source Tier 2 biases for Mountains, keyed by the terrain beneath them. */
+  startBiasMountainTier2Terrains?: Terrain[];
+  /** Source Tier 5 biases for Mountains, keyed by the terrain beneath them. */
+  startBiasMountainTier5Terrains?: Terrain[];
   /** Lower-priority terrain preferences from source Tier 3 start biases. */
   startBiasTier3Terrains?: Terrain[];
   /** Lower-priority Hills preferences from source Tier 3 start biases. */
@@ -1109,7 +1135,7 @@ export interface ProjectDef {
   resource?: string;
   resourceCost?: number;
   desc: string;
-  effect: 'science' | 'gold' | 'culture' | 'faith' | 'scienceProject' | 'faithProject' | 'cultureProject' | 'goldProject' | 'spaceSatellite' | 'spaceMoon' | 'spaceMars' | 'spaceExoplanet' | 'spaceLagrange' | 'spaceTerrestrial' | 'repairOuterDefenses' | 'carnival' | 'courtFestival' | 'breadAndCircuses' | 'carbonRecapture' | 'moveCapital';
+  effect: 'science' | 'gold' | 'culture' | 'faith' | 'scienceProject' | 'faithProject' | 'cultureProject' | 'goldProject' | 'productionConversion' | 'spaceSatellite' | 'spaceMoon' | 'spaceMars' | 'spaceExoplanet' | 'spaceLagrange' | 'spaceTerrestrial' | 'repairOuterDefenses' | 'carnival' | 'courtFestival' | 'breadAndCircuses' | 'carbonRecapture' | 'moveCapital';
   amount?: number;
   repeatable?: boolean;
   space?: boolean;
@@ -1119,7 +1145,7 @@ export interface ProjectDef {
   costProgressionParam?: number;
   greatPersonPointRate?: number;
   activeAmenities?: number;
-  activeProductionYield?: 'science' | 'faith' | 'culture' | 'gold';
+  activeProductionYield?: 'science' | 'food' | 'faith' | 'culture' | 'gold';
   activeProductionYieldPct?: number;
   completionGreatPersonClass?: GreatPersonClass;
   completionGreatPersonClasses?: GreatPersonClass[];
@@ -1132,6 +1158,8 @@ export interface ProjectDef {
 export interface DistrictState {
   type: DistrictType;
   complete: boolean;
+  /** Civilization that completed this district; remains unchanged on city capture. */
+  constructedByCivId?: number;
   pillaged?: boolean;
   /** Separate wall health and bombard action for a defensible Encampment. */
   outerDefenseHp?: number;
@@ -1165,6 +1193,8 @@ export interface Tile {
   row: number;
   col: number;
   terrain: Terrain;
+  /** Base terrain used underneath a Mountain, retained for terrain-specific start biases. */
+  mountainBaseTerrain?: Terrain;
   hills: boolean;
   feature?: Feature;
   /** True only for Woods that have never been removed or replanted. */
@@ -1209,8 +1239,8 @@ export interface Tile {
   barbCamp?: boolean;
   barbarianOutpostInitialized?: boolean;
   barbarianRaidTargetCityId?: number;
-  /** Pre-generated, undiscovered archaeological event revealed by Natural History. */
-  antiquitySite?: { era: Era; originCivId: number };
+  /** Hidden artifact site: land Antiquity Site (Natural History) or aquatic Shipwreck (Cultural Heritage). */
+  antiquitySite?: { era: Era; originCivId: number; kind?: 'shipwreck' };
 }
 
 export interface ProductionItem {
@@ -1272,6 +1302,8 @@ export interface City {
   urbanDefenseHp?: number;
   /** Relics housed in this city; ownership transfers with the city. */
   relicsStored?: number;
+  /** Physical slots occupied by scalar Relics, retained for effects such as Kristina's theming. */
+  relicSlotSources?: string[];
   /** Relics using the Palace's one general Great Work slot. */
   relicsInPalaceSlot?: number;
   /** Turn on which the Royal Society Builder action was last used in this city. */
@@ -1366,6 +1398,8 @@ export interface Unit {
   freePromotions?: number;
   /** Permanent movement bonus granted by a Great Person retirement. */
   greatPersonMovementBonus?: number;
+  /** Permanent +1 Movement from Light/Heavy Cavalry training in a Mongolian Ordu city. */
+  orduMovementBonus?: number;
   /** Permanent flat Combat Strength earned from a Great Person retirement. */
   greatPersonCombatStrengthBonus?: number;
   /** Permanent flat Combat Strength granted to a unit by a leader ability. */
@@ -1623,6 +1657,8 @@ export interface Civ {
   pendingFreeUnitGrants?: {
     unitType: string;
     cityId?: number;
+    preferredQ?: number;
+    preferredR?: number;
     trainedInCity?: boolean;
     noResourceMaintenance?: boolean;
     religion?: number;
@@ -1709,8 +1745,8 @@ export interface Governor {
   assignedCityId?: number;
   /** Turns remaining before this Governor's city effects establish. */
   establishmentTurnsRemaining?: number;
-  /** Remaining establishment time in cities this Governor has left, which decays over time. */
-  establishmentDecayByCity?: Record<number, number>;
+  /** Turns remaining before a Neutralize Governor operation returns this Governor to the pool. */
+  neutralizedTurnsRemaining?: number;
 }
 
 export interface GameState {

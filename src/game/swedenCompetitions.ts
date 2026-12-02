@@ -5,21 +5,15 @@ import { gameHasExpansion } from './ruleset';
 import { RNG } from './rng';
 import { grantRandomTechBoost } from './boosts';
 import { nextGreatPerson } from './greatPeople';
+export { gainDiplomaticFavor } from './diplomaticFavor';
 
 const PHYSICS_CLASSES = new Set<GreatPersonClass>(['scientist', 'engineer', 'merchant']);
 const LITERATURE_CLASSES = new Set<GreatPersonClass>(['writer', 'artist', 'musician']);
 
-function addCompetitionScore(state: GameState, civ: Civ, amount: number, competition?: NobelCompetitionType): void {
+function addCompetitionScore(state: GameState, civ: Civ, amount: number, type: NobelCompetitionType): void {
   const active = state.activeNobelCompetition;
-  if (!active || competition && active.type !== competition || amount <= 0 || !civ.alive || civ.isCityState) return;
+  if (!active || active.type !== type || !Number.isFinite(amount) || amount <= 0 || !civ.alive || civ.isCityState) return;
   active.scores[civ.id] = (active.scores[civ.id] ?? 0) + amount;
-}
-
-/** Record positive Diplomatic Favor gains for the active Nobel Peace Prize. */
-export function gainDiplomaticFavor(state: GameState, civ: Civ, amount: number): void {
-  if (!Number.isFinite(amount) || amount === 0) return;
-  civ.diplomaticFavor += amount;
-  if (amount > 0) addCompetitionScore(state, civ, amount, 'nobelPeacePrize');
 }
 
 /** Record earned Great Person points for the active Nobel discipline. */
@@ -91,7 +85,10 @@ function settleNobelCompetition(state: GameState): void {
   const contest = state.activeNobelCompetition;
   if (!contest || state.turn < contest.endsTurn) return;
   state.activeNobelCompetition = undefined;
-  const ranked = state.civs.filter((civ) => !civ.isCityState && contest.scores[civ.id] !== undefined)
+  // Only civilizations that earned competition points participated. Keeping
+  // the zero-score entries here incorrectly changes the Silver/Bronze cutoffs
+  // when many civilizations never contributed to the competition.
+  const ranked = state.civs.filter((civ) => !civ.isCityState && (contest.scores[civ.id] ?? 0) > 0)
     .sort((a, b) => (contest.scores[b.id] ?? 0) - (contest.scores[a.id] ?? 0));
   const silverCutoff = ranked.length === 2 ? 0 : Math.ceil(ranked.length * 0.25) - 1;
   const bronzeCutoff = ranked.length === 2 ? 1 : Math.ceil(ranked.length * 0.5) - 1;

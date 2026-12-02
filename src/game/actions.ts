@@ -5,7 +5,7 @@ import { GREAT_PERSON_BY_ID } from './data/greatPeople';
 import { computeVisibility, getCiv, getCity, getTile, tileDistance } from './map';
 import {
   buyWithFaith, buyDistrictWithFaith, buyDistrictWithGold, buyWithGold, canFoundCity, cancelQueueItem, moveQueueItem, productionQueueBlockerReason,
-  productionOptions, queueItem, purchaseCityTile, canLiberateCity, liberateCity, canRazeCity, razeCity,
+  productionOptions, queueItem, purchaseCityTile, swapCityTileOwnership, canLiberateCity, liberateCity, canRazeCity, razeCity,
 } from './cities';
 import {
   attackTargets, canAttackCity, canAttackDefensibleDistrict, canAttackUnit, canTheologicalCombat, combatPrediction, encampmentBombardTargets, oppidumBombardTargets, resolveAirPillage, resolveCityBombard, resolveCityCombat, resolveDefensibleDistrictCombat, resolveEncampmentBombard, resolveOppidumBombard, resolveTheologicalCombat, resolveUnitCombat, type UnitAttackMode,
@@ -532,6 +532,13 @@ export function setCityTileLockAction(state: GameState, cityId: number, q: numbe
   }
   if (!city.workedTileLocks.includes(key)) city.workedTileLocks.push(key);
   return { ok: true };
+}
+
+export function swapCityTileAction(state: GameState, cityId: number, q: number, r: number): ActionResult {
+  const city = ownCity(state, cityId);
+  const tile = getTile(state, q, r);
+  if (!city || !tile) return { ok: false, reason: 'No such city or tile.' };
+  return swapCityTileOwnership(state, city, tile);
 }
 
 export function setCitySpecialistsAction(state: GameState, cityId: number, type: DistrictType, count: number): ActionResult {

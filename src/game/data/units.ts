@@ -147,8 +147,8 @@ export const UNITS: UnitDef[] = [
   },
   {
     id: 'mountie', name: 'Mountie', class: 'cavalry', cavalryRole: 'light', domain: 'land', era: 'modern', cost: 290, maintenance: 3,
-    strength: 62, movement: 5, sight: 4, civic: 'conservation', charges: 2, uniqueTo: 'canada',
-    desc: 'Canadian Modern Era Light Cavalry. Can establish two National Parks and gains +5 Combat Strength near a National Park, with another +5 near a Canadian National Park.', icon: '🐎',
+    strength: 62, movement: 5, sight: 4, civic: 'conservation', charges: 2, uniqueTo: 'canada', ignoresUnitZoneOfControl: true,
+    desc: 'Canadian Modern Era Light Cavalry. Ignores enemy Zone of Control and can establish two National Parks. Gains +5 Combat Strength when fighting within 2 tiles of any National Park, with another +5 if it is Canadian.', icon: '🐎',
   },
 
   {
@@ -193,7 +193,7 @@ export const UNITS: UnitDef[] = [
   {
     id: 'warakaq', name: 'Warak’aq', class: 'scout', promotionClass: 'recon', domain: 'land', era: 'medieval', cost: 165, maintenance: 2,
     strength: 20, rangedStrength: 40, range: 1, movement: 3, sight: 2, tech: 'machinery',
-    uniqueTo: 'inca', replaces: 'skirmisher', extraAttackIfMovementAllows: true,
+    uniqueTo: 'inca', replaces: 'skirmisher', upgradeTargets: ['ranger', 'highlander'], extraAttackIfMovementAllows: true,
     desc: 'Incan Skirmisher replacement. Ranged Strength 40 and one extra attack per turn when Movement allows.', icon: '🏹',
   },
   {
@@ -320,8 +320,8 @@ export const UNITS: UnitDef[] = [
   {
     id: 'vikingLongship', name: 'Viking Longship', class: 'navalMelee', domain: 'sea', era: 'ancient', cost: 65, maintenance: 1,
     strength: 35, movement: 3, coastalMovementBonus: 1, sight: 2, tech: 'sailing', ignoresUnitZoneOfControl: true,
-    uniqueTo: 'norway', replaces: 'galley', upgradesTo: 'caravel',
-    desc: 'Norwegian unique Galley replacement. Has 35 Combat Strength, 4 Movement in coastal waters, and ignores enemy unit Zone of Control. Can perform Coastal Raids and capture eligible civilian units.',
+    uniqueTo: 'norway', unavailableToLeaderVariants: ['haraldVarangian'], replaces: 'galley', upgradesTo: 'caravel',
+    desc: 'Konge Harald’s Norwegian Galley replacement. It has 35 Combat Strength, 4 Movement in coastal waters, ignores enemy unit Zone of Control, and can perform Coastal Raids to capture eligible civilian units.',
     icon: '⚓',
   },
   {
@@ -342,7 +342,7 @@ export const UNITS: UnitDef[] = [
     id: 'hwacha', name: 'Hwacha', class: 'ranged', promotionClass: 'ranged', domain: 'land', era: 'renaissance', cost: 250, maintenance: 3,
     strength: 45, rangedStrength: 60, range: 2, movement: 2, sight: 2, tech: 'gunpowder',
     uniqueTo: 'korea', replaces: 'fieldCannon', cannotMoveAndAttack: true, obsoleteTech: 'advancedBallistics',
-    desc: 'Korean Renaissance ranged unit replacing the Field Cannon. Cannot move and attack on the same turn.',
+    desc: 'Korean Renaissance ranged unit replacing the Field Cannon. Normally cannot attack after moving; can do so if its maximum Movement is increased above its base value.',
     icon: '🎇',
   },
   {
@@ -518,7 +518,7 @@ export const UNITS: UnitDef[] = [
     id: 'wingedHussar', name: 'Winged Hussar', class: 'cavalry', cavalryRole: 'heavy', domain: 'land', era: 'renaissance', cost: 330, maintenance: 5,
     strength: 64, movement: 4, sight: 3, civic: 'mercantilism', resource: 'iron', resourceCost: 10,
     uniqueTo: 'poland', replaces: 'cuirassier', pushesDefender: true,
-    desc: 'Polish heavy cavalry. When it deals more damage than it receives in melee combat, it pushes a surviving defender back.', icon: '🐎',
+    desc: 'Polish heavy cavalry. When it deals more damage than it receives in melee combat, it pushes a surviving defender back; defenders with no legal retreat tile suffer additional damage.', icon: '🐎',
   },
   {
     id: 'tank', name: 'Tank', class: 'cavalry', cavalryRole: 'heavy', domain: 'land', era: 'modern', cost: 480, maintenance: 6,
@@ -653,7 +653,7 @@ export const UNITS: UnitDef[] = [
     icon: '🗡',
   },
   {
-    id: 'maryannu', name: 'Maryannu Chariot Archer', class: 'ranged', promotionClass: 'ranged', domain: 'land', era: 'ancient', cost: 90, maintenance: 1,
+    id: 'maryannu', name: 'Maryannu Chariot Archer', class: 'ranged', promotionClass: 'ranged', cavalryRole: 'ranged', domain: 'land', era: 'ancient', cost: 90, maintenance: 1,
     strength: 25, rangedStrength: 35, range: 2, movement: 2, openTerrainMovementBonus: 2, sight: 2, tech: 'wheel',
     uniqueTo: 'egypt', replaces: 'heavyChariot', upgradesTo: 'crossbowman',
     desc: 'Egyptian unique Ancient Ranged unit replacing the Heavy Chariot. Has 25 Melee and 35 Ranged Strength, Range 2, and 4 Movement when starting in open terrain.',
@@ -687,7 +687,7 @@ export const UNITS: UnitDef[] = [
   {
     id: 'redcoat', name: 'Redcoat', class: 'melee', domain: 'land', era: 'industrial', cost: 360, maintenance: 5,
     strength: 70, movement: 2, sight: 2, tech: 'militaryScience', resource: 'niter', resourceCost: 10, resourceRequiredRuleset: 'gatheringStorm', uniqueTo: 'england', replaces: 'lineInfantry',
-    unavailableToLeaderVariants: ['eleanorAquitaine'],
+    unavailableToLeaderVariants: ['eleanorAquitaine', 'elizabethI', 'victoriaAgeOfSteam'],
     ignoresDisembarkMovementPenalty: true,
     desc: 'English unique Line Infantry. +10 Combat Strength on continents other than your Capital’s; no disembark movement cost.',
     icon: '🔫',
@@ -715,7 +715,8 @@ export const UNITS: UnitDef[] = [
     id: 'varu', name: 'Varu', class: 'cavalry', cavalryRole: 'heavy', domain: 'land', era: 'classical', cost: 120, maintenance: 3,
     maintenanceByRuleset: { gatheringStorm: 2 },
     strength: 40, movement: 2, sight: 3, tech: 'horsebackRiding', uniqueTo: 'india', replaces: 'horseman', upgradesTo: 'cuirassier',
-    desc: 'Indian unique Classical heavy cavalry. Adjacent enemy units lose 5 Combat Strength; this penalty stacks in Base Game and Rise & Fall, but not Gathering Storm.',
+    ignoresUnitZoneOfControl: true,
+    desc: 'Indian unique Classical heavy cavalry. Ignores enemy unit Zone of Control. Adjacent enemy units lose 5 Combat Strength; this penalty stacks in Base Game and Rise & Fall, but not Gathering Storm.',
     icon: '🐘',
   },
   {
@@ -845,7 +846,7 @@ export const UNITS: UnitDef[] = [
   {
     id: 'tagma', name: 'Tagma', class: 'cavalry', cavalryRole: 'heavy', domain: 'land', era: 'medieval', cost: 220, maintenance: 4,
     strength: 50, movement: 4, sight: 2, civic: 'divineRight', resource: 'iron', resourceCost: 10,
-    uniqueTo: 'byzantium', replaces: 'knight',
+    uniqueTo: 'byzantium', unavailableToLeaderVariants: ['theodora'], replaces: 'knight',
     desc: 'Basil II unique Knight replacement. 50 Melee Strength, 4 Movement; unlocked at Divine Right. Friendly land military units within 1 tile gain +4 Combat Strength and religious units gain +4 Religious Strength.',
   },
 ];

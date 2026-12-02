@@ -81,6 +81,14 @@ export function aztecLuxuryAttackBonus(state: GameState, civ: Civ): number {
         !tile.improvementPillaged;
     })
     .map((tile) => tile.resource!));
+  // Great Merchant Luxuries are off-map and therefore have no improvement tile,
+  // but the reference game explicitly includes these four types in this bonus.
+  const freeLuxuryPrefix = 'greatPersonLuxuryCopy:';
+  for (const [flag, copies] of Object.entries(civ.flags)) {
+    if (!flag.startsWith(freeLuxuryPrefix) || !Number.isFinite(copies) || copies <= 0) continue;
+    const resource = RESOURCE_BY_ID[flag.slice(freeLuxuryPrefix.length)];
+    if (resource?.kind === 'luxury' && resource.montezumaAttackBonus) luxuries.add(resource.id);
+  }
   return luxuries.size;
 }
 
@@ -88,6 +96,11 @@ export function civMods(state: GameState, civ: Civ): Mods {
   const mods: Mods = {};
   const def = CIV_BY_ID[civ.civ];
   addMods(mods, def?.mods);
+  if (civ.civ === 'ottomans' && civ.leaderVariantId === 'suleimanMagnificent' &&
+      (civ.age === 'golden' || civ.age === 'heroic')) {
+    mods.sciencePct = (mods.sciencePct ?? 0) + 15;
+    mods.culturePct = (mods.culturePct ?? 0) + 15;
+  }
   if (civ.civ === 'arabia' && civ.leaderVariantId === 'saladinSultan') {
     mods.landFlankingBonusPct = (mods.landFlankingBonusPct ?? 0) + 100;
     mods.navalFlankingBonusPct = (mods.navalFlankingBonusPct ?? 0) + 100;
@@ -95,6 +108,32 @@ export function civMods(state: GameState, civ: Civ): Mods {
   }
   if (civ.leaderVariantId === 'kublaiKhan') {
     mods.extraEconomic = (mods.extraEconomic ?? 0) + 1;
+  }
+  // Holy Roman Emperor is Frederick Barbarossa's leader ability, not shared
+  // Germany content; Ludwig II must not inherit the extra Military slot.
+  if (civ.civ === 'germany' && civ.leaderVariantId === undefined) {
+    mods.extraMilitary = (mods.extraMilitary ?? 0) + 1;
+  }
+  // To the World's End is Alexander's leader ability, not a Macedon-wide trait.
+  if (civ.civ === 'macedon' && civ.leader === 'Alexander' && civ.leaderVariantId === undefined) {
+    mods.warWearinessReductionPct = (mods.warWearinessReductionPct ?? 0) + 100;
+  }
+  if (civ.civ === 'norway' && civ.leaderVariantId === 'haraldVarangian') {
+    mods.maintenance = (mods.maintenance ?? 0) - 2;
+    // The August 2023 leader update added a Barbarian combat bonus for
+    // Varangian Harald (separate from Konge's naval raiding kit).
+    mods.vsBarbarians = (mods.vsBarbarians ?? 0) + 5;
+    const staveChurches = state.cities.filter((city) => {
+      if (city.owner !== civ.id) return false;
+      const districtRecords = state.tiles.filter((tile) => tile.cityId === city.id &&
+        tile.district?.buildings.includes('staveChurch'));
+      // District state is authoritative when it exists: old city-level saves
+      // can retain a duplicate entry after the district building is pillaged.
+      if (districtRecords.length) return districtRecords.some((tile) => tile.district?.complete &&
+        !tile.district.pillaged && !tile.district.pillagedBuildings?.includes('staveChurch'));
+      return city.buildings.includes('staveChurch') && !city.pillagedBuildings?.includes('staveChurch');
+    }).length;
+    mods.influencePoints = (mods.influencePoints ?? 0) + staveChurches;
   }
   if (civ.civ === 'england' && gameHasExpansion(state, 'gatheringStorm')) {
     mods.militaryEngineerCharges = (mods.militaryEngineerCharges ?? 0) + 2;
@@ -123,7 +162,8 @@ export function civMods(state: GameState, civ: Civ): Mods {
     mods.movement = (mods.movement ?? 0) + 2;
   }
 
-  if (civ.civ === 'greece') {
+  // Surrounded by Glory belongs to Pericles; Gorgo replaces it with Thermopylae.
+  if (civ.civ === 'greece' && civ.leaderVariantId === undefined) {
     const suzerainedCityStates = state.civs.filter((cityState) => cityState.isCityState && getSuzerain(state, cityState.id) === civ.id).length;
     mods.culturePct = (mods.culturePct ?? 0) + suzerainedCityStates * 5;
   }

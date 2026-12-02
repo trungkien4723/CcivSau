@@ -94,9 +94,9 @@ function droughtCenterEligible(state: GameState, tile: Tile): boolean {
 }
 
 function droughtAffectedTiles(state: GameState, center: Tile): Tile[] {
-  // The reference event spreads beyond its eligible center. Use its local
-  // grassland/plains region, capped at three hexes to keep event scope bounded.
-  return state.tiles.filter((tile) => tileDistance(center, tile) <= 3 &&
+  // Gathering Storm event data sets Hexes=7: the center and its six adjacent
+  // hexes, where the map has eligible Grassland/Plains tiles.
+  return state.tiles.filter((tile) => tileDistance(center, tile) <= 1 &&
     ['grassland', 'plains'].includes(tile.terrain));
 }
 
@@ -183,7 +183,11 @@ function applyFloodToTile(state: GameState, tile: Tile, severity: FloodSeverity,
     const terrain = tile.terrain;
     const fertility = FLOOD_FERTILITY[severity][terrain as 'desert' | 'grassland' | 'plains'];
     if (fertility) {
-      const reduction = protectedRiver ? 0.5 : 1;
+      // A Dam/Great Bath or Iteru prevents flood damage and applies the same
+      // half-fertility rule to each protected tile. Egypt's protection is
+      // territorial, so neighboring tiles outside Egyptian borders keep the
+      // ordinary flood-fertility chances.
+      const reduction = protectedRiver || egyptImmune ? 0.5 : 1;
       const foodChance = fertility.food * reduction;
       const productionChance = fertility.production * reduction;
       tile.disasterYields ??= {};
@@ -203,7 +207,6 @@ function applyFloodToTile(state: GameState, tile: Tile, severity: FloodSeverity,
 
 function resolveRiverFlood(state: GameState, riverId: number, severity: FloodSeverity, rng: RNG): void {
   const affectedFloodplains = state.tiles.filter((tile) => tile.feature === 'floodplains' && tileRiverIds(tile).includes(riverId));
-  if (!affectedFloodplains.length) return;
   // Settling removes the Floodplains feature from the City Center tile, but
   // the center can still be hit by a flood on its adjacent river.
   const affectedCenters = state.cities.flatMap((city) => {
@@ -211,6 +214,7 @@ function resolveRiverFlood(state: GameState, riverId: number, severity: FloodSev
     return center && tileRiverIds(center).includes(riverId) ? [center] : [];
   });
   const affected = [...new Map([...affectedFloodplains, ...affectedCenters].map((tile) => [`${tile.q},${tile.r}`, tile])).values()];
+  if (!affected.length) return;
   const protectedRiver = riverIsProtected(state, riverId);
   state.riverFloodsByRiver ??= {};
   state.riverFloodsByRiver[riverId] = (state.riverFloodsByRiver[riverId] ?? 0) + 1;
@@ -261,6 +265,17 @@ function resolveRiverFlood(state: GameState, riverId: number, severity: FloodSev
     const name = severity === '1000Year' ? '1000-Year Flood' : severity === 'major' ? 'Major Flood' : 'Moderate Flood';
     state.notifications.push({ id: state.nextNotificationId++, turn: state.turn, civ: human.id, text: `${name} struck river ${riverId}.`, type: 'bad' });
   }
+}
+
+/** A successful Breach Dam operation forces an immediate flood on that River. */
+export function triggerDamBreachFlood(state: GameState, riverId: number): void {
+  if (!gameHasExpansion(state, 'gatheringStorm')) return;
+  const intensity = Math.max(0, Math.min(4, state.disasterIntensity ?? 2)) as DisasterIntensity;
+  const rng = new RNG(state.rngState);
+  const severity = rng.weighted(FLOOD_SEVERITY as FloodSeverity[],
+    FLOOD_SEVERITY.map((entry) => FLOOD_OCCURRENCES[entry][intensity]));
+  resolveRiverFlood(state, riverId, severity, rng);
+  state.rngState = rng.state;
 }
 
 /** Resolves Gathering Storm River Floods at the beginning of a new game turn. */

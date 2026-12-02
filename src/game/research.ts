@@ -410,17 +410,17 @@ export function completeTech(state: GameState, civ: Civ, techId: string, overflo
     });
   }
   if (firstCompletion && techId === 'pottery') grantCreePotteryTrader(state, civ);
-  if (firstCompletion && techId === 'sailing' && civ.civ === 'norway' && civ.leader === 'Harald Hardrada') {
+  if (firstCompletion && techId === 'sailing' && civ.civ === 'norway' && civ.leader === 'Harald Hardrada' && !civ.leaderVariantId) {
     const capital = state.cities.find((city) => city.owner === civ.id && city.isCapital);
     if (capital) grantFreeUnitOrQueue(state, civ.id, 'vikingLongship', capital.q, capital.r);
   }
-  const ottomanGunpowderCapital = firstCompletion && techId === 'gunpowder' && civ.civ === 'ottomans'
+  const ottomanGunpowderCapital = firstCompletion && techId === 'gunpowder' && civ.civ === 'ottomans' && !civ.leaderVariantId
     ? state.cities.find((city) => city.owner === civ.id && city.isCapital) ?? state.cities.find((city) => city.owner === civ.id)
     : undefined;
   const freeJanissary = ottomanGunpowderCapital
     ? grantFreeUnitOrQueue(state, civ.id, 'janissary', ottomanGunpowderCapital.q, ottomanGunpowderCapital.r)
     : null;
-  const ottomanGovernorTitle = firstCompletion && techId === 'gunpowder' && civ.civ === 'ottomans' &&
+  const ottomanGovernorTitle = firstCompletion && techId === 'gunpowder' && civ.civ === 'ottomans' && !civ.leaderVariantId &&
     gameHasExpansion(state, 'riseAndFall');
   if (ottomanGovernorTitle) civ.governorTitles += 1;
   if (firstCompletion && techId === 'castles') grantCatherineCastleSpy(state, civ);

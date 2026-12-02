@@ -294,6 +294,9 @@ export function wonderIcon(id: string): string {
 }
 
 export function projectIcon(id: string): string {
+  if (id === 'lijiaFood') return '🌾';
+  if (id === 'lijiaGold') return '🪙';
+  if (id === 'lijiaFaith') return '🕊️';
   if (id.includes('satellite') || id.includes('moon') || id.includes('mars')) return '🚀';
   if (id.includes('gold') || id.includes('wealth')) return '🪙';
   if (id.includes('science')) return '🧪';

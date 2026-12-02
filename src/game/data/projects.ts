@@ -2,6 +2,24 @@ import type { ProjectDef } from '../types';
 
 export const PROJECTS: ProjectDef[] = [
   {
+    id: 'lijiaFood', name: 'Lijia (Food)', cost: 25, costProgression: 'game', costProgressionParam: 1000,
+    uniqueTo: 'china', uniqueToLeaderVariantId: 'yongle', effect: 'productionConversion', repeatable: true,
+    activeProductionYield: 'food', activeProductionYieldPct: 50,
+    desc: 'Yongle’s Lijia project: while active, converts 50% of this city’s Production into Food.',
+  },
+  {
+    id: 'lijiaFaith', name: 'Lijia (Faith)', cost: 25, costProgression: 'game', costProgressionParam: 1000,
+    uniqueTo: 'china', uniqueToLeaderVariantId: 'yongle', effect: 'productionConversion', repeatable: true,
+    activeProductionYield: 'faith', activeProductionYieldPct: 50,
+    desc: 'Yongle’s Lijia project: while active, converts 50% of this city’s Production into Faith.',
+  },
+  {
+    id: 'lijiaGold', name: 'Lijia (Gold)', cost: 25, costProgression: 'game', costProgressionParam: 1000,
+    uniqueTo: 'china', uniqueToLeaderVariantId: 'yongle', effect: 'productionConversion', repeatable: true,
+    activeProductionYield: 'gold', activeProductionYieldPct: 100,
+    desc: 'Yongle’s Lijia project: while active, converts 100% of this city’s Production into Gold.',
+  },
+  {
     id: 'moveCapital', name: 'Move Capital', cost: 25, costProgression: 'game', costProgressionParam: 1000,
     district: 'cothon', uniqueTo: 'phoenicia', effect: 'moveCapital',
     desc: 'Phoenician project: move the original Capital to this city. Requires a Cothon in a city founded by Phoenicia.',

@@ -5,7 +5,7 @@ import { UNIT_BY_ID } from './data/units';
 import { PROJECT_BY_ID } from './data/projects';
 import { DIFFICULTY_BY_ID } from './data/cityStates';
 import { gameSpeedCostMultiplier, normalizeGameSpeed } from './speed';
-import { restoreRelicSlots, synchronizeCityReligion } from './religion';
+import { initializeRelicSlotSources, restoreRelicSlots, synchronizeCityReligion } from './religion';
 import { hasTech, riverBetween, tileNeighbors } from './map';
 import { HEX_DIRS, hexDistance } from './hex';
 import { isWaterTerrain } from './types';
@@ -77,7 +77,9 @@ export function deserializeGame(raw: string): GameState {
   }
   state.mapSize ??= inferMapSize(state.width, state.height);
   state.ruleset ??= 'gatheringStorm';
-  state.enabledContentPacks = [...ALL_CONTENT_PACKS];
+  state.enabledContentPacks = state.enabledContentPacks
+    ? [...new Set(state.enabledContentPacks.filter((pack) => ALL_CONTENT_PACKS.includes(pack)))]
+    : [...ALL_CONTENT_PACKS];
   if (saveVersion < 85) {
     // Remove resources that were incorrectly generated in a ruleset or pack
     // where Civ VI does not include them. Remove only their resource improvement.
@@ -459,6 +461,11 @@ export function deserializeGame(raw: string): GameState {
     civ.futureCivicCompletions = civ.futureCivicCompletions ?? (civ.civics.includes('futureCivic') ? 1 : 0);
     civ.governorTitles = civ.governorTitles ?? 0;
     civ.governors = civ.governors ?? [];
+    // Older saves preserved a Governor's establishment state in cities they
+    // had left. Civ VI removes those city effects on reassignment.
+    for (const governor of civ.governors) {
+      delete (governor as typeof governor & { establishmentDecayByCity?: Record<string, number> }).establishmentDecayByCity;
+    }
     civ.diplomaticFavor = civ.diplomaticFavor ?? 0;
     civ.diplomaticVictoryPoints = civ.diplomaticVictoryPoints ?? 0;
     civ.strategicStockpile = civ.strategicStockpile ?? {};
@@ -575,6 +582,7 @@ export function deserializeGame(raw: string): GameState {
       civ.greatWorks = civ.greatWorkWritings + civ.greatWorkArts + civ.greatWorkMusic;
     }
   }
+  for (const civ of state.civs) initializeRelicSlotSources(state, civ);
   if (saveVersion < 71) {
     // Reconstruct as many legacy aggregate Relics as current city slots allow.
     // Any remainder stays in the empire record but is unplaced and yields nothing.

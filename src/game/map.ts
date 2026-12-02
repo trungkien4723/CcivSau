@@ -5,7 +5,7 @@ import { HEX_DIRS, hexDistance, hexLines, hexSpiral } from './hex';
 import { PROMOTION_BY_ID, UNIT_BY_ID } from './data/units';
 import { TECH_BY_ID } from './data/techs';
 import { CIVIC_BY_ID } from './data/civics';
-import { FEATURES, NATURAL_WONDER_BY_ID } from './data/terrain';
+import { FEATURES, IMPROVEMENT_BY_ID, NATURAL_WONDER_BY_ID } from './data/terrain';
 import { DISTRICT_BY_ID } from './data/districts';
 import { triggerBoost } from './boosts';
 import { addUnitExperience } from './experience';
@@ -152,6 +152,11 @@ function activeMountainPortals(state: GameState): Tile[] {
   return state.tiles.filter((tile) => tile.improvement === 'qhapaqNan' && !tile.improvementPillaged);
 }
 
+/** The territory owner controls a claimed portal; in neutral land the builder does. */
+function mountainPortalOwner(tile: Tile): number | undefined {
+  return tile.owner ?? tile.improvementOwner;
+}
+
 export function movementPathNeighbors(state: GameState, from: Tile, portals = activeMountainPortals(state)): Tile[] {
   if (portals.length === 0) return tileNeighbors(state, from);
   const neighbors = new Map<string, Tile>();
@@ -162,7 +167,8 @@ export function movementPathNeighbors(state: GameState, from: Tile, portals = ac
   const entrances = portals.filter((portal) => tileDistance(from, portal) === 1);
   for (const entrance of entrances) {
     for (const exit of portals) {
-      if (exit === entrance || entrance.owner !== exit.owner || !sameMountainRange(state, entrance, exit)) continue;
+      if (exit === entrance || mountainPortalOwner(entrance) === undefined ||
+          mountainPortalOwner(entrance) !== mountainPortalOwner(exit) || !sameMountainRange(state, entrance, exit)) continue;
       for (const d of HEX_DIRS) {
         const tile = getTile(state, exit.q + d.q, exit.r + d.r);
         if (tile && tile.terrain !== 'mountain') neighbors.set(tileKey(tile.q, tile.r), tile);
@@ -193,8 +199,14 @@ export function usesQhapaqNanPortal(state: GameState, from: Tile, to: Tile): boo
   if (tileDistance(from, to) <= 1) return false;
   const portals = state.tiles.filter((tile) => tile.improvement === 'qhapaqNan' && !tile.improvementPillaged);
   return portals.some((entrance) => tileDistance(from, entrance) === 1 &&
-    portals.some((exit) => exit !== entrance && entrance.owner === exit.owner && tileDistance(to, exit) === 1 &&
+    portals.some((exit) => exit !== entrance && mountainPortalOwner(entrance) !== undefined &&
+      mountainPortalOwner(entrance) === mountainPortalOwner(exit) && tileDistance(to, exit) === 1 &&
       sameMountainRange(state, entrance, exit)));
+}
+
+/** One portal edge traverses both mountain improvements for Trade Route efficiency. */
+export function qhapaqNanPortalsTraversed(state: GameState, from: Tile, to: Tile): number {
+  return usesQhapaqNanPortal(state, from, to) ? 2 : 0;
 }
 
 export function getUnit(state: GameState, id: number): Unit | undefined {
@@ -350,15 +362,19 @@ export function isInEnemyZoneOfControl(state: GameState, unit: Unit, tile: Tile)
 }
 
 export function unitOccupiesTile(state: GameState, unit: Unit, tile: Tile): boolean {
-  const occupants = unitsAt(state, tile.q, tile.r).filter((other) => other.id !== unit.id &&
+  const escort = unit.escortedBy === undefined ? unit :
+    state.units.find((candidate) => candidate.id === unit.escortedBy) ?? unit;
+  const group = escort === unit
+    ? [unit, ...state.units.filter((candidate) => candidate.escortedBy === unit.id)]
+    : [escort, ...state.units.filter((candidate) => candidate.escortedBy === escort.id)];
+  const groupIds = new Set(group.map((member) => member.id));
+  const occupants = unitsAt(state, tile.q, tile.r).filter((other) => !groupIds.has(other.id) &&
     (UNIT_BY_ID[other.type]?.domain !== 'air' || other.airPatrolling) &&
     (UNIT_BY_ID[other.type]?.domain !== 'air' || other.owner !== unit.owner));
   if (occupants.length === 0) return false;
   // Different civilizations cannot stack units. In particular, religious
   // units do not bypass this rule during war.
   if (occupants.some((other) => other.owner !== unit.owner)) return true;
-  const movingDef = UNIT_BY_ID[unit.type];
-  if (!movingDef) return true;
   const category = (candidate: Unit): 'combat' | 'support' | 'civilian' | undefined => {
     const def = UNIT_BY_ID[candidate.type];
     if (!def) return undefined;
@@ -366,21 +382,28 @@ export function unitOccupiesTile(state: GameState, unit: Unit, tile: Tile): bool
     if ((def.strength ?? 0) > 0 || (def.rangedStrength ?? 0) > 0 || (def.bombardStrength ?? 0) > 0) return 'combat';
     return 'civilian';
   };
-  const movingCategory = category(unit);
+  const movingCategories = group.map(category);
   const occupiedCategories = occupants.map(category).filter(
     (entry): entry is 'combat' | 'support' | 'civilian' => entry !== undefined,
   );
-  if (!movingCategory || occupiedCategories.length !== occupants.length) return true;
+  if (movingCategories.some((entry) => entry === undefined) || occupiedCategories.length !== occupants.length) return true;
+  const allCategories = [...movingCategories, ...occupiedCategories] as ('combat' | 'support' | 'civilian')[];
+  if (new Set(allCategories).size !== allCategories.length) return true;
+
+  // Escort formations are a single linked group and may use all three normal
+  // land slots (combat, civilian, Support) even away from a City Center.
+  if (group.length > 1) return occupants.length > 0;
 
   // A City Center can hold Civ VI's three separate occupancy slots at once:
   // one combat unit, one Support unit, and one non-combat unit.
   if (cityAt(state, tile.q, tile.r)?.owner === unit.owner) {
-    return occupants.length >= 3 || occupiedCategories.includes(movingCategory);
+    return allCategories.length > 3;
   }
 
   // On ordinary tiles a Support unit must accompany a combat unit; support
   // units cannot stack with one another or with an unescorted civilian.
   if (occupants.length !== 1) return true;
+  const movingCategory = movingCategories[0];
   const otherCategory = occupiedCategories[0];
   return !((movingCategory === 'combat' && otherCategory !== 'combat') ||
     (otherCategory === 'combat' && movingCategory !== 'combat'));
@@ -497,6 +520,9 @@ export function tileMovementCost(
   if (hexDistance(from.q, from.r, to.q, to.r) !== 1 && !usesQhapaqNanPortal(state, from, to)) return 999;
   const def = UNIT_BY_ID[unit.type];
   if (!def) return 999;
+  const improvementMovementCost = to.improvement && !to.improvementPillaged
+    ? IMPROVEMENT_BY_ID[to.improvement]?.movementCost
+    : undefined;
   // Qhapaq Ñan connects land movement across a mountain range; it must not
   // create an artificial sea lane between coastal tiles beside two portals.
   if (def.domain !== 'land' && usesQhapaqNanPortal(state, from, to)) return 999;
@@ -506,7 +532,7 @@ export function tileMovementCost(
     to.district?.complete && !to.district.pillaged && targetDistrict === 'encampment';
   if (!canEnterTile(state, unit, to, true) && !enemyCityTarget && !enemyDefensibleDistrictTarget) return 999;
   if (UNIT_BY_ID[unit.type]?.domain === 'sea' && !canalPassageAllowed(from, to)) return 999;
-  if (def.domain === 'sea') return 1;
+  if (def.domain === 'sea') return Math.max(1, improvementMovementCost ?? 1);
   if (usesQhapaqNanPortal(state, from, to)) return 2;
   const civ = getCiv(state, unit.owner);
   let cost = 1;
@@ -557,6 +583,9 @@ export function tileMovementCost(
     (bridgeTier(from.roadTier) || bridgeTier(to.roadTier));
   // Crossing a river consumes 3 movement points total (not 3 extra).
   if (riverBetween(from, to) && !hasBridge && !opts.amphibiousAttack) cost = Math.max(cost, 3);
+  // Improvements such as the Dutch Polder can raise a tile's entry cost.
+  // Pillage disables this movement effect until the improvement is repaired.
+  if (improvementMovementCost !== undefined) cost = Math.max(cost, improvementMovementCost);
   return cost;
 }
 
@@ -849,6 +878,12 @@ export function computeVisibility(state: GameState, civId: number): void {
       }
     }
   };
+  // Qhapaq Ñan grants its controlling civilization vision of the mountain
+  // and the six tiles around it, including while the mountain is neutral.
+  for (const tile of state.tiles) {
+    if (tile.improvement === 'qhapaqNan' && !tile.improvementPillaged &&
+        mountainPortalOwner(tile) === civId) reveal(tile, 1);
+  }
   // Territory remains visible to its owner, with one additional tile of
   // visibility beyond each border tile.
   for (const tile of state.tiles) {
@@ -861,6 +896,10 @@ export function computeVisibility(state: GameState, civId: number): void {
     if (!tile) continue;
     let sight = def?.sight ?? 2;
     sight += civ.bonusMods.sight ?? 0;
+    // Porta do Cerco grants +1 Sight to Portuguese units. Keep the actual fog
+    // of war radius in sync with unitSight(), which also exposes this bonus to
+    // unit panels and targeting previews.
+    if (civ.civ === 'portugal') sight += 1;
     if (tile.hills) sight += 1;
     const sentry = u.promotions.some((id) => id === 'sentry');
     sight += u.promotions.reduce((bonus, id) => bonus + (PROMOTION_BY_ID[id]?.sight ?? 0), 0);

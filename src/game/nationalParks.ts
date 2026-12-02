@@ -79,14 +79,25 @@ function nationalParks(state: GameState): Map<number, Tile[]> {
   return parks;
 }
 
-export function nationalParkTourism(state: GameState, civId: number, doubledCityIds: ReadonlySet<number> = new Set()): number {
-  let tourism = 0;
+function nationalParkTourismByCity(state: GameState, civId: number): Map<number, number> {
+  const tourismByCity = new Map<number, number>();
   for (const tiles of nationalParks(state).values()) {
     if (tiles.length !== 4 || tiles.some((tile) => tile.owner !== civId)) continue;
+    const cityId = tiles[0].cityId;
+    if (cityId === undefined || !state.cities.some((city) => city.id === cityId && city.owner === civId)) continue;
     const parkTourism = tiles.reduce((sum, tile) => sum + tileAppeal(state, tile), 0);
-    tourism += parkTourism * (doubledCityIds.has(tiles[0].cityId ?? -1) ? 2 : 1);
+    tourismByCity.set(cityId, (tourismByCity.get(cityId) ?? 0) + parkTourism);
   }
-  return tourism;
+  return tourismByCity;
+}
+
+export function nationalParkTourismForCity(state: GameState, city: City): number {
+  return nationalParkTourismByCity(state, city.owner).get(city.id) ?? 0;
+}
+
+export function nationalParkTourism(state: GameState, civId: number, doubledCityIds: ReadonlySet<number> = new Set()): number {
+  return [...nationalParkTourismByCity(state, civId)].reduce((total, [cityId, tourism]) =>
+    total + tourism * (doubledCityIds.has(cityId) ? 2 : 1), 0);
 }
 
 export function nationalParkAmenities(state: GameState, city: City): number {

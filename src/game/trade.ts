@@ -2,7 +2,7 @@ import { hasActiveGovernment, hasGovernmentEffect, hasActivePolicy } from './gov
 import type { City, Civ, GameState, Tile, TradeRoute, Unit } from './types';
 import { addYields, advanceRoadTier, emptyYields, roadTierForEra, roadTierIndex } from './types';
 import { civMods, hasSuzerainBonus } from './mods';
-import { canEnterTile, canalPassageAllowed, getCiv, getTile, hasCivic, hasTech, isWater, movementPathNeighbors, tileMovementCost, tileNeighbors, usesQhapaqNanPortal } from './map';
+import { canEnterTile, canalPassageAllowed, getCiv, getTile, hasCivic, hasTech, isWater, movementPathNeighbors, qhapaqNanPortalsTraversed, tileMovementCost, tileNeighbors } from './map';
 import { grantRandomCivicBoost, grantRandomTechBoost, triggerBoost } from './boosts';
 import { gameSpeedCostMultiplier } from './speed';
 import { hexDistance } from './hex';
@@ -46,7 +46,8 @@ function establishTradingPost(state: GameState, civ: Civ, city: City): boolean {
   city.tradingPostOwners.push(civ.id);
   const destinationOwner = getCiv(state, city.owner);
   const geregeRewardFlag = destinationOwner ? `kublaiGeregeRewardedTo_${destinationOwner.id}` : '';
-  if (civ.leaderVariantId === 'kublaiKhan' && destinationOwner && !destinationOwner.isCityState &&
+  if (civ.leaderVariantId === 'kublaiKhan' && destinationOwner && destinationOwner.id !== civ.id &&
+    !destinationOwner.isCityState &&
     !civ.flags[geregeRewardFlag]) {
     civ.flags[geregeRewardFlag] = 1;
     grantRandomTechBoost(state, civ, 'Gerege');
@@ -86,6 +87,7 @@ function estimatedRouteTurnsLeft(state: GameState, route: TradeRoute): number {
 export function tradeRouteCapacity(state: GameState, civ: Civ): number {
   const mods = civMods(state, civ);
   let cap = (hasCivic(civ, 'foreignTrade') ? 1 : 0) + (mods.tradeRoutes ?? 0);
+  if (civ.civ === 'england' && civ.leaderVariantId === 'elizabethI' && civ.flags['elizabethFirstGreatAdmiral']) cap += 2;
   if (civ.civ === 'persia' && hasCivic(civ, 'politicalPhilosophy')) cap += 1;
   // Sahel Merchants permanently adds one route slot per Golden/Heroic Age entered.
   if (civ.civ === 'mali' && civ.leaderVariantId !== 'sundiataKeita') cap += civ.goldenAgesEntered ?? 0;
@@ -292,11 +294,6 @@ export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: 
   const toTile = getTile(state, toCity.q, toCity.r);
   const intercontinental = fromTile?.continent !== undefined && toTile?.continent !== undefined &&
     fromTile.continent !== toTile.continent;
-  if (state.civs.some((cityState) => cityState.isCityState && cityState.civ === 'hunza'
-    && hasSuzerainBonus(state, civ.id, cityState.id))) {
-    const pathLength = routePath?.length ? routePath.length - 1 : hexDistance(fromCity.q, fromCity.r, toCity.q, toCity.r);
-    y.gold += Math.floor(pathLength / 5);
-  }
   if (state.civs.some((cityState) => cityState.isCityState && cityState.civ === 'chinguetti' &&
     hasSuzerainBonus(state, civ.id, cityState.id))) {
     const religionId = civ.religion ?? fromCity.religion;
@@ -325,6 +322,11 @@ export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: 
     }
   } else {
     y.gold = 3;
+    if (civ.civ === 'england' && civ.leaderVariantId === 'elizabethI' && getCiv(state, toCity.owner)?.isCityState) {
+      const specialtyDistricts = state.tiles.filter((tile) => tile.cityId === fromCity.id && tile.district?.complete &&
+        isSpecialtyDistrict(tile.district.type)).length;
+      y.gold += specialtyDistricts * 3;
+    }
     // Zhang Qian and Marco Polo add the same Gold to the foreign route's
     // origin city as to the destination city where they were activated.
     y.gold += toCity.foreignTradeRouteGoldBonus ?? 0;
@@ -381,10 +383,17 @@ export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: 
       y.food += 2;
       y.production += 2;
     }
-    if (civ.civ === 'russia' && civ.leader === 'Peter the Great' && destinationOwner && !destinationOwner.isCityState) {
+    if (civ.civ === 'russia' && civ.leader === 'Peter the Great' && destinationOwner) {
       y.science += Math.floor(Math.max(0, destinationOwner.techs.length - civ.techs.length) / 3);
       y.culture += Math.floor(Math.max(0, destinationOwner.civics.length - civ.civics.length) / 3);
     }
+  }
+  if (state.civs.some((cityState) => cityState.isCityState && cityState.civ === 'hunza'
+    && hasSuzerainBonus(state, civ.id, cityState.id))) {
+    // Apply after the domestic/foreign baseline assigns Gold so neither
+    // route type can overwrite Hunza's distance-based bonus.
+    const pathLength = routePath?.length ? routePath.length - 1 : hexDistance(fromCity.q, fromCity.r, toCity.q, toCity.r);
+    y.gold += Math.floor(pathLength / 5);
   }
   if (civ.civ === 'cree') {
     // Add after the domestic/foreign baseline is assigned so domestic routes
@@ -466,7 +475,7 @@ export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: 
       const portalPoints = routeTiles.slice(1).reduce((points, { q, r }, index) => {
         const from = getTile(state, routeTiles[index].q, routeTiles[index].r);
         const to = getTile(state, q, r);
-        return points + (from && to && usesQhapaqNanPortal(state, from, to) ? 15 : 0);
+        return points + (from && to ? qhapaqNanPortalsTraversed(state, from, to) * 15 : 0);
       }, 0);
       const districtGold = 3 + countDistricts('commercialHub', 'harbor') * 3 + Number(districts.has('governmentPlaza')) * 2;
       y.gold += districtGold * Math.min(1, (efficiencyPoints + portalPoints) / routeDistance);

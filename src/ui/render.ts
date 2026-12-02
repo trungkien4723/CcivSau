@@ -791,9 +791,11 @@ export class MapRenderer {
       ctx.fillText('🎁', cx, cy + size * 0.06);
     }
 
-    if (seen && human.civics.includes('naturalHistory') && tile.antiquitySite) {
+    if (seen && tile.antiquitySite && (tile.antiquitySite.kind === 'shipwreck'
+      ? human.civics.includes('culturalHeritage')
+      : human.civics.includes('naturalHistory'))) {
       ctx.font = `${iconSize * 0.92}px serif`;
-      ctx.fillText('🏺', cx - size * 0.23, cy + size * 0.25);
+      ctx.fillText(tile.antiquitySite.kind === 'shipwreck' ? '⚓' : '🏺', cx - size * 0.23, cy + size * 0.25);
     }
 
     if (!seen) {

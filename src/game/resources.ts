@@ -98,10 +98,17 @@ export function hasUnitUpgradeResourceAccess(state: GameState, civ: Civ, unit: U
     : strategicResourceAccessCount(state, civ, unit.resource) > 0;
 }
 
-export function spendUnitResource(state: GameState, civ: Civ, unit: UnitDef, cityId?: number, formationSize = 1): void {
+export function spendUnitResource(
+  state: GameState,
+  civ: Civ,
+  unit: UnitDef,
+  cityId?: number,
+  formationSize = 1,
+  costOverride?: number,
+): void {
   if (unit.resourceRequiredRuleset && !rulesetIncludes(state, unit.resourceRequiredRuleset)) return;
   if (!unit.resource) return;
-  const cost = unitStrategicResourceCost(state, unit, cityId, formationSize);
+  const cost = costOverride ?? unitStrategicResourceCost(state, unit, cityId, formationSize);
   civ.strategicStockpile[unit.resource] = (civ.strategicStockpile[unit.resource] ?? 0) - cost;
 }
 

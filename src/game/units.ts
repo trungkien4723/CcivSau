@@ -43,6 +43,17 @@ import { claimCreeTraderTile } from './cree';
 import { archaeologicalMuseumCapacity, refreshGreatWorkCounts } from './greatWorks';
 import { aircraftBaseCapacity, aircraftRebaseTargets, rebaseAircraft, aircraftPatrolTargets, patrolAircraft } from './aircraft';
 
+const DROUGHT_BLOCKED_IMPROVEMENTS = new Set([
+  'farm', 'pasture', 'plantation', 'camp', 'outbackStation', 'mekewap', 'terraceFarm',
+  'cahokiaMound', 'hacienda', 'stepwell',
+]);
+
+export function hasActiveDefensiveImprovement(tile: Tile | undefined): boolean {
+  return !!tile && !tile.improvementPillaged &&
+    (tile.improvement === 'fort' || tile.improvement === 'greatWall' ||
+      tile.improvement === 'alcazar' || tile.improvement === 'pa');
+}
+
 /** Territory that grants the Civ VI friendly-territory rules (healing/upgrades). */
 function isFriendlyTerritory(state: GameState, owner: number | undefined, civId: number): boolean {
   if (owner === undefined) return false;
@@ -72,12 +83,9 @@ export function unitStrength(state: GameState, unit: Unit, attacking = false, de
   }
   strength -= maoriToaAdjacencyPenalty(state, unit);
   if (defending && unit.fortified > 0) strength += Math.min(6, unit.fortifyTurns * 3);
-  if (defending && (tile?.improvement === 'fort' || tile?.improvement === 'pa' && !tile.improvementPillaged)) strength += 4;
-  if (defending && tile?.improvement === 'alcazar') strength += 4;
-  if (defending && tile?.improvement === 'greatWall') strength += 4;
+  const defensiveImprovement = hasActiveDefensiveImprovement(tile);
+  if (defending && defensiveImprovement) strength += 4;
   const cityCenter = !!tile && state.cities.some((city) => city.q === tile.q && city.r === tile.r);
-  const defensiveImprovement = tile?.improvement === 'fort' || tile?.improvement === 'greatWall' ||
-    tile?.improvement === 'alcazar' || tile?.improvement === 'pa';
   for (const p of unit.promotions) {
     const promo = PROMOTION_BY_ID[p];
     if (!promo) continue;
@@ -144,7 +152,10 @@ export function canExcavateAntiquitySite(state: GameState, unit: Unit): boolean 
   const civ = getCiv(state, unit.owner);
   const tile = getTile(state, unit.q, unit.r);
   const city = unit.archaeologistMuseumCityId === undefined ? undefined : getCity(state, unit.archaeologistMuseumCityId);
-  if (unit.type !== 'archaeologist' || !civ || !hasCivic(civ, 'naturalHistory') || unit.moves <= 0 ||
+  const siteUnlocked = tile?.antiquitySite?.kind === 'shipwreck'
+    ? !!civ && gameHasExpansion(state, 'riseAndFall') && hasCivic(civ, 'culturalHeritage')
+    : !!civ && hasCivic(civ, 'naturalHistory');
+  if (unit.type !== 'archaeologist' || !civ || !siteUnlocked || unit.moves <= 0 ||
       (unit.charges ?? 0) <= 0 || !tile?.antiquitySite || !city || city.owner !== civ.id) return false;
   const capacity = archaeologicalMuseumCapacity(state, city);
   const housedArtifacts = (state.greatWorks ?? []).filter((work) => work.ownerId === civ.id && work.cityId === city.id &&
@@ -154,7 +165,7 @@ export function canExcavateAntiquitySite(state: GameState, unit: Unit): boolean 
 
 export function excavateAntiquitySite(state: GameState, unit: Unit): { ok: boolean; reason?: string } {
   if (!canExcavateAntiquitySite(state, unit)) {
-    return { ok: false, reason: 'Requires Natural History, an Antiquity Site under this unit, movement and an empty Artifact slot in its home Museum.' };
+    return { ok: false, reason: 'Requires the site’s revealing Civic, an Artifact site under this unit, movement and an empty Artifact slot in its home Museum.' };
   }
   const civ = getCiv(state, unit.owner)!;
   const city = getCity(state, unit.archaeologistMuseumCityId!)!;
@@ -170,8 +181,8 @@ export function excavateAntiquitySite(state: GameState, unit: Unit): { ok: boole
   const workId = works.reduce((max, work) => Math.max(max, work.id), 0) + 1;
   const origin = state.civs.find((candidate) => candidate.id === site.originCivId && !candidate.isCityState);
   works.push({
-    id: workId, type: 'artifact', title: `${site.era[0].toUpperCase()}${site.era.slice(1)} artifact`,
-    creatorId: `artifact:${tile.q}:${tile.r}`, creatorCivId: origin?.id ?? civ.id, ownerId: civ.id,
+    id: workId, type: 'artifact', title: `${site.era[0].toUpperCase()}${site.era.slice(1)}${site.kind === 'shipwreck' ? ' shipwreck' : ''} artifact`,
+    creatorId: `${site.kind === 'shipwreck' ? 'shipwreck' : 'artifact'}:${tile.q}:${tile.r}`, creatorCivId: origin?.id ?? civ.id, ownerId: civ.id,
     createdTurn: state.turn, creatorEra: site.era, cityId: city.id, slotType: 'artifact',
     slotSource: `building:archaeologicalMuseum:${slot}`,
   });
@@ -238,8 +249,12 @@ export function resetUnitTurn(state: GameState, unit: Unit): void {
   const mods = civ ? civMods(state, civ) : {};
   const startTile = getTile(state, unit.q, unit.r);
   let maxMoves = def.movement + (mods.movement ?? 0) + (def.domain === 'sea' ? (mods.navalMovement ?? 0) : 0);
+  // This bonus is attached when the unit is trained; it follows the unit after it leaves the Ordu city.
+  maxMoves += unit.orduMovementBonus ?? 0;
   if (def.coastalMovementBonus && startTile?.terrain === 'coast') maxMoves += def.coastalMovementBonus;
-  if (civ?.civ === 'maori' && startTile && isWater(startTile)) maxMoves += 2;
+  // Mana grants +2 Movement to embarked land units, not to naval units that
+  // happen to begin their turn on a water tile.
+  if (civ?.civ === 'maori' && def.domain === 'land' && startTile && isWater(startTile)) maxMoves += 2;
   if (civ?.civ === 'phoenicia' && def.class === 'settler' && startTile && isWater(startTile)) maxMoves += 2;
   if (def.enemyTerritoryMovementBonus && civ && startTile?.owner !== undefined && startTile.owner !== civ.id &&
       isAtWar(state, civ.id, startTile.owner)) maxMoves += def.enemyTerritoryMovementBonus;
@@ -381,7 +396,9 @@ export function resetUnitTurn(state: GameState, unit: Unit): void {
       // follows the normal land healing rate for friendly, neutral or enemy territory.
       let heal = tile.owner === undefined ? 10 : friendlyTerritory ? 15 : 5;
       const city = tile.cityId !== undefined ? getCity(state, tile.cityId) : undefined;
-      if ((city && isFriendlyTerritory(state, city.owner, unit.owner)) ||
+      const inFriendlyCityCenter = !!city && city.q === tile.q && city.r === tile.r &&
+        isFriendlyTerritory(state, city.owner, unit.owner);
+      if (inFriendlyCityCenter ||
           (tile.district?.complete && ['encampment', 'thanh'].includes(tile.district.type) && friendlyTerritory)) heal = 20;
       unit.hp = Math.min(100, unit.hp + heal);
     }
@@ -420,13 +437,16 @@ function syncMovementEscort(state: GameState, escort: Unit): void {
 
 function clampMovementEscortMovement(state: GameState, escort: Unit): void {
   if (!isMovementEscort(state, escort)) return;
-  const passenger = state.units.find((candidate) => candidate.escortedBy === escort.id);
-  if (!passenger) return;
+  const passengers = state.units.filter((candidate) => candidate.escortedBy === escort.id);
+  if (!passengers.length) return;
   // A passenger action may spend its movement independently. Never let the
   // escort's larger remaining pool restore movement that was already spent.
-  escort.moves = Math.min(escort.moves, passenger.moves);
-  passenger.movedThisTurn ||= escort.movedThisTurn;
-  passenger.hasMovedThisTurn ||= escort.hasMovedThisTurn;
+  escort.moves = Math.min(escort.moves, ...passengers.map((passenger) => passenger.moves));
+  for (const passenger of passengers) {
+    passenger.moves = Math.min(passenger.moves, escort.moves);
+    passenger.movedThisTurn ||= escort.movedThisTurn;
+    passenger.hasMovedThisTurn ||= escort.hasMovedThisTurn;
+  }
 }
 
 /** Refresh escort movement after every unit has received its normal turn reset. */
@@ -455,7 +475,13 @@ export function movementEscortBlocker(state: GameState, escort: Unit, passenger:
       : 'A Keshig can escort civilian and Support units.';
   }
   if (passenger.escortedBy !== undefined) return 'This unit is already in an escort formation.';
-  if (state.units.some((unit) => unit.id !== passenger.id && unit.escortedBy === escort.id)) {
+  const currentPassengers = state.units.filter((unit) => unit.id !== passenger.id && unit.escortedBy === escort.id);
+  if (escort.type === 'keshig') {
+    const passengerCategory = unitIsCivilian(passenger) ? 'civilian' : 'support';
+    if (currentPassengers.some((unit) => (unitIsCivilian(unit) ? 'civilian' : 'support') === passengerCategory)) {
+      return `This Keshig formation already has a ${passengerCategory} unit.`;
+    }
+  } else if (currentPassengers.length) {
     return 'This escort already has an escorted unit.';
   }
   if (escort.escortedBy !== undefined) return 'This escort is itself being escorted.';
@@ -466,14 +492,9 @@ export function formMovementEscort(state: GameState, escort: Unit, passenger: Un
   const blocker = movementEscortBlocker(state, escort, passenger);
   if (blocker) return { ok: false, reason: blocker };
   passenger.escortedBy = escort.id;
-  // The escort lends its remaining movement immediately, including when a
-  // passenger joins a fresh escort after spending movement earlier this turn.
-  passenger.maxMoves = escort.maxMoves;
-  passenger.moves = escort.moves;
-  passenger.movedThisTurn ||= escort.movedThisTurn;
-  passenger.hasMovedThisTurn ||= escort.hasMovedThisTurn;
-  passenger.destination = escort.destination ? { ...escort.destination } : undefined;
-  clearUnitFortification(passenger);
+  // The escort lends its remaining movement immediately to every linked unit,
+  // including when another passenger joins after movement has begun.
+  syncMovementEscort(state, escort);
   return { ok: true };
 }
 
@@ -684,8 +705,7 @@ export function moveUnit(state: GameState, unit: Unit, tq: number, tr: number): 
     unit.moves = embarkConsumesAllMovement(state, unit, start, goal) ? 0 : Math.max(0, unit.moves - stepCost);
     if (isInEnemyZoneOfControl(state, unit, goal)) unit.moves = 0;
     clearUnitFortification(unit);
-    if (!unitIsCivilian(unit) && (goal.improvement === 'fort' || goal.improvement === 'alcazar' || goal.improvement === 'greatWall' ||
-        goal.improvement === 'pa' && !goal.improvementPillaged)) {
+    if (!unitIsCivilian(unit) && hasActiveDefensiveImprovement(goal)) {
       unit.fortified = 1;
       unit.fortifyTurns = 2;
     }
@@ -767,8 +787,7 @@ export function moveAlongPath(state: GameState, unit: Unit, path: Tile[]): boole
     unit.moves = embarkConsumesAllMovement(state, unit, cur, next) ? 0 : Math.max(0, unit.moves - step);
     if (isInEnemyZoneOfControl(state, unit, next)) unit.moves = 0;
     clearUnitFortification(unit);
-    if (!unitIsCivilian(unit) && (next.improvement === 'fort' || next.improvement === 'alcazar' || next.improvement === 'greatWall' ||
-        next.improvement === 'pa' && !next.improvementPillaged)) {
+    if (!unitIsCivilian(unit) && hasActiveDefensiveImprovement(next)) {
       unit.fortified = 1;
       unit.fortifyTurns = 2;
     }
@@ -844,20 +863,60 @@ export function aircraftPatrolTiles(state: GameState, unit: Unit): Tile[] {
   return aircraftPatrolTargets(state, unit);
 }
 
+// The game-data improvement table has no feature allowance for most unique
+// improvements. List those explicitly so uniqueTo cannot accidentally bypass
+// the shared feature/resource restrictions in improvementValidForTile.
+const IMPROVEMENT_VALID_FEATURES: Record<string, string[]> = {
+  alcazar: [],
+  batey: [],
+  cahokiaMound: ['floodplains'],
+  chemamull: ['volcanicSoil'],
+  chateau: ['floodplains'],
+  colossalHead: ['volcanicSoil'],
+  feitoria: [],
+  golfCourse: [],
+  greatWall: ['volcanicSoil'],
+  hacienda: [],
+  iceHockeyRink: [],
+  kampung: [],
+  kurgan: [],
+  mahavihara: [],
+  mekewap: [],
+  mission: [],
+  moai: ['volcanicSoil'],
+  monastery: [],
+  nubianPyramid: ['floodplains'],
+  openAirMuseum: [],
+  outbackStation: [],
+  pa: [],
+  pairidaeza: [],
+  polder: [],
+  qhapaqNan: [],
+  rockHewnChurch: ['volcanicSoil'],
+  sphinx: ['floodplains'],
+  stepwell: [],
+  terraceFarm: ['volcanicSoil'],
+  tradingDome: [],
+  ziggurat: [],
+};
+
 export function improvementValidForTile(state: GameState, civ: Civ, tile: Tile, imp: ImprovementDef, opts: { ignoreTech?: boolean } = {}): boolean {
   if (!rulesetIncludes(state, imp.requiresRuleset)) return false;
   if (tile.coastalFlooded) return false;
-  if ((tile.droughtTurns ?? 0) > 0) return false;
+  if ((tile.droughtTurns ?? 0) > 0 && DROUGHT_BLOCKED_IMPROVEMENTS.has(imp.id)) return false;
   const feitoriaTerritoryOwner = imp.id === 'feitoria' && tile.owner !== undefined ? getCiv(state, tile.owner) : undefined;
   const hasFeitoriaOpenBorders = !!feitoriaTerritoryOwner && feitoriaTerritoryOwner.id !== civ.id &&
     !isAtWar(state, civ.id, feitoriaTerritoryOwner.id) &&
     (feitoriaTerritoryOwner.isCityState || !!civ.diplomacy[feitoriaTerritoryOwner.id]?.openBorders);
   const neutralPaTile = imp.id === 'pa' && tile.owner === undefined;
-  if (tile.owner !== civ.id && !neutralPaTile && !(['fort', 'airstrip'].includes(imp.id) && tile.owner === undefined) && !hasFeitoriaOpenBorders) return false;
+  const neutralIncanPortal = imp.id === 'qhapaqNan' && civ.civ === 'inca' && tile.owner === undefined;
+  if (tile.owner !== civ.id && !neutralPaTile && !neutralIncanPortal &&
+      !(['fort', 'airstrip'].includes(imp.id) && tile.owner === undefined) && !hasFeitoriaOpenBorders) return false;
   if (tile.district || tile.wonder || tile.naturalWonder || tile.nationalParkId !== undefined) return false;
   if ((tile.terrain === 'mountain' && !['skiResort', 'qhapaqNan'].includes(imp.id)) ||
       (tile.terrain === 'ocean' && imp.id !== 'seastead')) return false;
   if (tile.improvement === imp.id) return false;
+  if (tile.improvement && IMPROVEMENT_BY_ID[tile.improvement]?.removable === false) return false;
   if (imp.id === 'fort' && (isWater(tile) || tile.terrain === 'mountain')) return false;
   if (imp.id === 'airstrip' && (isWater(tile) || tile.terrain === 'mountain' || tile.hills)) return false;
   if (imp.id === 'fishery') {
@@ -891,17 +950,33 @@ export function improvementValidForTile(state: GameState, civ: Civ, tile: Tile, 
   if (imp.id === 'rockHewnChurch' && ((!tile.hills && tile.feature !== 'volcanicSoil') ||
       tileNeighbors(state, tile).some((neighbor) => neighbor.improvement === 'rockHewnChurch'))) return false;
   if (imp.id === 'pa' && (!tile.hills || !!tile.feature)) return false;
+  const hasEligibleFeitoriaResource = imp.id === 'feitoria' && tileNeighbors(state, tile).some((neighbor) => {
+    if (!neighbor.resource || !['bonus', 'luxury'].includes(RESOURCE_BY_ID[neighbor.resource]?.kind ?? '') ||
+        neighbor.owner === undefined || neighbor.owner === civ.id || isAtWar(state, civ.id, neighbor.owner)) return false;
+    const resourceOwner = getCiv(state, neighbor.owner);
+    return !!resourceOwner && (resourceOwner.isCityState || !!civ.diplomacy[resourceOwner.id]?.openBorders);
+  });
   if (imp.id === 'feitoria' && (tile.owner === civ.id || !hasFeitoriaOpenBorders || !['coast', 'lake'].includes(tile.terrain) ||
       !tileNeighbors(state, tile).some((neighbor) => !isWater(neighbor)) ||
       tileNeighbors(state, tile).some((neighbor) => neighbor.improvement === 'feitoria') ||
-      !tileNeighbors(state, tile).some((neighbor) => neighbor.resource && ['bonus', 'luxury'].includes(RESOURCE_BY_ID[neighbor.resource]?.kind ?? '')))) return false;
+      !hasEligibleFeitoriaResource)) return false;
   if (imp.id === 'nubianPyramid' && (tile.terrain !== 'desert' ||
       (tile.feature !== undefined && tile.feature !== 'floodplains') || tile.resource !== undefined)) return false;
-  // Mission has no valid-feature/resource entries in the reference data.
-  // Unique improvements generally bypass the shared feature/resource guards
-  // below, so keep it off Floodplains, Woods, Rainforest, Marsh, Volcanic Soil,
-  // Oasis, Geothermal Fissures, and resource-bearing plots explicitly.
-  if (imp.id === 'mission' && (tile.feature !== undefined || tile.resource !== undefined)) return false;
+  // Golf Courses can use Woods or Rainforest only after Mercantilism; no
+  // other feature (including Marsh) is a valid Golf Course location.
+  if (imp.id === 'golfCourse' && tile.feature !== undefined &&
+      (!['forest', 'rainforest'].includes(tile.feature) || !hasCivic(civ, 'mercantilism'))) return false;
+  // Feature allowlists apply to all unique improvements, including an empty
+  // list when the Civ VI data does not permit any feature on that improvement.
+  const validFeatures = IMPROVEMENT_VALID_FEATURES[imp.id];
+  if (validFeatures && tile.feature !== undefined && !validFeatures.includes(tile.feature) &&
+      !(imp.id === 'golfCourse' && ['forest', 'rainforest'].includes(tile.feature) && hasCivic(civ, 'mercantilism'))) return false;
+  // Unique improvements have no valid resource entries in the game's
+  // improvement data; do not let their uniqueTo flag bypass resource rules.
+  if (imp.uniqueTo && tile.resource) {
+    const resource = RESOURCE_BY_ID[tile.resource];
+    if (!resource || resourceImprovementForTile(resource, tile) !== imp.id) return false;
+  }
   if (tile.improvement === 'skiResort') return false;
   if (imp.uniqueTo && imp.uniqueTo !== civ.civ) return false;
   if (imp.id === 'batey' && (!state.civs.some((cityState) => cityState.isCityState && cityState.civ === 'caguana' && hasSuzerainBonus(state, civ.id, cityState.id))
@@ -957,7 +1032,9 @@ export function improvementValidForTile(state: GameState, civ: Civ, tile: Tile, 
     if (requiredCivic && !civ.civics.includes(requiredCivic)) return false;
   }
   if (imp.terrain && !imp.terrain.includes(tile.terrain) &&
-      !(imp.id === 'seasideResort' && gsVolcanicSoil) && !(imp.id === 'terraceFarm' && gsVolcanicSoil)) return false;
+      !(imp.id === 'farm' && civ.civ === 'canada' && tile.terrain === 'tundra') &&
+      !(imp.id === 'seasideResort' && gsVolcanicSoil) && !(imp.id === 'terraceFarm' && gsVolcanicSoil) &&
+      !(imp.id === 'moai' && gsVolcanicSoil)) return false;
   // Outback Stations may use Hills only in Desert; the terrain list alone
   // would also incorrectly admit Grassland and Plains Hills.
   if (imp.id === 'outbackStation' && tile.hills && tile.terrain !== 'desert') return false;
@@ -1060,9 +1137,10 @@ function enkiduPillageRecipients(state: GameState, source: Unit, enemyOwner: num
     if (ally.id === owner.id || !ally.alive || ally.isCityState || ally.civ !== 'sumeria' && owner.civ !== 'sumeria') return [];
     if (!hasActiveAlliance(owner.diplomacy[ally.id]) || !ally.diplomacy[enemyOwner]?.war) return [];
     const nearestDistance = state.units.reduce((nearest, unit) => {
-      const def = UNIT_BY_ID[unit.type];
-      if (unit.owner !== ally.id || unit.hp <= 0 || !def ||
-          !['melee', 'ranged', 'antiCavalry', 'cavalry', 'siege', 'scout', 'navalMelee', 'navalRanged', 'navalRaider'].includes(def.class)) return nearest;
+      // Pillage rewards go to the closest allied unit, regardless of whether
+      // it is a combat, civilian, or support unit. Combat XP has its own
+      // combat-unit eligibility filter in shareEnkiduCombatExperience.
+      if (unit.owner !== ally.id || unit.hp <= 0) return nearest;
       const distance = hexDistance(source.q, source.r, unit.q, unit.r);
       return distance <= 5 ? Math.min(nearest, distance) : nearest;
     }, Infinity);
@@ -1150,7 +1228,8 @@ function canCoastalRaidFrom(state: GameState, unit: Unit, target: Tile): boolean
   const civ = getCiv(state, unit.owner);
   const unitTile = getTile(state, unit.q, unit.r);
   if (!def || !civ || !unitTile || !isWater(unitTile) || isWater(target) || tileDistance(unitTile, target) !== 1) return false;
-  return def.class === 'navalRaider' || civ.civ === 'norway' && civ.leader === 'Harald Hardrada' && def.class === 'navalMelee';
+  return def.class === 'navalRaider' || civ.civ === 'norway' && civ.leader === 'Harald Hardrada' &&
+    !civ.leaderVariantId && def.class === 'navalMelee';
 }
 
 export function canPillageImprovement(state: GameState, unit: Unit, target = getTile(state, unit.q, unit.r)): boolean {
@@ -1165,7 +1244,9 @@ export function canPillageImprovement(state: GameState, unit: Unit, target = get
     if (defended) return false;
   }
   const improvement = IMPROVEMENT_BY_ID[tile.improvement];
-  return !!improvement && improvement.pillageable !== false && (!!improvement.pillageHeal || !!improvement.pillageYield);
+  // Pillaging and its plunder reward are separate: Pā can be pillaged for no
+  // reward, while Feitoria/Ski Resort/Qhapaq Ñan explicitly cannot be pillaged.
+  return !!improvement && improvement.pillageable !== false && improvement.pillageableByUnits !== false;
 }
 
 export function canPillageDistrictBuilding(state: GameState, unit: Unit, target = getTile(state, unit.q, unit.r)): boolean {
@@ -1214,11 +1295,12 @@ function coastalRaidCivilianTarget(state: GameState, unit: Unit, tile: Tile): Un
   const raiderCiv = getCiv(state, unit.owner);
   // Capturing a civilian by Coastal Raid is Harald Hardrada's Norwegian
   // ability. Traders, religious units, Naturalists and Great People are not
-  // capturable even though they otherwise occupy a civilian layer.
+  // capturable even though they otherwise occupy a civilian layer. Military
+  // Engineers are Support units, not civilians, so they are not captured.
   if (raiderCiv?.civ !== 'norway' || raiderCiv.leader !== 'Harald Hardrada' || raiderDef?.class !== 'navalMelee') return undefined;
   if (!canCoastalRaidFrom(state, unit, tile) || cityAt(state, tile.q, tile.r)) return undefined;
   const civilian = state.units.find((target) => target.owner !== unit.owner && target.q === tile.q && target.r === tile.r &&
-    (['settler', 'builder'].includes(UNIT_BY_ID[target.type]?.class ?? '') || target.type === 'militaryEngineer') &&
+    ['settler', 'builder'].includes(UNIT_BY_ID[target.type]?.class ?? '') &&
     isAtWar(state, unit.owner, target.owner));
   if (!civilian) return undefined;
   const defended = state.units.some((target) => target.owner === civilian.owner && target.q === tile.q && target.r === tile.r &&
@@ -1235,7 +1317,7 @@ export function canCondemnHeretic(state: GameState, unit: Unit): boolean {
     target.religion !== undefined && isAtWar(state, unit.owner, target.owner));
 }
 
-/** Condemn an enemy Missionary on the same tile, as in the GS military action. */
+/** Condemn an enemy religious unit on the same tile, as in the GS military action. */
 export function condemnHeretic(state: GameState, unit: Unit): { ok: boolean; reason?: string } {
   if (!canCondemnHeretic(state, unit)) return { ok: false, reason: 'No enemy religious unit can be condemned here.' };
   const target = state.units.find((candidate) => candidate.id !== unit.id && candidate.q === unit.q && candidate.r === unit.r &&
@@ -1382,7 +1464,7 @@ export function pillageImprovement(state: GameState, unit: Unit, targetQ = unit.
   unit.movedThisTurn = true;
   const speed = gameSpeedCostMultiplier(state.gameSpeed);
   const rewards = { ...(improvement.pillageYield ?? {}) };
-  if (civ.civ === 'norway' && civ.leader === 'Harald Hardrada') {
+  if (civ.civ === 'norway' && civ.leader === 'Harald Hardrada' && !civ.leaderVariantId) {
     // Gathering Storm: Science is 30% of Mine pillage Gold; Culture is 60%
     // of the normal Faith reward from the eligible improvements.
     if (tile.improvement === 'mine') rewards.science = (rewards.science ?? 0) + Math.round((rewards.gold ?? 0) * 0.3);
@@ -1463,7 +1545,7 @@ export function buildImprovement(state: GameState, unit: Unit, impId: string, ta
     !state.tiles.some((ownedTile) => ownedTile.owner === civ.id && ownedTile.improvement === 'mahavihara');
   tile.improvement = imp.id;
   tile.improvementPillaged = false;
-  if (imp.id === 'airstrip') tile.improvementOwner = civ.id;
+  if (imp.id === 'airstrip' || imp.id === 'qhapaqNan') tile.improvementOwner = civ.id;
   else delete tile.improvementOwner;
   if (imp.id === 'pa') {
     unit.fortified = 1;
@@ -2217,14 +2299,14 @@ export function unitUpgradeInfo(state: GameState, unit: Unit, targetId?: string)
   const goldCostMultiplier = (1 - (mods.unitUpgradeDiscount ?? 0) / 100) *
     (1 - hungaryLevyUpgradeDiscount / 100);
   const formationSize = unit.formationSize ?? 1;
-  const resourceCost = Math.round(unitStrategicResourceCost(state, target) * formationSize *
+  const tile = getTile(state, unit.q, unit.r);
+  const resourceCost = Math.round(unitStrategicResourceCost(state, target, tile?.cityId, formationSize) *
     resourceCostMultiplier);
   const goldCost = Math.max(1, Math.round(
     (10 + 3 * (unitBaseProductionCost(state, target) - unitBaseProductionCost(state, current))) *
     formationSize * gameSpeedCostMultiplier(state.gameSpeed) *
     goldCostMultiplier,
   ));
-  const tile = getTile(state, unit.q, unit.r);
   let reason: string | undefined;
   if (!unitUnlocked(state, civ, target, !!current.upgradeTargets?.includes(target.id))) {
     reason = `Requires ${target.tech ? TECH_BY_ID[target.tech]?.name ?? target.tech : CIVIC_BY_ID[target.civic ?? '']?.name ?? target.civic}.`;
@@ -2263,7 +2345,10 @@ export function upgradeUnit(state: GameState, unit: Unit, targetId?: string): { 
   const civ = getCiv(state, unit.owner);
   if (!civ) return { ok: false, reason: 'No civilization.' };
   civ.gold -= info.goldCost;
-  if (info.target.resource) spendUnitResource(state, civ, info.target, getTile(state, unit.q, unit.r)?.cityId, unit.formationSize ?? 1);
+  if (info.target.resource) {
+    spendUnitResource(state, civ, info.target, getTile(state, unit.q, unit.r)?.cityId,
+      unit.formationSize ?? 1, info.resourceCost);
+  }
   unit.type = info.target.id;
   unit.moves = 0;
   clearUnitFortification(unit);

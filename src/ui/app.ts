@@ -794,6 +794,7 @@ export class GameApp {
     if (owner === undefined) return;
     const isDistrict = 'terrain' in target;
     const isCity = 'pop' in target;
+    const isUnit = !isDistrict && !isCity;
     const from = getTile(this.state, unit.q, unit.r);
     const unitDef = UNIT_BY_ID[unit.type];
     const hybridAttack = unitDef?.class === 'melee' && !!unitDef.strength && !!unitDef.rangedStrength;
@@ -816,7 +817,8 @@ export class GameApp {
       warWarning = `Declares war on ${civName(targetCiv)}${envoys ? ` · lose ${envoys} Envoy${envoys === 1 ? '' : 's'}` : ''}`;
     }
 
-    if (hexDistance(unit.q, unit.r, target.q, target.r) > range) {
+    if (hexDistance(unit.q, unit.r, target.q, target.r) > range &&
+        !(isUnit && canAttackUnit(this.state, unit, target as Unit, true, mode))) {
       const path = unit.moves > 0 ? findPathToAdjacent(this.state, unit, target.q, target.r) : null;
       const destination = path?.tiles.at(-1);
       if (destination) {
@@ -1681,11 +1683,11 @@ export class GameApp {
       const escort = unit.type === 'keshig' || unit.type === 'jong'
         ? unit
         : this.state.units.find((candidate) => candidate.owner === unit.owner && (candidate.type === 'keshig' || candidate.type === 'jong') &&
-          candidate.q === unit.q && candidate.r === unit.r && !this.state.units.some((passenger) => passenger.escortedBy === candidate.id));
+          candidate.q === unit.q && candidate.r === unit.r && !movementEscortBlocker(this.state, candidate, unit));
       const passenger = unit.type === 'keshig' || unit.type === 'jong'
         ? this.state.units.find((candidate) => candidate.owner === unit.owner && candidate.id !== unit.id &&
           candidate.q === unit.q && candidate.r === unit.r && (unitIsCivilian(candidate) || UNIT_BY_ID[candidate.type]?.class === 'support') &&
-          candidate.escortedBy === undefined)
+          !movementEscortBlocker(this.state, unit, candidate))
         : escort ? unit : undefined;
       if (escort && passenger) {
         const escortBlocker = movementEscortBlocker(this.state, escort, passenger);
@@ -2172,14 +2174,15 @@ export class GameApp {
     }
     if (unit.type === 'archaeologist') {
       const canExcavate = canExcavateAntiquitySite(this.state, unit);
+      const siteName = getTile(this.state, unit.q, unit.r)?.antiquitySite?.kind === 'shipwreck' ? 'Shipwreck' : 'Antiquity Site';
       actions.append(button('🏺 Excavate Artifact', 'btn btn-sm btn-gold', () => {
         const result = excavateAntiquitySiteAction(this.state, unit.id);
         if (!result.ok) toast(result.reason ?? 'Cannot excavate this site.', 'bad');
         if (!this.state.units.some((candidate) => candidate.id === unit.id)) this.selectedUnitId = null;
         this.refresh();
       }, { disabled: !canExcavate, title: canExcavate
-        ? 'Excavate this Antiquity Site and place the Artifact in the Archaeological Museum that trained this unit.'
-        : 'Requires Natural History, an Antiquity Site, movement, charges and a free slot in the home Museum.' }));
+        ? `Excavate this ${siteName} and place the Artifact in the Archaeological Museum that trained this unit.`
+        : 'Requires the revealing Civic for this site, movement, charges and a free slot in the home Museum.' }));
     }
     if (unit.type === 'naturalist' || unit.type === 'mountie') {
       const sites = validNationalParkFootprints(this.state, unit);
@@ -2865,8 +2868,12 @@ export class GameApp {
     }
     if (tile.wonder) rows.push(el('div', { className: 'tile-line' }, span('tile-ico', wonderIcon(tile.wonder)), span('', WONDER_BY_ID[tile.wonder]?.name ?? tile.wonder)));
     if (tile.naturalWonder) rows.push(el('div', { className: 'tile-line' }, span('tile-ico', '✨'), span('', 'Natural Wonder')));
-    if (human.civics.includes('naturalHistory') && tile.antiquitySite) {
-      rows.push(el('div', { className: 'tile-line' }, span('tile-ico', '🏺'), span('', 'Antiquity Site — an Archaeologist can excavate an Artifact here.')));
+    if (tile.antiquitySite && (tile.antiquitySite.kind === 'shipwreck'
+      ? human.civics.includes('culturalHeritage')
+      : human.civics.includes('naturalHistory'))) {
+      const shipwreck = tile.antiquitySite.kind === 'shipwreck';
+      rows.push(el('div', { className: 'tile-line' }, span('tile-ico', shipwreck ? '⚓' : '🏺'),
+        span('', `${shipwreck ? 'Shipwreck' : 'Antiquity Site'} — an Archaeologist can excavate an Artifact here.`)));
     }
 
     if (enemy) {

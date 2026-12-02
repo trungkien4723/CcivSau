@@ -4,7 +4,7 @@ import { cityStats } from './yields';
 import { cityHasGarrisonedMilitaryUnit } from './cityRules';
 import { hexDistance } from './hex';
 import { spawnUnit } from './spawn';
-import { captureCity } from './cities';
+import { captureCity, removeFeitoria } from './cities';
 import { civMods } from './mods';
 import { governorForCity, hasEstablishedGovernor, hasGovernorPromotion, hasIbrahimForeignCapitalPromotion } from './governors';
 import { hasActiveAlliance } from './alliances';
@@ -38,7 +38,9 @@ function citizenPressureByCivilization(state: GameState, target: City): Map<numb
   const pressure = new Map<number, number>();
   for (const source of state.cities) {
     const civ = state.civs.find((entry) => entry.id === source.owner);
-    if (!civ || !civ.alive || civ.isCityState) continue;
+    // City-States exert no pressure on foreign cities, but their citizens still
+    // count as domestic pressure in their own city.
+    if (!civ || !civ.alive || civ.isCityState && source.owner !== target.owner) continue;
     if (source.owner !== target.owner && hasIbrahimForeignCapitalPromotion(state, target.owner, source.owner, 'grandVizier')) continue;
     const alliance = civ.diplomacy[target.owner];
     if (civ.id !== target.owner && hasActiveAlliance(alliance, 'cultural')) continue;
@@ -81,7 +83,7 @@ function strongestForeignLoyaltyInfluence(state: GameState, target: City): Civ |
 
 function mapucheToquiInfluencers(state: GameState, target: City): Civ[] {
   return state.civs.filter((civ) => civ.alive && !civ.isCityState && civ.civ === 'mapuche' &&
-    state.cities.some((governorCity) => governorCity.owner === civ.id &&
+    state.cities.some((governorCity) => governorCity.id !== target.id && governorCity.owner === civ.id &&
       governorForCity(state, governorCity.id)?.civ.id === civ.id &&
       hasEstablishedGovernor(state, governorCity.id) &&
       hexDistance(governorCity.q, governorCity.r, target.q, target.r) <= 9));
@@ -113,7 +115,7 @@ function amenityLoyalty(state: GameState, city: City): number {
 /** Gathering Storm city citizen pressure and non-pressure Loyalty modifiers. */
 export function loyaltyPerTurn(state: GameState, city: City): number {
   const owner = state.civs.find((civ) => civ.id === city.owner);
-  if (!owner || owner.isCityState) return 0;
+  if (!owner) return 0;
   const pressures = citizenPressureByCivilization(state, city);
   const friendlyPressure = pressures.get(owner.id) ?? 0;
   const foreignPressure = [...pressures].reduce((sum, [civId, pressure]) => civId === owner.id ? sum : sum + pressure, 0);
@@ -194,6 +196,13 @@ export function loyaltyPerTurn(state: GameState, city: City): number {
       tile.improvement === 'openAirMuseum' && !tile.improvementPillaged)
       .reduce((sum, tile) => sum + (IMPROVEMENT_BY_ID.openAirMuseum?.loyaltyPerTurn ?? 0), 0);
   }
+  if (owner.isCityState) {
+    // City-States have a strong +20 Loyalty baseline, with +1 more for every
+    // Envoy sent by any major civilization. External population pressure and
+    // direct abilities can still overcome it and create a Free City.
+    result += 20 + state.civs.filter((civ) => civ.alive && !civ.isCityState)
+      .reduce((sum, civ) => sum + (civ.envoysSent[owner.id] ?? 0), 0);
+  }
   return result;
 }
 
@@ -207,7 +216,10 @@ function makeFreeCity(state: GameState, city: City, formerOwner: Civ): void {
   city.loyaltyPerTurn = 0;
   delete city.occupiedBy;
   const formerCityTiles = new Set(state.tiles.filter((tile) => tile.cityId === city.id).map((tile) => `${tile.q},${tile.r}`));
-  for (const tile of state.tiles) if (tile.cityId === city.id) tile.owner = -2;
+  for (const tile of state.tiles) if (tile.cityId === city.id) {
+    tile.owner = -2;
+    removeFeitoria(tile);
+  }
   if (city.isCapital) {
     city.isCapital = false;
     city.buildings = city.buildings.filter((id) => id !== 'palace');
@@ -248,6 +260,12 @@ function makeFreeCity(state: GameState, city: City, formerOwner: Civ): void {
   if (!state.cities.some((candidate) => candidate.id !== city.id && candidate.owner === formerOwner.id)) {
     formerOwner.alive = false;
     state.units = state.units.filter((unit) => unit.owner !== formerOwner.id);
+    if (formerOwner.isCityState) {
+      for (const civ of state.civs) {
+        delete civ.envoysSent[formerOwner.id];
+        if (civ.diplomacy[formerOwner.id]) delete civ.diplomacy[formerOwner.id].cityStateQuest;
+      }
+    }
     if (formerOwner.isHuman) {
       state.defeated = true;
       state.defeatReason = 'elimination';
@@ -275,21 +293,22 @@ export function processCityLoyalty(state: GameState): void {
     if (city.isFreeCity || city.owner === -2) {
       const pressureByCiv = citizenPressureByCivilization(state, city);
       const mapucheInfluencers = mapucheToquiInfluencers(state, city);
-      const totalPressure = [...pressureByCiv.values()].reduce((sum, value) => sum + value, 0) + mapucheInfluencers.length * 4;
+      const totalPressure = [...pressureByCiv.values()].reduce((sum, value) => sum + value, 0);
       city.freeCityIdentity ??= {};
       for (const [civId, pressure] of pressureByCiv) {
         const key = String(civId);
         city.freeCityIdentity[key] = (city.freeCityIdentity[key] ?? 0) + pressure;
       }
-      // Toqui's fixed Loyalty is an allegiance modifier rather than citizen
-      // pressure; preserve it as Mapuche identity while a city is free.
+      // Toqui adds a separate +4 Loyalty toward Mapuche, not four citizens'
+      // worth of pressure. Preserve that allegiance in the Free City's
+      // accumulated identity as well as its per-turn Loyalty change below.
       for (const mapuche of mapucheInfluencers) {
         const key = String(mapuche.id);
         city.freeCityIdentity[key] = (city.freeCityIdentity[key] ?? 0) + 4;
       }
       // Free Cities recover +10 Loyalty each turn by default; citizen pressure
       // can overcome this and eventually make the city seek a major civilization.
-      const delta = 10 + (totalPressure > 0 ? pressureLoyaltyDelta(0, totalPressure) : 0);
+      const delta = 10 + (totalPressure > 0 ? pressureLoyaltyDelta(0, totalPressure) : 0) - mapucheInfluencers.length * 4;
       city.loyaltyPerTurn = delta;
       city.loyalty = Math.max(0, Math.min(100, (city.loyalty ?? 100) + delta));
       if (city.loyalty <= 0) {
@@ -331,7 +350,7 @@ export function processCityLoyalty(state: GameState): void {
     const delta = loyaltyPerTurn(state, city);
     city.loyaltyPerTurn = delta;
     city.loyalty = Math.max(0, Math.min(100, current + delta));
-    if (current + delta <= 0 && delta < 0 && owner && !owner.isCityState) {
+    if (current + delta <= 0 && delta < 0 && owner) {
       const strongestInfluence = strongestForeignLoyaltyInfluence(state, city);
       if (strongestInfluence?.leaderVariantId === 'eleanorAquitaine' &&
           (eleanorGreatWorkInfluence(state, city).get(strongestInfluence.id) ?? 0) > 0) {

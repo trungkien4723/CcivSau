@@ -396,7 +396,7 @@ export const BUILDINGS: BuildingDef[] = [
   // ---------------------------------------------------------------- Unique buildings
   {
     id: 'electronicsFactory', name: 'Electronics Factory', cost: 330, costByRuleset: { base: 390, riseAndFall: 390, gatheringStorm: 330 }, maintenance: 2, maintenanceByRuleset: { base: 3, riseAndFall: 3, gatheringStorm: 2 }, tech: 'industrialization',
-    district: 'industrialZone', requiresBuilding: 'workshop', replaces: 'factory', citizenSlots: 1, greatPeople: { engineer: 1 },
+    district: 'industrialZone', requiresBuilding: 'workshop', replaces: 'factory', powerLoad: 2, citizenSlots: 1, greatPeople: { engineer: 1 },
     poweredRegionalYields: { production: 5 }, uniqueTo: 'japan',
     desc: 'Japanese Factory replacement. Gathering Storm: +3 Production to eligible City Centers within 6 tiles, with +5 more while powered. Base/Rise & Fall: +4 Production to City Centers within 6 tiles. +4 Culture in this city after Electricity; +1 Citizen slot and +1 Great Engineer point.',
   },
@@ -429,7 +429,7 @@ export const BUILDINGS: BuildingDef[] = [
     id: 'staveChurch', name: 'Stave Church', cost: 120, maintenance: 2, civic: 'theologyCivic', district: 'holySite',
     requiresBuilding: 'shrine', replaces: 'temple', yields: { faith: 4 }, housing: 1, citizenSlots: 1,
     greatPeople: { prophet: 1 }, greatWorkSlots: { relic: 1 }, uniqueTo: 'norway',
-    desc: 'Norwegian unique Temple replacement. +4 Faith, +1 Housing, +1 Citizen slot, +1 Great Prophet point and a Relic slot. Holy Sites gain the standard Woods adjacency bonus; each Coastal Resource tile in this city gains +1 Production.',
+    desc: 'Norwegian unique Temple replacement. +4 Faith, +1 Housing, +1 Citizen slot, +1 Great Prophet point and a Relic slot. Holy Sites gain the standard Woods adjacency bonus; each revealed resource on a Coast tile in this city gains +1 Production.',
   },
   {
     id: 'palgum', name: 'Palgum', cost: 80, maintenance: 1, tech: 'irrigation', district: 'cityCenter',

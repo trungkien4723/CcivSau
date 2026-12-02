@@ -1,6 +1,6 @@
 import { hasActiveGovernment } from './government';
 import type { Civ, GameState, GreatPersonClass, GreatPersonDef, Unit, UnitDef, Yields } from './types';
-import { emptyYields, GREAT_PERSON_CLASSES } from './types';
+import { emptyYields, GREAT_PERSON_CLASSES, eraIndex } from './types';
 import { GREAT_PEOPLE, GREAT_PERSON_BY_ID } from './data/greatPeople';
 import { UNIT_BY_ID } from './data/units';
 import { addMods, capitalOf, hasSuzerainBonus } from './mods';
@@ -9,6 +9,7 @@ import { computeVisibility, getCiv, getTile, hasTech, isAtWar, tileDistance, til
 import { findUnitSpawnTile, removeUnit, spawnUnit } from './spawn';
 import { addBuildingToCity, availableUnitsForCiv, purchaseCostGold, unitBuildBlocker } from './cities';
 import { DISTRICT_BY_ID } from './data/districts';
+import { RESOURCE_BY_ID } from './data/terrain';
 import { addEraScore, techCost, civicCost } from './research';
 import { normalAgeDedicationApplies } from './dedications';
 import { foundReligion, canFoundReligion, religionCapacity, spreadReligion, canStoreRelic, addRelic } from './religion';
@@ -23,15 +24,14 @@ import { promotionsForFreeLevel, promoteUnit } from './units';
 import { effectiveEnvoyCount } from './governors';
 import { syncSuzerainWars } from './diplomacy';
 import { claimNextBorderTile, expandCityStateBordersForEnvoys } from './borders';
-import { gainDiplomaticFavor } from './swedenCompetitions';
+import { grantSwedenGreatPersonFavor } from './diplomaticFavor';
 
-function strongestBuildableMilitaryUnit(state: GameState, civ: Civ, origin?: { q: number; r: number }): UnitDef | undefined {
+function strongestBuildableMilitaryUnit(state: GameState, civ: Civ): UnitDef | undefined {
   const cities = state.cities.filter((city) => city.owner === civ.id);
   if (!cities.length) return undefined;
   return availableUnitsForCiv(state, civ)
     .filter((def) => def.domain === 'land' && !!(def.strength || def.rangedStrength || def.bombardStrength) && def.class !== 'support')
     .filter((def) => cities.some((city) => !unitBuildBlocker(state, civ, def, city, false, 1)))
-    .filter((def) => !origin || !!findUnitSpawnTile(state, civ.id, def.id, origin.q, origin.r))
     .sort((a, b) => Math.max(b.strength ?? 0, b.rangedStrength ?? 0, b.bombardStrength ?? 0) -
       Math.max(a.strength ?? 0, a.rangedStrength ?? 0, a.bombardStrength ?? 0))[0];
 }
@@ -145,7 +145,8 @@ export function grantArabiaLastProphetIfEligible(state: GameState): void {
   const prophetEntries = state.civs.flatMap((civ) => civ.greatPeopleRecruited.filter((entry) => entry.startsWith('prophet:')));
   if (prophetEntries.length !== capacity - 1) return;
   const arabia = state.civs.find((civ) => civ.civ === 'arabia');
-  if (!arabia || arabia.religion !== null || arabia.greatPeopleRecruited.some((entry) => entry.startsWith('prophet:'))) return;
+  if (!arabia || !arabia.alive || arabia.religion !== null ||
+      arabia.greatPeopleRecruited.some((entry) => entry.startsWith('prophet:'))) return;
   const prophet = currentGreatPersonOffer(state, 'prophet');
   if (!prophet) return;
   // Claim immediately so another civilization cannot recruit the last Prophet
@@ -216,12 +217,12 @@ export function passGreatPerson(state: GameState, civ: Civ, personId: string): {
 export function greatPersonPatronageCost(state: GameState, civ: Civ, def: GreatPersonDef, currency: 'gold' | 'faith'): number {
   const remaining = Math.max(0, Math.ceil(greatPersonCost(state, civ, def) - greatPersonPoints(state, civ, def.class)));
   let price = currency === 'gold' ? 200 + 15 * remaining : 150 + 10 * remaining;
-  if (currency === 'gold' && civ.civ === 'mali' && civ.leaderVariantId === 'sundiataKeita') {
-    price = Math.round(price * 0.8);
-  }
-  if (currency === 'gold' && !gameHasExpansion(state, 'riseAndFall') && hasActiveGovernment(civ, 'democracy')) {
-    price = Math.round(price * 0.5);
-  }
+  const goldPatronageDiscount = currency === 'gold'
+    ? (civ.civ === 'mali' && civ.leaderVariantId === 'sundiataKeita' ? 20 : 0) +
+      (!gameHasExpansion(state, 'riseAndFall') && hasActiveGovernment(civ, 'democracy') ? 50 : 0)
+    : 0;
+  // Civ VI patronage discounts stack additively; round the final price once.
+  if (goldPatronageDiscount > 0) price = Math.round(price * (1 - Math.min(100, goldPatronageDiscount) / 100));
   const hasOracle = currency === 'faith' && state.tiles.some((tile) => tile.owner === civ.id && tile.wonder === 'oracle');
   return hasOracle ? Math.round(price * 0.75) : price;
 }
@@ -300,9 +301,15 @@ export function recruitGreatPerson(
     addEraScore(state, civ, 1, `Earned or purchased a Great Person for Sky and Stars (${def.name})`);
   }
   civ.greatPeopleRecruited.push(`${def.class}:${def.id}`);
-  if (civ.civ === 'sweden' && gameHasExpansion(state, 'gatheringStorm')) {
-    gainDiplomaticFavor(state, civ, Math.round(50 * gameSpeedCostMultiplier(state.gameSpeed)));
+  // Drake's Legacy triggers permanently on the first Renaissance-or-earlier
+  // Great Admiral from the Standard Ruleset. Expansion- and pack-only people
+  // do not satisfy that condition, even when offered in an expanded game.
+  if (civ.civ === 'england' && civ.leaderVariantId === 'elizabethI' &&
+      def.class === 'admiral' && !def.requiresRuleset && !def.requiresContentPack &&
+      eraIndex(def.era) <= eraIndex('renaissance')) {
+    civ.flags['elizabethFirstGreatAdmiral'] = 1;
   }
+  grantSwedenGreatPersonFavor(state, civ);
   progressCityStateQuests(state, civ.id, 'recruitGreatPerson', def.class);
   if (def.class === 'scientist') {
     for (const libraryOwner of state.civs) {
@@ -421,7 +428,8 @@ export function canActivateGreatPersonUnit(state: GameState, unit: Unit): boolea
   }
   if (def.retireStrongestAvailableUnit) {
     const civ = state.civs.find((entry) => entry.id === unit.owner);
-    if (!civ || !strongestBuildableMilitaryUnit(state, civ, unit)) return false;
+    const strongest = civ && strongestBuildableMilitaryUnit(state, civ);
+    if (!strongest || !findUnitSpawnTile(state, unit.owner, strongest.id, unit.q, unit.r)) return false;
   }
   if (def.retireFreeUnit && !(def.retireCityLoyaltyPerTurn && gameHasExpansion(state, 'riseAndFall')) &&
       !findUnitSpawnTile(state, unit.owner, def.retireFreeUnit, unit.q, unit.r)) return false;
@@ -440,6 +448,9 @@ export function canActivateGreatPersonUnit(state: GameState, unit: Unit): boolea
     if (!civ || !canStoreRelic(state, civ)) return false;
   }
   const tile = getTile(state, unit.q, unit.r);
+  if (def.retireLuxuryResourceFromTile &&
+      (!tile?.resource || RESOURCE_BY_ID[tile.resource]?.kind !== 'luxury' ||
+       !capitalOf(state, unit.owner))) return false;
   if (def.activationTerrainAdjacency) {
     const { terrain, countAtLeast = 1 } = def.activationTerrainAdjacency;
     if (!tile || tileNeighbors(state, tile).filter((neighbor) => neighbor.terrain === terrain).length < countAtLeast) return false;
@@ -463,15 +474,16 @@ export function greatGeneralCombatStrengthTargets(state: GameState, general: Uni
   if (general.type !== 'greatGeneral' || !person?.retireOneUnitCombatStrength || general.moves <= 0 || (general.charges ?? 0) <= 0) return [];
   return state.units.filter((target) => {
     const def = UNIT_BY_ID[target.type];
-    return target.owner === general.owner && !!def && !!(def.strength || def.rangedStrength || def.bombardStrength) &&
-      def.domain === 'land' && def.class !== 'support' && target.q === general.q && target.r === general.r;
+    return target.owner === general.owner && def?.domain === 'land' &&
+      !!(def.strength || def.rangedStrength || def.bombardStrength) &&
+      def.class !== 'support' && target.q === general.q && target.r === general.r;
   });
 }
 
 export function retireGreatGeneralForCombatStrength(state: GameState, general: Unit, targetId: number): { ok: boolean; reason?: string } {
   const person = GREAT_PERSON_BY_ID[general.greatPersonId ?? ''];
   const target = greatGeneralCombatStrengthTargets(state, general).find((unit) => unit.id === targetId);
-  if (!target || !person?.retireOneUnitCombatStrength) return { ok: false, reason: 'Choose an eligible friendly land military unit on the Comandante’s tile.' };
+  if (!target || !person?.retireOneUnitCombatStrength) return { ok: false, reason: 'Choose an eligible friendly land combat unit on the Comandante’s tile.' };
   target.greatPersonCombatStrengthBonus = (target.greatPersonCombatStrengthBonus ?? 0) + person.retireOneUnitCombatStrength;
   removeUnit(state, general);
   return { ok: true };
@@ -585,10 +597,22 @@ export function activateGreatPersonUnit(state: GameState, unit: Unit): { ok: boo
     : `Wait until ${def.name} has movement remaining before activating.` };
   const civ = state.civs.find((entry) => entry.id === unit.owner);
   if (!civ) return { ok: false, reason: 'No owner.' };
+  if (def.retireLuxuryResourceFromTile) {
+    const tile = getTile(state, unit.q, unit.r);
+    const resource = tile?.resource ? RESOURCE_BY_ID[tile.resource] : undefined;
+    if (resource?.kind !== 'luxury' || !capitalOf(state, civ.id)) {
+      return { ok: false, reason: 'Retire Ferdinand Magellan on a Luxury Resource tile while you have a Capital.' };
+    }
+    const key = 'greatPersonLuxuryCopy:' + resource.id;
+    civ.flags[key] = (civ.flags[key] ?? 0) + 1;
+  }
   const commanderTile = unit.type === 'greatGeneral' ? getTile(state, unit.q, unit.r) : undefined;
   if (def.retireNearbyUnitActions && commanderTile) {
     for (const nearby of state.units) {
-      if (nearby.owner !== unit.owner || hexDistance(unit.q, unit.r, nearby.q, nearby.r) > 2) continue;
+      const nearbyDef = UNIT_BY_ID[nearby.type];
+      if (nearby.owner !== unit.owner || !nearbyDef || nearbyDef.domain !== 'land' || nearbyDef.class === 'support' ||
+          !(nearbyDef.strength || nearbyDef.rangedStrength || nearbyDef.bombardStrength) ||
+          hexDistance(unit.q, unit.r, nearby.q, nearby.r) > 2) continue;
       nearby.moves = nearby.maxMoves;
       nearby.hasAttacked = false;
       nearby.attacksThisTurn = 0;
@@ -601,7 +625,7 @@ export function activateGreatPersonUnit(state: GameState, unit: Unit): { ok: boo
   }
   if (def.retireGovernorTitleInExpansions && gameHasExpansion(state, 'riseAndFall')) civ.governorTitles += 1;
   if (def.retireStrongestAvailableUnit) {
-    const strongest = strongestBuildableMilitaryUnit(state, civ, unit);
+    const strongest = strongestBuildableMilitaryUnit(state, civ);
     const spawnTile = strongest && findUnitSpawnTile(state, civ.id, strongest.id, unit.q, unit.r);
     const created = spawnTile && strongest && spawnUnit(state, civ.id, strongest.id, spawnTile.q, spawnTile.r);
     if (!created) return { ok: false, reason: 'No currently buildable military unit can be spawned beside this Comandante.' };
@@ -695,6 +719,14 @@ export function activateGreatPersonUnit(state: GameState, unit: Unit): { ok: boo
       return { ok: false, reason: `No legal tile is available to create ${UNIT_BY_ID[def.activationEffects.freeUnit]?.name ?? def.activationEffects.freeUnit}.` };
     }
   }
+  if (def.activationEffects?.luxuryResource) {
+    const { resourceId, copies } = def.activationEffects.luxuryResource;
+    if (RESOURCE_BY_ID[resourceId]?.kind !== 'luxury' || !Number.isInteger(copies) || copies <= 0) {
+      return { ok: false, reason: `${def.name} has an invalid Luxury resource reward.` };
+    }
+    const key = 'greatPersonLuxuryCopy:' + resourceId;
+    civ.flags[key] = (civ.flags[key] ?? 0) + copies;
+  }
   if (def.retireEnvoys) civ.envoys += def.retireEnvoys;
   if (def.retireAircraftSlots) {
     const tile = getTile(state, unit.q, unit.r);
@@ -755,8 +787,6 @@ export function activateGreatPersonUnit(state: GameState, unit: Unit): { ok: boo
     districtTile.district.complete && !districtTile.district.pillaged)) {
     const expandedTile = claimNextBorderTile(state, city);
     if (expandedTile) {
-      city.culturePlotsAcquired = (city.culturePlotsAcquired ?? 0) + 1;
-      city.cultureThreshold = (10 + Math.pow(6 * city.culturePlotsAcquired, 1.3)) * gameSpeedCostMultiplier(state.gameSpeed);
       state.notifications.push({
         id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
         text: `${city.name}'s Lavra claims an additional tile after a Great Person is expended.`,

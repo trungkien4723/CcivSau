@@ -22,7 +22,7 @@ import { aircraftBaseCapacity, aircraftAtBase } from '../game/aircraft';
 import {
   availableBuildingsForCity, availableDistrictsForCity, availableProjectsForCity, availableUnitsForCiv,
   districtCountForCity, districtPlacementValid, faithDistrictPurchaseAvailable, goldDistrictPurchaseAvailable, maxDistricts, productionCost, productionPerTurn, queueItem, purchaseCostGold,
-  purchaseCostFaith, itemName, productionBlockerReason, productionQueueBlockerReason, cityIsBesieged, unitBuildBlocker,
+  purchaseCostFaith, itemName, productionBlockerReason, productionQueueBlockerReason, cityIsBesieged, unitBuildBlocker, cityTileSwapBlocker,
   faithBuildingPurchaseAvailable, faithUnitPurchaseAvailable, apostlePromotionOptions,
 } from '../game/cities';
 import { cityStats, cityBuildings, cityDistricts, civYields, cityDefenseStrength, tileCanBeWorkedByCiv } from '../game/yields';
@@ -58,7 +58,7 @@ import {
   adoptGovernmentAction, togglePolicyAction, unlockPolicyReconfigurationAction, foundPantheonAction,
   recruitGreatPersonAction, setCityProductionAction, cancelProductionAction, moveProductionAction,
   passGreatPersonAction,
-  setCityFocusAction, setCityTileLockAction, setCitySpecialistsAction,
+  setCityFocusAction, setCityTileLockAction, swapCityTileAction, setCitySpecialistsAction,
   castNobelCompetitionVoteAction,
 } from '../game/actions';
 import {
@@ -274,6 +274,27 @@ export function openCityPanel(app: GameApp, cityId: number): void {
         }, `${worked ? '👤 ' : ''}${label} ${key}${locked ? ' 🔒' : ''}`);
       })),
     );
+    const swappableTiles = state.tiles.filter((tile) => tile.owner === live.owner && tile.cityId !== live.id &&
+      tile.cityId !== undefined && hexDistance(live.q, live.r, tile.q, tile.r) <= 3 &&
+      !cityTileSwapBlocker(state, live, tile))
+      .sort((a, b) => hexDistance(live.q, live.r, a.q, a.r) - hexDistance(live.q, live.r, b.q, b.r) || a.q - b.q || a.r - b.r);
+    const swapBox = el('div', { className: 'city-queue' },
+      el('strong', { text: 'Swap tiles from nearby cities' }),
+      el('div', { className: 'small muted', text: 'Transfer an eligible tile to this city. Tiles beside a City Center, Districts, Wonders, Golf Courses, Open-Air Museums, and Ice Hockey Rinks cannot be swapped.' }),
+      swappableTiles.length ? el('div', { className: 'focus-row' }, ...swappableTiles.map((tile) => {
+        const source = tile.cityId === undefined ? undefined : getCity(state, tile.cityId);
+        const label = tile.resource ?? tile.feature ?? tile.improvement ?? tile.terrain;
+        return el('button', {
+          className: 'chip',
+          title: `Transfer ${label} at ${tile.q},${tile.r} from ${source?.name ?? 'another city'} to ${live.name}`,
+          onclick: () => {
+            const result = swapCityTileAction(state, cityId, tile.q, tile.r);
+            if (!result.ok) toast(result.reason ?? 'Cannot swap this tile.', 'bad');
+            else { app.refresh(); render(); }
+          },
+        }, `↔ ${label} ${tile.q},${tile.r} · ${source?.name ?? 'City'}`);
+      })) : el('div', { className: 'small muted', text: 'No eligible tiles from nearby cities.' }),
+    );
     const specialistNames: Partial<Record<DistrictType, string>> = {
       campus: 'Scientists', holySite: 'Priests', encampment: 'Commanders', harbor: 'Captains',
       commercialHub: 'Merchants', theaterSquare: 'Artists', industrialZone: 'Engineers',
@@ -336,7 +357,7 @@ export function openCityPanel(app: GameApp, cityId: number): void {
           detailLine('Maintenance', `${fmt(st.maintenance, 1)} Gold/turn`),
           detailLine('Tourism', `${fmt(st.tourism, 1)}/turn`),
         ),
-        focusRow, citizenBox, specialistBox,
+        focusRow, citizenBox, swapBox, specialistBox,
       ),
     );
 
@@ -931,10 +952,12 @@ export function openGovernmentPanel(app: GameApp): void {
         if (city.id === governor.assignedCityId) option.selected = true;
         citySelect.append(option);
       }
-      const assignedStatus = currentCity
-        ? 'Assigned to ' + currentCity.name + ((governor.establishmentTurnsRemaining ?? 0) > 0
-          ? ' · establishes in ' + governor.establishmentTurnsRemaining + ' turns' : ' · established')
-        : 'Unassigned';
+      const assignedStatus = (governor.neutralizedTurnsRemaining ?? 0) > 0
+        ? 'Neutralized · ' + governor.neutralizedTurnsRemaining + ' turns remaining · must be re-established'
+        : currentCity
+          ? 'Assigned to ' + currentCity.name + ((governor.establishmentTurnsRemaining ?? 0) > 0
+            ? ' · establishes in ' + governor.establishmentTurnsRemaining + ' turns' : ' · established')
+          : 'Unassigned';
       const promotionButtons = availableGovernorPromotions(civ, definition.id).map((promotion) =>
         button(`Promote: ${promotion.name} (1 Title)`, 'btn btn-sm btn-primary', () => {
           const r = promoteGovernorAction(state, definition.id, promotion.id);
@@ -950,7 +973,7 @@ export function openGovernmentPanel(app: GameApp): void {
             const r = assignGovernorAction(state, definition.id, Number(citySelect.value));
             if (!r.ok) toast(r.reason ?? 'Cannot assign this Governor.', 'bad');
             app.refresh(); render();
-          }, { disabled: targetCities.length === 0 || Number(citySelect.value) === governor.assignedCityId }),
+          }, { disabled: targetCities.length === 0 || Number(citySelect.value) === governor.assignedCityId || (governor.neutralizedTurnsRemaining ?? 0) > 0 }),
         ),
         ...promotionButtons,
       ));
@@ -1534,14 +1557,14 @@ export function openDiplomacyPanel(app: GameApp): void {
         if (city.owner === civ.id) return true;
         const owner = state.civs.find((entry) => entry.id === city.owner);
         return !!owner?.alive && !civ.isCityState && !!civ.diplomacy[city.owner]?.met &&
-          !owner.isCityState &&
+          (!owner.isCityState || gameHasExpansion(state, 'riseAndFall') && suzerainOf(state, owner.id) !== civ.id) &&
           !Object.values(civ.diplomacy[city.owner]?.alliances ?? {}).some((alliance) => alliance.turns > 0) &&
           !(civ.diplomacy[city.owner]?.allianceTurns ?? 0);
       });
       const currentStatus = spy.status === 'traveling'
         ? `Traveling · ${spy.turnsRemaining ?? 0} turn${spy.turnsRemaining === 1 ? '' : 's'} left`
         : spy.status === 'operating'
-          ? `${spy.mission === 'gainSources' ? 'Gain Sources' : spy.mission === 'listeningPost' ? 'Listening Post' : spy.mission === 'siphonFunds' ? 'Siphon Funds' : spy.mission === 'stealTechBoost' ? `Steal Tech Boost · ${TECH_BY_ID[spy.missionTechId ?? '']?.name ?? 'target selected'}` : spy.mission === 'greatWorkHeist' ? `Great Work Heist · ${state.greatWorks?.find((work) => work.id === spy.missionGreatWorkId)?.title ?? 'target selected'}` : spy.mission === 'recruitPartisans' ? 'Recruit Partisans' : 'Sabotage Production'} · ${spy.turnsRemaining ?? 0} turn${spy.turnsRemaining === 1 ? '' : 's'} left`
+          ? `${spy.mission === 'gainSources' ? 'Gain Sources' : spy.mission === 'listeningPost' ? 'Listening Post' : spy.mission === 'siphonFunds' ? 'Siphon Funds' : spy.mission === 'stealTechBoost' ? `Steal Tech Boost · ${TECH_BY_ID[spy.missionTechId ?? '']?.name ?? 'target selected'}` : spy.mission === 'greatWorkHeist' ? `Great Work Heist · ${state.greatWorks?.find((work) => work.id === spy.missionGreatWorkId)?.title ?? 'target selected'}` : spy.mission === 'recruitPartisans' ? 'Recruit Partisans' : spy.mission === 'disruptRocketry' ? 'Disrupt Rocketry' : spy.mission === 'fomentUnrest' ? 'Foment Unrest' : spy.mission === 'neutralizeGovernor' ? 'Neutralize Governor' : spy.mission === 'fabricateScandal' ? 'Fabricate Scandal' : spy.mission === 'breachDam' ? 'Breach Dam' : 'Sabotage Production'} · ${spy.turnsRemaining ?? 0} turn${spy.turnsRemaining === 1 ? '' : 's'} left`
           : spy.status === 'counterspy'
             ? `Counterspy · ${DISTRICT_BY_ID[spy.targetDistrict ?? 'cityCenter']?.name ?? 'District'} · ${spy.turnsRemaining ?? 0} turn${spy.turnsRemaining === 1 ? '' : 's'} left`
           : stationedCity ? `Established in ${stationedCity.name}` : 'Awaiting assignment';
@@ -1570,6 +1593,11 @@ export function openDiplomacyPanel(app: GameApp): void {
           const greatWorkHeistBlocker = spyMissionBlocker(state, civ.id, spy.id, stationedCity.id, 'greatWorkHeist');
           const sabotageProductionBlocker = spyMissionBlocker(state, civ.id, spy.id, stationedCity.id, 'sabotageProduction');
           const recruitPartisansBlocker = spyMissionBlocker(state, civ.id, spy.id, stationedCity.id, 'recruitPartisans');
+          const disruptRocketryBlocker = spyMissionBlocker(state, civ.id, spy.id, stationedCity.id, 'disruptRocketry');
+          const fomentUnrestBlocker = spyMissionBlocker(state, civ.id, spy.id, stationedCity.id, 'fomentUnrest');
+          const neutralizeGovernorBlocker = spyMissionBlocker(state, civ.id, spy.id, stationedCity.id, 'neutralizeGovernor');
+          const fabricateScandalBlocker = spyMissionBlocker(state, civ.id, spy.id, stationedCity.id, 'fabricateScandal');
+          const breachDamBlocker = spyMissionBlocker(state, civ.id, spy.id, stationedCity.id, 'breachDam');
           actions.append(
           button(`Gain Sources (${spyMissionDuration(state, spy)} turns)`, 'btn btn-sm btn-ghost', () => {
               const result = startSpyMission(state, civ.id, spy.id, 'gainSources');
@@ -1606,6 +1634,31 @@ export function openDiplomacyPanel(app: GameApp): void {
               if (!result.ok) toast(result.reason ?? 'Cannot start mission.', 'bad');
               app.refresh(); render();
             }, { disabled: !!recruitPartisansBlocker, title: recruitPartisansBlocker ?? undefined }),
+          button(`Disrupt Rocketry (${spyMissionDuration(state, spy, true, 'disruptRocketry')} turns)`, 'btn btn-sm btn-ghost', () => {
+              const result = startSpyMission(state, civ.id, spy.id, 'disruptRocketry');
+              if (!result.ok) toast(result.reason ?? 'Cannot start mission.', 'bad');
+              app.refresh(); render();
+            }, { disabled: !!disruptRocketryBlocker, title: disruptRocketryBlocker ?? undefined }),
+          ...(gameHasExpansion(state, 'riseAndFall') ? [button(`Foment Unrest (${spyMissionDuration(state, spy, true, 'fomentUnrest')} turns)`, 'btn btn-sm btn-ghost', () => {
+              const result = startSpyMission(state, civ.id, spy.id, 'fomentUnrest');
+              if (!result.ok) toast(result.reason ?? 'Cannot start mission.', 'bad');
+              app.refresh(); render();
+            }, { disabled: !!fomentUnrestBlocker, title: fomentUnrestBlocker ?? undefined })] : []),
+          ...(gameHasExpansion(state, 'riseAndFall') ? [button(`Neutralize Governor (${spyMissionDuration(state, spy, true, 'neutralizeGovernor')} turns)`, 'btn btn-sm btn-ghost', () => {
+              const result = startSpyMission(state, civ.id, spy.id, 'neutralizeGovernor');
+              if (!result.ok) toast(result.reason ?? 'Cannot start mission.', 'bad');
+              app.refresh(); render();
+            }, { disabled: !!neutralizeGovernorBlocker, title: neutralizeGovernorBlocker ?? undefined })] : []),
+          ...(gameHasExpansion(state, 'riseAndFall') && state.civs.find((entry) => entry.id === stationedCity.owner)?.isCityState ? [button(`Fabricate Scandal (${spyMissionDuration(state, spy, true, 'fabricateScandal')} turns)`, 'btn btn-sm btn-ghost', () => {
+              const result = startSpyMission(state, civ.id, spy.id, 'fabricateScandal');
+              if (!result.ok) toast(result.reason ?? 'Cannot start mission.', 'bad');
+              app.refresh(); render();
+            }, { disabled: !!fabricateScandalBlocker, title: fabricateScandalBlocker ?? undefined })] : []),
+          ...(gameHasExpansion(state, 'gatheringStorm') && !!cityDistricts(state, stationedCity).some(({ type, tile }) => type === 'dam' && !tile.district?.pillaged) ? [button(`Breach Dam (${spyMissionDuration(state, spy, true, 'breachDam')} turns)`, 'btn btn-sm btn-ghost', () => {
+              const result = startSpyMission(state, civ.id, spy.id, 'breachDam');
+              if (!result.ok) toast(result.reason ?? 'Cannot start mission.', 'bad');
+              app.refresh(); render();
+            }, { disabled: !!breachDamBlocker, title: breachDamBlocker ?? undefined })] : []),
           );
         }
         if (stationedCity && stationedCity.owner === civ.id) {

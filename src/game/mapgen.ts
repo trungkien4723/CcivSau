@@ -26,6 +26,10 @@ export interface MapGenOptions {
   startBiasHills?: boolean[];
   /** Terrain-specific Hill preferences, in start order. */
   startBiasHillTerrains?: Terrain[][];
+  /** Terrain types beneath Mountains with a source Tier 2 preference. */
+  startBiasMountainTier2Terrains?: Terrain[][];
+  /** Terrain types beneath Mountains with a source Tier 5 preference. */
+  startBiasMountainTier5Terrains?: Terrain[][];
   /** Lower-priority terrain biases, in start order. */
   startBiasTier3Terrains?: Terrain[][];
   /** Lower-priority terrain-specific Hill biases, in start order. */
@@ -59,8 +63,8 @@ function isWaterT(t: Terrain): boolean {
   return t === 'coast' || t === 'ocean' || t === 'lake';
 }
 
-function startBiasScore(tile: Tile, biases: Terrain[], hillsBias: boolean, hillTerrains: Terrain[], tier3Terrains: Terrain[], tier3HillTerrains: Terrain[], riversBias: boolean, mountainsBias: boolean, resourceBiases: string[], featureBiases: Feature[], map: Map<string, Tile>): number {
-  if (!biases.length && !hillsBias && !hillTerrains.length && !tier3Terrains.length && !tier3HillTerrains.length && !riversBias && !mountainsBias && !resourceBiases.length && !featureBiases.length) return 0;
+function startBiasScore(tile: Tile, biases: Terrain[], hillsBias: boolean, hillTerrains: Terrain[], mountainTier2Terrains: Terrain[], mountainTier5Terrains: Terrain[], tier3Terrains: Terrain[], tier3HillTerrains: Terrain[], riversBias: boolean, mountainsBias: boolean, resourceBiases: string[], featureBiases: Feature[], map: Map<string, Tile>): number {
+  if (!biases.length && !hillsBias && !hillTerrains.length && !mountainTier2Terrains.length && !mountainTier5Terrains.length && !tier3Terrains.length && !tier3HillTerrains.length && !riversBias && !mountainsBias && !resourceBiases.length && !featureBiases.length) return 0;
   const nearby: { tile: Tile; distance: number }[] = [{ tile, distance: 0 }];
   for (const first of neighborsOf(map, tile)) {
     nearby.push({ tile: first, distance: 1 });
@@ -86,6 +90,18 @@ function startBiasScore(tile: Tile, biases: Terrain[], hillsBias: boolean, hillT
     if (distance === 0) score += 12;
     else if (distance === 1) score += 8;
     else if (distance === 2) score += 3;
+  }
+  for (const terrain of mountainTier2Terrains) {
+    const distance = Math.min(...nearby.filter((entry) => entry.tile.terrain === 'mountain' && entry.tile.mountainBaseTerrain === terrain)
+      .map((entry) => entry.distance), Infinity);
+    if (distance === 1) score += 8;
+    else if (distance === 2) score += 3;
+  }
+  for (const terrain of mountainTier5Terrains) {
+    const distance = Math.min(...nearby.filter((entry) => entry.tile.terrain === 'mountain' && entry.tile.mountainBaseTerrain === terrain)
+      .map((entry) => entry.distance), Infinity);
+    if (distance === 1) score += 2;
+    else if (distance === 2) score += 1;
   }
   // The game exposes ordered start-bias tiers, but not their exact scoring
   // curve. Keep Tier 3 materially below the primary and secondary heuristics.
@@ -141,6 +157,7 @@ function pickTerrain(lat: number, moisture: number): Terrain {
 }
 
 function resourceFits(tile: Tile, res: ResourceDef): boolean {
+  if (res.offMap) return false;
   if (res.placements) {
     return res.placements.some((placement) => {
       if (!placement.terrain.includes(tile.terrain)) return false;
@@ -160,6 +177,7 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
   const { width, height, seed, mapType, startCount } = opts;
   const rng = new RNG(seed);
   const resourceAvailable = (resource: ResourceDef): boolean =>
+    !resource.offMap &&
     rulesetIncludes({ ruleset: opts.ruleset }, resource.requiresRuleset) &&
     contentPackIncludes({ enabledContentPacks: opts.enabledContentPacks }, resource.requiresContentPack);
   const tiles: Tile[] = [];
@@ -189,11 +207,13 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
 
       let terrain: Terrain;
       let hills = false;
+      let mountainBaseTerrain: Terrain | undefined;
       if (elevation < landThreshold) {
         terrain = 'ocean';
       } else {
         terrain = pickTerrain(lat, fbm2(nx * 7 + 3, ny * 7 + 3, seed + 190, 3, 0.5, 2));
-        if (elevation > 0.7 && lat < 0.82) {
+        if (elevation > 0.7 && lat < 0.96) {
+          mountainBaseTerrain = terrain;
           terrain = 'mountain';
         } else if (elevation > 0.59 || (elevation > 0.55 && rng.chance(0.35))) {
           hills = true;
@@ -205,6 +225,7 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
         row,
         col,
         terrain,
+        ...(mountainBaseTerrain ? { mountainBaseTerrain } : {}),
         hills,
         river: false,
         riverEdges: 0,
@@ -502,6 +523,8 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
     const biases = opts.startBiases?.[starts.length] ?? [];
     const hillsBias = opts.startBiasHills?.[starts.length] ?? false;
     const hillTerrainBiases = opts.startBiasHillTerrains?.[starts.length] ?? [];
+    const mountainTier2Biases = opts.startBiasMountainTier2Terrains?.[starts.length] ?? [];
+    const mountainTier5Biases = opts.startBiasMountainTier5Terrains?.[starts.length] ?? [];
     const tier3TerrainBiases = opts.startBiasTier3Terrains?.[starts.length] ?? [];
     const tier3HillTerrainBiases = opts.startBiasTier3HillTerrains?.[starts.length] ?? [];
     const riversBias = opts.startBiasRivers?.[starts.length] ?? false;
@@ -515,7 +538,7 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
         if (starts.some((start) => mapDistance(start, { q, r }) < minDist)) return [];
         const tile = map.get(key);
         if (!tile) return [];
-        return [{ q, r, score: baseScore + startBiasScore(tile, biases, hillsBias, hillTerrainBiases, tier3TerrainBiases, tier3HillTerrainBiases, riversBias, mountainsBias, resourceBiases, featureBiases, map) }];
+        return [{ q, r, score: baseScore + startBiasScore(tile, biases, hillsBias, hillTerrainBiases, mountainTier2Biases, mountainTier5Biases, tier3TerrainBiases, tier3HillTerrainBiases, riversBias, mountainsBias, resourceBiases, featureBiases, map) }];
       });
       candidates.sort((a, b) => b.score - a.score);
       if (candidates.length) selected = { q: candidates[0].q, r: candidates[0].r };

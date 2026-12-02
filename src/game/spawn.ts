@@ -61,6 +61,8 @@ export function spawnUnit(
       .flatMap((t) => (t.district?.buildings ?? []).filter((id) => !t.district?.pillagedBuildings?.includes(id))),
   ] : [];
   const trainingBuildings = [...new Set(cityBuildingIds)].map((id) => BUILDING_BY_ID[id]).filter(Boolean);
+  const orduMovementBonus = trainingBuildings.some((building) => building.id === 'ordu') &&
+    (def.cavalryRole === 'light' || def.cavalryRole === 'heavy' || def.id === 'keshig') ? 1 : 0;
   const districtMovementBonus = trainingCity && def.domain === 'sea' ? state.tiles
     .filter((tile) => tile.cityId === trainingCity.id && tile.district?.complete && !tile.district.pillaged)
     .reduce((sum, tile) => sum + (DISTRICT_BY_ID[tile.district!.type]?.unitMovementBonus?.[def.class] ?? 0), 0) : 0;
@@ -74,8 +76,8 @@ export function spawnUnit(
     (def.openTerrainMovementBonus && tile && !tile.hills &&
       !['forest', 'rainforest', 'marsh'].includes(tile.feature ?? '') ? def.openTerrainMovementBonus : 0) +
     greatPersonAuraMovementAt(state, owner, type, q, r) + logisticsBonus + districtMovementBonus + hicSuntMovementBonus +
-    trainingBuildings.reduce((sum, building) => sum + (building.unitMovementBonus?.[def.class] ?? 0) +
-      (building.id === 'ordu' && (def.cavalryRole === 'light' || def.cavalryRole === 'heavy') ? 1 : 0), 0) +
+    trainingBuildings.reduce((sum, building) => sum + (building.unitMovementBonus?.[def.class] ?? 0), 0) +
+    orduMovementBonus +
     (def.class === 'builder' && civ && goldenAgeDedicationApplies(civ, 'monumentality') ? 2 : 0) +
     (civ && goldenAgeDedicationApplies(civ, 'exodusEvangelists') &&
       ['missionary', 'apostle', 'inquisitor', 'guru'].includes(def.id) ? 2 : 0));
@@ -90,6 +92,7 @@ export function spawnUnit(
     ...(opts.noResourceMaintenance ? { noResourceMaintenance: true } : {}),
     moves: opts.fullMoves === false ? 0 : moves,
     maxMoves: moves,
+    ...(orduMovementBonus ? { orduMovementBonus } : {}),
     fortified: 0,
     fortifyTurns: 0,
     hasAttacked: false,
@@ -163,9 +166,9 @@ export function grantFreeUnitOrQueue(
   type: string,
   q: number,
   r: number,
-  opts: { trainedInCity?: boolean; noResourceMaintenance?: boolean; religion?: number; combatStrengthBonus?: number } = {},
+  opts: { trainedInCity?: boolean; noResourceMaintenance?: boolean; religion?: number; combatStrengthBonus?: number; preferSourceTile?: boolean } = {},
 ): Unit | null {
-  const { combatStrengthBonus = 0, ...spawnOptions } = opts;
+  const { combatStrengthBonus = 0, preferSourceTile = false, ...spawnOptions } = opts;
   const unit = spawnUnit(state, owner, type, q, r, spawnOptions);
   if (unit) {
     if (combatStrengthBonus) unit.leaderCombatStrengthBonus = (unit.leaderCombatStrengthBonus ?? 0) + combatStrengthBonus;
@@ -180,6 +183,7 @@ export function grantFreeUnitOrQueue(
   civ.pendingFreeUnitGrants.push({
     unitType: type,
     ...(sourceCity ? { cityId: sourceCity.id } : {}),
+    ...(preferSourceTile ? { preferredQ: q, preferredR: r } : {}),
     ...spawnOptions,
     ...(combatStrengthBonus ? { combatStrengthBonus } : {}),
   });
@@ -210,7 +214,18 @@ export function processPendingFreeUnitGrants(state: GameState): void {
           .sort((a, b) => Number(b.isCapital) - Number(a.isCapital) || a.id - b.id),
       ];
       let unit: Unit | null = null;
+      if (grant.preferredQ !== undefined && grant.preferredR !== undefined) {
+        const preferredTile = getTile(state, grant.preferredQ, grant.preferredR);
+        if (preferredTile?.owner === civ.id) {
+          unit = spawnUnit(state, civ.id, grant.unitType, preferredTile.q, preferredTile.r, {
+            ...(grant.trainedInCity ? { trainedInCity: true } : {}),
+            ...(grant.noResourceMaintenance ? { noResourceMaintenance: true } : {}),
+            ...(grant.religion !== undefined ? { religion: grant.religion } : {}),
+          });
+        }
+      }
       for (const city of cities) {
+        if (unit) break;
         unit = spawnUnit(state, civ.id, grant.unitType, city.q, city.r, {
           ...(grant.trainedInCity ? { trainedInCity: true } : {}),
           ...(grant.noResourceMaintenance ? { noResourceMaintenance: true } : {}),
@@ -259,7 +274,18 @@ export function findUnitSpawnTile(state: GameState, owner: number, type: string,
   return tile;
 }
 
-export function removeUnit(state: GameState, unit: Unit): void {
+export function removeUnit(state: GameState, unit: Unit, cause?: 'combat'): void {
+  if (cause === 'combat' && gameHasExpansion(state, 'riseAndFall') && UNIT_BY_ID[unit.type]?.domain === 'sea') {
+    const tile = getTile(state, unit.q, unit.r);
+    if (tile && isWater(tile) && !tile.resource && !tile.antiquitySite && !tile.district && !tile.wonder && !tile.naturalWonder) {
+      const owner = getCiv(state, unit.owner);
+      tile.antiquitySite = {
+        kind: 'shipwreck',
+        era: UNIT_BY_ID[unit.type]?.era ?? owner?.era ?? state.worldEra,
+        originCivId: unit.owner,
+      };
+    }
+  }
   if (unit.type === 'trader' && unit.tradeRouteId !== undefined) {
     const owner = state.civs.find((civ) => civ.id === unit.owner);
     if (owner) owner.tradeRoutes = owner.tradeRoutes.filter((route) => route.id !== unit.tradeRouteId);

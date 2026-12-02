@@ -67,12 +67,12 @@ export function governorDefinition(id: GovernorId): GovernorDefinition | undefin
 
 export function canRecruitGovernor(civ: Civ, id: GovernorId): boolean {
   return civ.alive && !civ.isCityState && civ.governorTitles > 0 &&
-    (id !== 'ibrahim' || civ.civ === 'ottomans' && civ.leader === 'Suleiman') &&
+    (id !== 'ibrahim' || civ.civ === 'ottomans' && civ.leader === 'Suleiman' && !civ.leaderVariantId) &&
     !(civ.governors ?? []).some((governor) => governor.id === id);
 }
 
 export function availableGovernorPromotions(civ: Civ, governorId: GovernorId): GovernorPromotionDefinition[] {
-  if (governorId === 'ibrahim' && (civ.civ !== 'ottomans' || civ.leader !== 'Suleiman')) return [];
+  if (governorId === 'ibrahim' && (civ.civ !== 'ottomans' || civ.leader !== 'Suleiman' || civ.leaderVariantId)) return [];
   const governor = civ.governors?.find((entry) => entry.id === governorId);
   if (!governor || civ.governorTitles < 1) return [];
   return GOVERNOR_PROMOTIONS.filter((promotion) => promotion.governorId === governorId &&
@@ -91,7 +91,7 @@ export function promoteGovernor(civ: Civ, governorId: GovernorId, promotionId: s
 export function recruitGovernor(civ: Civ, id: GovernorId): { ok: boolean; reason?: string } {
   const def = governorDefinition(id);
   if (!def) return { ok: false, reason: 'Unknown Governor.' };
-  if (id === 'ibrahim' && (civ.civ !== 'ottomans' || civ.leader !== 'Suleiman')) return { ok: false, reason: 'Only Suleiman’s Ottomans can recruit Ibrahim.' };
+  if (id === 'ibrahim' && (civ.civ !== 'ottomans' || civ.leader !== 'Suleiman' || civ.leaderVariantId)) return { ok: false, reason: 'Only Suleiman (Kanuni)’s Ottomans can recruit Ibrahim.' };
   if (!civ.alive || civ.isCityState) return { ok: false, reason: 'Only a living major civilization can recruit a Governor.' };
   if ((civ.governors ?? []).some((governor) => governor.id === id)) return { ok: false, reason: 'This Governor has already been recruited.' };
   if (civ.governorTitles < 1) return { ok: false, reason: 'You need an available Governor Title.' };
@@ -105,7 +105,7 @@ export function recruitGovernor(civ: Civ, id: GovernorId): { ok: boolean; reason
 export function hasIbrahimForeignCapitalPromotion(state: GameState, ottomanId: number, capitalOwnerId: number, promotionId: string): boolean {
   const city = state.cities.find((entry) => entry.owner === capitalOwnerId && entry.isCapital);
   const ottomans = getCiv(state, ottomanId);
-  if (!city || !ottomans || !ottomans.alive || ottomans.civ !== 'ottomans' || ottomans.leader !== 'Suleiman' ||
+  if (!city || !ottomans || !ottomans.alive || ottomans.civ !== 'ottomans' || ottomans.leader !== 'Suleiman' || ottomans.leaderVariantId ||
       !gameHasExpansion(state, 'gatheringStorm') || ottomans.diplomacy[capitalOwnerId]?.war) return false;
   const entry = governorForCity(state, city.id);
   return !!entry && entry.civ.id === ottomanId && entry.governor.id === 'ibrahim' &&
@@ -117,7 +117,8 @@ export function canAssignGovernor(state: GameState, civId: number, governorId: G
   const city = getCity(state, cityId);
   const governor = civ?.governors?.find((entry) => entry.id === governorId);
   if (!civ?.alive || civ.isCityState || !governor) return { ok: false, reason: 'Recruit this Governor before assigning them.' };
-  if (governorId === 'ibrahim' && (civ.civ !== 'ottomans' || civ.leader !== 'Suleiman' || !gameHasExpansion(state, 'gatheringStorm'))) {
+  if ((governor.neutralizedTurnsRemaining ?? 0) > 0) return { ok: false, reason: 'This Governor is neutralized and cannot be assigned yet.' };
+  if (governorId === 'ibrahim' && (civ.civ !== 'ottomans' || civ.leader !== 'Suleiman' || civ.leaderVariantId || !gameHasExpansion(state, 'gatheringStorm'))) {
     return { ok: false, reason: 'Ibrahim is exclusive to Suleiman’s Ottomans in Gathering Storm.' };
   }
   if (!city) return { ok: false, reason: 'Unknown city.' };
@@ -128,7 +129,7 @@ export function canAssignGovernor(state: GameState, civId: number, governorId: G
       if (!target.alive || !civ.diplomacy[target.id]?.met) return { ok: false, reason: 'Amani can only be assigned to a living City-State you have met.' };
       if (civ.diplomacy[target.id]?.war) return { ok: false, reason: 'Amani cannot be assigned to a City-State you are at war with.' };
     } else if (governorId === 'ibrahim') {
-      if (civ.civ !== 'ottomans' || civ.leader !== 'Suleiman' || !gameHasExpansion(state, 'gatheringStorm') ||
+      if (civ.civ !== 'ottomans' || civ.leader !== 'Suleiman' || civ.leaderVariantId || !gameHasExpansion(state, 'gatheringStorm') ||
           !target?.alive || target.isCityState || !city.isCapital || !civ.diplomacy[target.id]?.met) {
         return { ok: false, reason: 'Ibrahim may only be assigned to a met, living major civilization’s Capital in Gathering Storm.' };
       }
@@ -146,23 +147,21 @@ export function assignGovernor(state: GameState, civId: number, governorId: Gove
   const governor = civ.governors!.find((entry) => entry.id === governorId)!;
   const duration = governorDefinition(governorId)!.establishmentTurns;
   if (governor.assignedCityId !== undefined) {
-    governor.establishmentDecayByCity ??= {};
-    governor.establishmentDecayByCity[governor.assignedCityId] = governor.establishmentTurnsRemaining ?? 0;
+    // Reassignment removes the former city's effects; only the destination
+    // receives a fresh establishment countdown.
+    delete governor.assignedCityId;
+    delete governor.establishmentTurnsRemaining;
   }
   // Assigning a Governor to an occupied city returns its current Governor to the pool.
   for (const otherCiv of state.civs) {
     for (const otherGovernor of otherCiv.governors ?? []) {
       if (otherGovernor.assignedCityId !== cityId) continue;
-      otherGovernor.establishmentDecayByCity ??= {};
-      otherGovernor.establishmentDecayByCity[cityId] = otherGovernor.establishmentTurnsRemaining ?? 0;
       delete otherGovernor.assignedCityId;
       delete otherGovernor.establishmentTurnsRemaining;
     }
   }
   governor.assignedCityId = cityId;
-  const priorProgress = governor.establishmentDecayByCity?.[cityId];
-  governor.establishmentTurnsRemaining = priorProgress === undefined ? duration : Math.min(duration, Math.max(0, priorProgress));
-  if (governor.establishmentDecayByCity) delete governor.establishmentDecayByCity[cityId];
+  governor.establishmentTurnsRemaining = duration;
   return { ok: true };
 }
 
@@ -171,18 +170,11 @@ export function governorForCity(state: GameState, cityId: number): { civ: Civ; g
     const governor = civ.governors?.find((entry) => entry.assignedCityId === cityId);
     if (governor) return { civ, governor };
   }
-  for (const civ of state.civs) {
-    const governor = civ.governors?.find((entry) => entry.establishmentDecayByCity?.[cityId] !== undefined &&
-      entry.establishmentDecayByCity[cityId] < (governorDefinition(entry.id)?.establishmentTurns ?? 0));
-    if (governor) return { civ, governor };
-  }
   return undefined;
 }
 
 function establishmentRemaining(entry: Governor, cityId: number): number {
-  return entry.assignedCityId === cityId
-    ? entry.establishmentTurnsRemaining ?? 0
-    : entry.establishmentDecayByCity?.[cityId] ?? Infinity;
+  return entry.assignedCityId === cityId ? entry.establishmentTurnsRemaining ?? 0 : Infinity;
 }
 
 export function hasEstablishedGovernor(state: GameState, cityId: number): boolean {
@@ -228,11 +220,8 @@ export function effectiveEnvoyCount(state: GameState, civId: number, cityStateId
     return sent;
   }
   const city = state.cities.find((entry) => entry.owner === cityStateId);
-  const amani = civ.governors?.find((entry) => entry.id === 'amani' &&
-    (entry.assignedCityId === city?.id || entry.establishmentDecayByCity?.[city?.id ?? -1] !== undefined));
-  const remaining = amani && city
-    ? amani.assignedCityId === city.id ? amani.establishmentTurnsRemaining ?? 0 : amani.establishmentDecayByCity?.[city.id] ?? Infinity
-    : Infinity;
+  const amani = civ.governors?.find((entry) => entry.id === 'amani' && entry.assignedCityId === city?.id);
+  const remaining = amani ? amani.establishmentTurnsRemaining ?? 0 : Infinity;
   const established = !!amani && remaining <= 0;
   const count = sent + (established ? 2 : 0);
   return established && amani?.promotions.includes('puppeteer') ? count * 2 : count;
@@ -241,16 +230,25 @@ export function effectiveEnvoyCount(state: GameState, civId: number, cityStateId
 export function processGovernors(state: GameState): void {
   for (const civ of state.civs) {
     for (const governor of civ.governors ?? []) {
+      if ((governor.neutralizedTurnsRemaining ?? 0) > 0) {
+        governor.neutralizedTurnsRemaining = Math.max(0, (governor.neutralizedTurnsRemaining ?? 0) - 1);
+        if (governor.neutralizedTurnsRemaining === 0) {
+          delete governor.neutralizedTurnsRemaining;
+          if (civ.isHuman) state.notifications.push({
+            id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+            text: `${governorDisplayName(governor.id)} is available again and must be re-established in a city.`, type: 'diplo',
+          });
+        }
+      }
       if (governor.assignedCityId === undefined) continue;
       const city = getCity(state, governor.assignedCityId);
       const targetOwner = city && getCiv(state, city.owner);
       const validOwner = city?.owner === civ.id || governor.id === 'amani' && !!targetOwner?.alive &&
         !!targetOwner.isCityState && !!civ.diplomacy[targetOwner.id]?.met && !civ.diplomacy[targetOwner.id]?.war ||
-      governor.id === 'ibrahim' && civ.civ === 'ottomans' && civ.leader === 'Suleiman' && gameHasExpansion(state, 'gatheringStorm') &&
+      governor.id === 'ibrahim' && civ.civ === 'ottomans' && civ.leader === 'Suleiman' && !civ.leaderVariantId && gameHasExpansion(state, 'gatheringStorm') &&
         !!targetOwner?.alive && !targetOwner.isCityState && !!city?.isCapital &&
         !!civ.diplomacy[targetOwner.id]?.met && !civ.diplomacy[targetOwner.id]?.war;
       if (!city || !validOwner) {
-        if (governor.establishmentDecayByCity) delete governor.establishmentDecayByCity[governor.assignedCityId];
         delete governor.assignedCityId;
         delete governor.establishmentTurnsRemaining;
         continue;
@@ -258,18 +256,6 @@ export function processGovernors(state: GameState): void {
       if ((governor.establishmentTurnsRemaining ?? 0) > 0) {
         governor.establishmentTurnsRemaining = Math.max(0, (governor.establishmentTurnsRemaining ?? 0) - 1);
       }
-      if (governor.establishmentDecayByCity) delete governor.establishmentDecayByCity[city.id];
-    }
-    for (const governor of civ.governors ?? []) {
-      if (!governor.establishmentDecayByCity) continue;
-      for (const [rawCityId, remaining] of Object.entries(governor.establishmentDecayByCity)) {
-        const cityId = Number(rawCityId);
-        const duration = governorDefinition(governor.id)?.establishmentTurns ?? 0;
-        const next = Math.min(duration, remaining + 1);
-        if (next >= duration || !getCity(state, cityId)) delete governor.establishmentDecayByCity[cityId];
-        else governor.establishmentDecayByCity[cityId] = next;
-      }
-      if (Object.keys(governor.establishmentDecayByCity).length === 0) delete governor.establishmentDecayByCity;
     }
   }
 }

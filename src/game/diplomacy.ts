@@ -320,6 +320,51 @@ export function syncSuzerainWars(state: GameState): void {
   reconcileCityStateLevies(state);
 }
 
+/** Restore a conquered City-State when a civilization liberates its original city. */
+export function restoreLiberatedCityState(state: GameState, cityStateId: number, liberatorId: number): number {
+  const cityState = getCiv(state, cityStateId);
+  const liberator = getCiv(state, liberatorId);
+  if (!cityState?.isCityState || !liberator || !liberator.alive || liberator.isCityState) return 0;
+
+  cityState.alive = true;
+  // Conquest removes all Envoys. Re-establish diplomatic contact and clear
+  // stale wars from the City-State's previous life before its new Suzerain's
+  // wars are synchronized below.
+  for (const other of state.civs) {
+    if (other.id === cityState.id || other.isCityState) continue;
+    const cityStateView = ensureDiplomacy(cityState, other.id);
+    const otherView = ensureDiplomacy(other, cityState.id);
+    cityStateView.war = otherView.war = false;
+    cityStateView.warTurns = otherView.warTurns = 0;
+    cityStateView.peaceTurns = otherView.peaceTurns = 0;
+    delete cityStateView.warDeclaredBy;
+    delete otherView.warDeclaredBy;
+    delete cityStateView.warBySuzerainty;
+    delete otherView.warBySuzerainty;
+    if (other.id === liberatorId) cityStateView.met = otherView.met = true;
+    delete otherView.cityStateQuest;
+  }
+
+  // Liberation awards Envoys tied to this City-State. Current game data
+  // references specify 2 in Ancient, 3 in Classical/Medieval, 6 in
+  // Renaissance/Industrial, and 9 from Modern onward.
+  // Vanilla uses each civilization's own era progression; Rise & Fall and
+  // Gathering Storm use the shared World Era for era-based envoy awards.
+  const liberationEra = gameHasExpansion(state, 'riseAndFall') ? state.worldEra : liberator.era;
+  const era = eraIndex(liberationEra);
+  const liberatedEnvoys = era === 0 ? 2 : era <= 2 ? 3 : era <= 4 ? 6 : 9;
+  for (const civ of state.civs) delete civ.envoysSent[cityStateId];
+  liberator.envoysSent[cityStateId] = liberatedEnvoys;
+
+  const strongestRivalEnvoys = state.civs
+    .filter((civ) => civ.alive && !civ.isCityState && civ.id !== liberatorId)
+    .reduce((highest, civ) => Math.max(highest, civ.envoysSent[cityStateId] ?? 0), 0);
+  expandCityStateBordersForEnvoys(state, cityStateId, 0, liberatedEnvoys, strongestRivalEnvoys);
+  syncSuzerainWars(state);
+  computeVisibility(state, liberatorId);
+  return liberatedEnvoys;
+}
+
 function isLevyMilitaryUnit(unitType: string): boolean {
   const def = UNIT_BY_ID[unitType];
   return !!def && ((def.strength ?? 0) > 0 || (def.rangedStrength ?? 0) > 0 || (def.bombardStrength ?? 0) > 0);
@@ -336,9 +381,11 @@ export function cityStateLevyCost(state: GameState, cityStateId: number, suzerai
       tile.district.buildings.includes('foreignMinistry') && !tile.district.pillagedBuildings?.includes('foreignMinistry'))
   );
   const discount = hasForeignMinistry ? BUILDING_BY_ID.foreignMinistry?.levyCostDiscountPct ?? 0 : 0;
-  const civilizationDiscount = suzerainId !== undefined && getCiv(state, suzerainId)?.civ === 'sumeria' ? 50 : 0;
+  const suzerain = suzerainId === undefined ? undefined : getCiv(state, suzerainId);
+  const civilizationDiscount = suzerain?.civ === 'sumeria' ? 50 : 0;
+  const leaderDiscount = suzerain?.civ === 'norway' && suzerain.leaderVariantId === 'haraldVarangian' ? 75 : 0;
   return Math.round(baseProduction * gameSpeedCostMultiplier(state.gameSpeed) *
-    (1 - discount / 100) * (1 - civilizationDiscount / 100));
+    (1 - discount / 100) * (1 - civilizationDiscount / 100) * (1 - leaderDiscount / 100));
 }
 
 export function canLevyCityState(state: GameState, suzerainId: number, cityStateId: number): { ok: boolean; cost: number; reason?: string } {
@@ -666,7 +713,10 @@ export function canDeclareLiberationWar(state: GameState, civId: number, targetI
   if (!hasLiberationTarget) {
     return { ok: false, reason: 'A living friend or ally must have a city conquered by this civilization.' };
   }
-  return { ok: true };
+  // Bannockburn changes the Civic unlock from Diplomatic Service to
+  // Defensive Tactics; the ordinary Liberation War still requires a
+  // denunciation and the standard five-turn wait before it can be declared.
+  return canDeclareFormalWar(state, civId, targetId);
 }
 
 /** Holy War is available at Diplomatic Service against the founder of a Religion that converted one of your cities. */
@@ -803,6 +853,7 @@ export function declareWar(state: GameState, attackerId: number, defenderId: num
   db.warTurns = 0;
   if (type === 'surprise' && !attacker.isCityState && !defender.isCityState) {
     attacker.flags['surpriseWarDeclarations'] = (attacker.flags['surpriseWarDeclarations'] ?? 0) + 1;
+    attacker.flags['surpriseWarLastTurn'] = state.turn;
     const targetKey = `surpriseWarTarget:${defenderId}`;
     attacker.flags[targetKey] = (attacker.flags[targetKey] ?? 0) + 1;
     // Backstab Averse reacts to Surprise War declarations generally; the
@@ -850,6 +901,12 @@ export function declareWar(state: GameState, attackerId: number, defenderId: num
     cancelCityStateQuest(defender, attackerId);
   }
   attacker.flags['declaredWar'] = (attacker.flags['declaredWar'] ?? 0) + 1;
+  if (type === 'protectorate') {
+    attacker.flags['protectorateWarsDeclared'] = (attacker.flags['protectorateWarsDeclared'] ?? 0) + 1;
+  }
+  if (!attacker.isCityState && defender.isCityState) {
+    attacker.flags['cityStatesAttacked'] = (attacker.flags['cityStatesAttacked'] ?? 0) + 1;
+  }
   if (!attacker.isCityState && !defender.isCityState && !enkiduGrievanceExemption) {
     // GS baseline declaration grievances: 150 for Surprise War, 100 for Formal War.
     const cyrusTreatsSurpriseAsFormal = type === 'surprise' && attacker.civ === 'persia' && attacker.leader === 'Cyrus';

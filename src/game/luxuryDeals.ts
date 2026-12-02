@@ -9,6 +9,15 @@ export interface LuxuryDealOption {
   availableCopies: number;
 }
 
+/** Permanent Luxury copies created by Great Person retirement, keyed by resource ID. */
+export function freeLuxuryResourceCopies(civ: Civ, resourceId?: string): Map<string, number> {
+  const prefix = 'greatPersonLuxuryCopy:';
+  return new Map(Object.entries(civ.flags)
+    .filter(([key, amount]) => key.startsWith(prefix) && Number.isFinite(amount) && amount > 0 &&
+      (!resourceId || key.slice(prefix.length) === resourceId))
+    .map(([key, amount]) => [key.slice(prefix.length), Math.floor(amount)]));
+}
+
 /** Count usable copies in owned territory; suzerain territory is access, not tradable inventory. */
 export function ownedLuxuryCopies(state: GameState, civId: number, resourceId?: string): Map<string, number> {
   const copies = new Map<string, number>();
@@ -21,6 +30,10 @@ export function ownedLuxuryCopies(state: GameState, civId: number, resourceId?: 
     const improved = !!improvement && tile.improvement === improvement && !tile.improvementPillaged;
     if (!cityCenter && !improved) continue;
     copies.set(resource.id, (copies.get(resource.id) ?? 0) + 1);
+  }
+  const civ = state.civs.find((entry) => entry.id === civId);
+  if (civ) for (const [id, count] of freeLuxuryResourceCopies(civ, resourceId)) {
+    if (RESOURCE_BY_ID[id]?.kind === 'luxury') copies.set(id, (copies.get(id) ?? 0) + count);
   }
   return copies;
 }

@@ -1,6 +1,7 @@
 import type { Civ, GameState, Tile, Unit } from './types';
 import { GREAT_PERSON_CLASSES } from './types';
 import { UNIT_BY_ID } from './data/units';
+import { DISTRICT_BY_ID } from './data/districts';
 import { cityBuildings, civYields } from './yields';
 import { getSuzerain } from './mods';
 import { getTile, tileNeighbors } from './map';
@@ -9,6 +10,8 @@ import { RESOURCE_BY_ID } from './data/terrain';
 import { BELIEF_BY_ID } from './data/religions';
 import { tileAppeal } from './appeal';
 import { diplomaticVisibilityLevel } from './diplomacy';
+import { resourceShortagePenalty } from './resources';
+import { greatPersonCost, greatPersonRestriction, nextGreatPerson } from './greatPeople';
 
 function ownedCities(state: GameState, civ: Civ) {
   return state.cities.filter((city) => city.owner === civ.id);
@@ -47,7 +50,13 @@ function districtProfile(state: GameState, civ: Civ): { count: number; kinds: Se
   const districts = state.tiles.filter((tile) => tile.owner === civ.id && tile.district?.complete && tile.district.type !== 'cityCenter');
   const cities = ownedCities(state, civ);
   const perCity = cities.map((city) => districts.filter((tile) => tile.cityId === city.id).length);
-  return { count: districts.length, kinds: new Set(districts.map((tile) => tile.district!.type)), average: perCity.length ? perCity.reduce((a, b) => a + b, 0) / perCity.length : 0 };
+  // Unique district replacements still represent their standard district
+  // type for agenda variety (for example, a Royal Navy Dockyard is a Harbor).
+  const kinds = new Set(districts.map((tile) => {
+    const type = tile.district!.type;
+    return DISTRICT_BY_ID[type]?.replaces ?? type;
+  }));
+  return { count: districts.length, kinds, average: perCity.length ? perCity.reduce((a, b) => a + b, 0) / perCity.length : 0 };
 }
 
 const landmassSizeCache = new WeakMap<GameState, { tiles: Tile[]; sizes: Map<number, number> }>();
@@ -119,11 +128,16 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
   }
 
   if (actor.leaderVariantId === 'kublaiKhan') {
-    const militaryPower = (army: Unit[]) => army.reduce((sum, unit) => {
+    const militaryPower = (civ: Civ, army: Unit[]) => army.reduce((sum, unit) => {
       const def = UNIT_BY_ID[unit.type];
-      return sum + Math.max(def?.strength ?? 0, def?.rangedStrength ?? 0, def?.bombardStrength ?? 0) * unit.hp / 100;
+      if (!def) return sum;
+      const basePower = Math.max(def.strength ?? 0, def.rangedStrength ?? 0, def.bombardStrength ?? 0);
+      // The February 2021 Kublai agenda fix explicitly made military power
+      // account for negative modifiers. Strategic-resource shortages apply
+      // such a penalty to eligible units, so compare their reduced strength.
+      return sum + Math.max(1, basePower - resourceShortagePenalty(civ, def)) * unit.hp / 100;
     }, 0);
-    const powerGap = militaryPower(theirArmy) - militaryPower(ourArmy);
+    const powerGap = militaryPower(target, theirArmy) - militaryPower(actor, ourArmy);
     return result(powerGap > 0 && theirYield().goldIncome > ourYield().goldIncome,
       powerGap < 0 || theirYield().goldIncome < ourYield().goldIncome);
   }
@@ -165,6 +179,9 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
       return result(!cityStateCompetition, cityStateCompetition);
     }
     case 'china': {
+      if (actor.leaderVariantId === 'yongle') {
+        return result(theirYield().goldIncome > 0, theirYield().goldIncome < 0);
+      }
       if (actor.leaderVariantId === 'wuZetian') {
         const nearbyCity = theirs.some((city) => ours.some((own) => hexDistance(city.q, city.r, own.q, own.r) <= 6));
         return result(armyRatio < 0.9 && !nearbyCity, armyRatio > 1.2 || nearbyCity);
@@ -216,6 +233,17 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
       return result(hasHomeCity && !startedBadWar, startedBadWar);
     }
     case 'england': {
+      if (actor.leaderVariantId === 'victoriaAgeOfSteam') {
+        return result(theirYield().yields.production > ourYield().yields.production,
+          theirYield().yields.production < ourYield().yields.production);
+      }
+      if (actor.leaderVariantId === 'elizabethI') {
+        const sendsRoutesToElizabeth = target.tradeRoutes.some((route) => {
+          const destination = state.cities.find((city) => city.id === route.toCity);
+          return !!destination && destination.owner === actor.id;
+        });
+        return result(sendsRoutesToElizabeth, !sendsRoutesToElizabeth);
+      }
       const settlesOutsideOurContinents = theirs.some((city) => {
       const tile = getTile(state, city.q, city.r);
       return !!tile && ours.length > 0 && ours.every((own) => getTile(state, own.q, own.r)?.continent !== tile.continent);
@@ -271,23 +299,31 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
       return result(sharesLuxury, hasLuxuryWeLack);
     }
     case 'mongolia': {
-      const cavalryCount = (civ: Civ) => unitCount(state, civ, (unit) => UNIT_BY_ID[unit.type]?.class === 'cavalry');
+      const cavalryCount = (civ: Civ) => unitCount(state, civ, (unit) => {
+        const def = UNIT_BY_ID[unit.type];
+        return def?.class === 'cavalry' || def?.cavalryRole === 'ranged';
+      });
       return result(cavalryCount(target) <= cavalryCount(actor), cavalryCount(target) > cavalryCount(actor));
     }
     case 'brazil': {
-      // Patron of the Arts reacts to Great Person competition. Aggregate
-      // points across unlike classes can hide an active race (for example,
-      // Brazil may lead in Writers while another civilization leads in
-      // Scientists), so compare each live class race independently.
-      let targetLeads = 0;
-      let actorLeads = 0;
+      // Patron of the Arts likes civilizations that compete less for Great
+      // People. Compare total progress normalized to each live class offer's
+      // current cost, rather than counting class-by-class leads. The game does
+      // not expose the agenda's exact internal weighting, so this remains a
+      // transparent competition-intensity heuristic.
+      let targetCompetition = 0;
+      let actorCompetition = 0;
       for (const cls of GREAT_PERSON_CLASSES) {
-        const targetPoints = target.greatPeoplePoints[cls] ?? 0;
-        const actorPoints = actor.greatPeoplePoints[cls] ?? 0;
-        if (targetPoints > actorPoints) targetLeads++;
-        else if (actorPoints > targetPoints) actorLeads++;
+        const actorOffer = nextGreatPerson(state, actor, cls);
+        const targetOffer = nextGreatPerson(state, target, cls);
+        if (!actorOffer || !targetOffer || actorOffer.id !== targetOffer.id ||
+            greatPersonRestriction(actor, actorOffer) || greatPersonRestriction(target, targetOffer)) continue;
+        const cost = greatPersonCost(state, actor, actorOffer);
+        if (cost <= 0) continue;
+        targetCompetition += Math.max(0, target.greatPeoplePoints[cls] ?? 0) / cost;
+        actorCompetition += Math.max(0, actor.greatPeoplePoints[cls] ?? 0) / cost;
       }
-      return result(targetLeads < actorLeads, targetLeads > actorLeads);
+      return result(targetCompetition < actorCompetition, targetCompetition > actorCompetition);
     }
     case 'arabia': {
       if (actor.leaderVariantId === 'saladinSultan') {
@@ -308,6 +344,10 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
       return result(hasOurWorshipBuilding, followsDifferentReligion || attacksOurFollowers);
     }
     case 'norway': {
+      if (actor.leaderVariantId === 'haraldVarangian') {
+        return result((target.flags['protectorateWarsDeclared'] ?? 0) > 0,
+          (target.flags['cityStatesAttacked'] ?? 0) > 0);
+      }
       const oursNaval = unitCount(state, actor, (u) => UNIT_BY_ID[u.type]?.domain === 'sea');
       const theirsNaval = unitCount(state, target, (u) => UNIT_BY_ID[u.type]?.domain === 'sea');
       return result(theirsNaval >= oursNaval, theirsNaval < oursNaval * 0.6);
@@ -332,12 +372,18 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
         return result(theirLandUnits >= ourLandUnits, theirLandUnits < ourLandUnits * 0.6);
       }
       const surpriseDeclarations = target.flags['surpriseWarDeclarations'] ?? 0;
-      // A calendar-turn cutoff is not part of the agenda. Treat a recorded
-      // ordinary declaration as evidence that the leader has chosen war
-      // without using a Surprise War; otherwise absence of a declaration is
-      // not enough information to judge the target.
-      const declaredOrdinaryWar = Object.values(target.diplomacy).some((d) => d.war && d.warDeclaredBy === target.id);
-      return result(surpriseDeclarations > 0, surpriseDeclarations === 0 && declaredOrdinaryWar);
+      if (surpriseDeclarations <= 0) return -6; // NeverSurpriseWarPenalty.
+      // Civ VI's Opportunist effect data specifies +15 recent bonus, degrading
+      // every 3 turns, plus +1 per Surprise War. Apply the interval as a linear
+      // one-point decay; native relationship-score rounding remains unverified.
+      const lastSurpriseWarTurn = target.flags['surpriseWarLastTurn'];
+      const turnsSinceSurpriseWar = typeof lastSurpriseWarTurn === 'number'
+        ? Math.max(0, state.turn - lastSurpriseWarTurn)
+        : Number.POSITIVE_INFINITY;
+      const recentBonus = Number.isFinite(turnsSinceSurpriseWar)
+        ? Math.max(0, 15 - Math.floor(turnsSinceSurpriseWar / 3))
+        : 0;
+      return surpriseDeclarations + recentBonus;
     }
     case 'kongo': {
       if (actor.leaderVariantId === 'nzingaMbande') {
@@ -375,9 +421,9 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
         const tile = getTile(state, city.q, city.r);
         return !!tile && (tile.terrain === 'mountain' || tileNeighbors(state, tile).some((neighbor) => neighbor.terrain === 'mountain'));
       }).length;
-      const ourHillCities = mountainCities(ours);
       const theirHillCities = mountainCities(theirs);
-      return result(theirHillCities >= ourHillCities, theirHillCities < ourHillCities);
+      // Sapa Inca wants to be the only leader settling near Mountains.
+      return result(theirHillCities === 0, theirHillCities > 0);
     }
     case 'korea': return actor.leaderVariantId === 'sejong'
       ? result(theirYield().science < ourYield().science && theirYield().culture < ourYield().culture,
@@ -430,6 +476,9 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
       : result(theirYield().goldIncome >= ourYield().goldIncome, theirYield().goldIncome < ourYield().goldIncome * 0.65);
     case 'sweden': return result(target.greatWorks < actor.greatWorks, target.greatWorks > actor.greatWorks);
     case 'ottomans': {
+      if (actor.leaderVariantId === 'suleimanMagnificent') {
+        return result(target.age === 'golden', target.age === 'dark');
+      }
       const avgLoyalty = theirs.length ? theirs.reduce((sum, city) => sum + (city.loyalty ?? 100), 0) / theirs.length : 100;
       return result(avgLoyalty >= 80, avgLoyalty < 55);
     }
@@ -459,9 +508,17 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
     case 'maya': {
       const capital = ours.find((city) => city.isCapital);
       if (!capital) return 0;
-      const proximity = (cities: typeof ours) => cities.length ? cities.reduce((sum, city) =>
-        sum + hexDistance(capital.q, capital.r, city.q, city.r), 0) / cities.length : 0;
-      return result(proximity(theirs) >= 8, proximity(theirs) < 5);
+      const foundedTargetCities = theirs.filter((city) => city.originalOwner === target.id);
+      if (!foundedTargetCities.length) return 0;
+      const averageCapitalDistance = foundedTargetCities.reduce((sum, city) =>
+        sum + hexDistance(capital.q, capital.r, city.q, city.r), 0) / foundedTargetCities.length;
+      // A rival settlement beside any current Mayan city is encroachment even
+      // when it is far from Lady Six Sky's capital; a captured city does not
+      // count as a settlement founded by that rival.
+      const encroachesOnMaya = foundedTargetCities.some((targetCity) => ours.some((mayanCity) =>
+        hexDistance(targetCity.q, targetCity.r, mayanCity.q, mayanCity.r) < 5));
+      return result(!encroachesOnMaya && averageCapitalDistance >= 8,
+        encroachesOnMaya || averageCapitalDistance < 5);
     }
     case 'granColombia': {
       const promoted = (units: Unit[]) => units.filter((unit) => unit.promotions.length > 0).length / Math.max(1, units.length);
@@ -478,6 +535,15 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
         return capturedFrom !== undefined && capturedFrom !== target.id && !!target.diplomacy[capturedFrom]?.war;
       });
       return result(hasLiberatedCity, occupiesEnemyCityAtWar);
+    }
+    case 'canada': {
+      // The project currently models Sweden's Nobel scored competitions but
+      // not the wider Emergency/competition system. Use active Nobel score as
+      // a narrow participation signal and leave the agenda neutral otherwise.
+      const competition = state.activeNobelCompetition;
+      if (!competition) return 0;
+      const targetParticipates = (competition.scores[target.id] ?? 0) > 0;
+      return result(targetParticipates, !targetParticipates);
     }
     default: return 0;
   }

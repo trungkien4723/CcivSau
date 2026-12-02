@@ -15,7 +15,7 @@ import { syncSuzerainWars } from './diplomacy';
 import { envoyAssignmentMultiplier, hasGovernorPromotion } from './governors';
 import { hasActiveAlliance, allianceAgreement } from './alliances';
 import { normalAgeDedicationApplies } from './dedications';
-import { canPlacePalaceRelic, transferGreatWorksWithCity } from './greatWorks';
+import { transferGreatWorksWithCity } from './greatWorks';
 import { founderBeliefReligions } from './beliefAccess';
 import { gameSpeedCostMultiplier } from './speed';
 import { gameHasExpansion } from './ruleset';
@@ -25,32 +25,95 @@ const CITY_RELIC_SLOTS: Readonly<Record<string, number>> = {
   stBasilsCathedral: 3,
 };
 
-function cityRelicSlotCapacity(state: GameState, city: City, ownerId: number): number {
-  let capacity = city.isCapital ? 1 : 0;
+function cityRelicSlotSources(state: GameState, city: City, ownerId: number): string[] {
+  const slots: string[] = [];
+  if (city.isCapital) slots.push('building:palace:0');
   const buildings = cityBuildings(state, city);
-  if (buildings.includes('temple') || buildings.includes('prasat') || buildings.includes('staveChurch')) capacity += 1;
+  const relicBuilding = ['temple', 'prasat', 'staveChurch'].find((id) => buildings.includes(id));
+  if (relicBuilding) slots.push(`building:${relicBuilding}:0`);
   for (const tile of state.tiles) {
     if (tile.owner !== ownerId || tile.cityId !== city.id || !tile.wonder) continue;
-    capacity += CITY_RELIC_SLOTS[tile.wonder] ?? 0;
+    for (let index = 0; index < (CITY_RELIC_SLOTS[tile.wonder] ?? 0); index++) {
+      slots.push(`wonder:${tile.wonder}:${index}`);
+    }
   }
-  return capacity;
+  return slots;
+}
+
+function syncCityRelicSlots(state: GameState, city: City, ownerId: number): string[] {
+  const availableSlots = cityRelicSlotSources(state, city, ownerId);
+  const stored = Math.max(0, city.relicsStored ?? 0);
+  const slots = new Set(availableSlots);
+  const occupied = (city.relicSlotSources ?? []).filter((source, index, all) =>
+    slots.has(source) && all.indexOf(source) === index &&
+    !(state.greatWorks ?? []).some((work) => work.cityId === city.id && work.slotSource === source));
+  // Older saves only stored an empire/city count. Migrate it into currently
+  // available physical slots, preserving the old Palace marker where possible.
+  if (!city.relicSlotSources && (city.relicsInPalaceSlot ?? 0) > 0 && availableSlots.includes('building:palace:0') &&
+      !(state.greatWorks ?? []).some((work) => work.cityId === city.id && work.slotSource === 'building:palace:0')) {
+    occupied.unshift('building:palace:0');
+  }
+  for (const source of availableSlots) {
+    if (occupied.length >= stored) break;
+    if (occupied.includes(source) || (state.greatWorks ?? []).some((work) => work.cityId === city.id && work.slotSource === source)) continue;
+    occupied.push(source);
+  }
+  city.relicSlotSources = occupied.slice(0, stored);
+  city.relicsInPalaceSlot = city.relicSlotSources.includes('building:palace:0') ? 1 : 0;
+  return city.relicSlotSources;
+}
+
+function storeOneRelicInCity(state: GameState, city: City, ownerId: number): boolean {
+  const current = syncCityRelicSlots(state, city, ownerId);
+  const occupied = new Set(current);
+  const source = cityRelicSlotSources(state, city, ownerId).find((slot) => !occupied.has(slot) &&
+    !(state.greatWorks ?? []).some((work) => work.cityId === city.id && work.slotSource === slot));
+  if (!source) return false;
+  city.relicsStored = (city.relicsStored ?? 0) + 1;
+  city.relicSlotSources = [...current, source];
+  city.relicsInPalaceSlot = city.relicSlotSources.includes('building:palace:0') ? 1 : 0;
+  return true;
+}
+
+function hasFreeRelicSlot(state: GameState, city: City, ownerId: number): boolean {
+  const occupied = new Set(syncCityRelicSlots(state, city, ownerId));
+  return cityRelicSlotSources(state, city, ownerId).some((slot) => !occupied.has(slot) &&
+    !(state.greatWorks ?? []).some((work) => work.cityId === city.id && work.slotSource === slot));
+}
+
+/** Number of Swedish Relics whose physical building/Wonder is automatically themed. */
+export function swedishThemedRelicCount(state: GameState, civ: Civ, city: City): number {
+  if (civ.civ !== 'sweden' || city.owner !== civ.id) return 0;
+  const sources = syncCityRelicSlots(state, city, civ.id);
+  const slotsByGroup = new Map<string, string[]>();
+  for (const source of cityRelicSlotSources(state, city, civ.id)) {
+    const group = source.split(':').slice(0, 2).join(':');
+    const slots = slotsByGroup.get(group) ?? [];
+    slots.push(source);
+    slotsByGroup.set(group, slots);
+  }
+  let themed = 0;
+  for (const [group, slots] of slotsByGroup) {
+    const [kind] = group.split(':');
+    if (slots.length < (kind === 'wonder' ? 2 : 3)) continue;
+    const relicsInGroup = sources.filter((source) => source.startsWith(`${group}:`)).length +
+      (state.greatWorks ?? []).filter((work) => work.ownerId === civ.id && work.cityId === city.id &&
+        work.type === 'relic' && work.slotSource?.startsWith(`${group}:`)).length;
+    if (relicsInGroup >= slots.length) themed += relicsInGroup;
+  }
+  return themed;
 }
 
 /** Relics may be housed in the Palace's general slot or a dedicated Wonder slot. */
 export function canStoreRelic(state: GameState, civ: Civ): boolean {
-  return state.cities.some((city) => {
-    if (city.owner !== civ.id) return false;
-    return (city.relicsStored ?? 0) < cityRelicSlotCapacity(state, city, civ.id);
-  });
+  return state.cities.some((city) => city.owner === civ.id && hasFreeRelicSlot(state, city, civ.id));
 }
 
 /** Place a new Relic in the first available owned city slot and update the empire total. */
 export function addRelic(state: GameState, civ: Civ, notify = true): boolean {
   const cities = state.cities.filter((city) => city.owner === civ.id);
   for (const city of cities) {
-    if ((city.relicsStored ?? 0) >= cityRelicSlotCapacity(state, city, civ.id)) continue;
-    city.relicsStored = (city.relicsStored ?? 0) + 1;
-    if (canPlacePalaceRelic(state, city)) city.relicsInPalaceSlot = 1;
+    if (!storeOneRelicInCity(state, city, civ.id)) continue;
     civ.relics += 1;
     if (notify) {
       state.notifications.push({
@@ -70,15 +133,17 @@ export function housedRelicCount(state: GameState, civ: Civ): number {
 
 /** Restore legacy empire totals into currently free slots without duplicating the total. */
 export function restoreRelicSlots(state: GameState, civ: Civ): void {
+  for (const city of state.cities.filter((entry) => entry.owner === civ.id)) syncCityRelicSlots(state, city, civ.id);
   let unplaced = Math.max(0, civ.relics - housedRelicCount(state, civ));
   for (const city of state.cities) {
     if (!unplaced || city.owner !== civ.id) continue;
-    const available = Math.max(0, cityRelicSlotCapacity(state, city, civ.id) - (city.relicsStored ?? 0));
-    const placed = Math.min(unplaced, available);
-    city.relicsStored = (city.relicsStored ?? 0) + placed;
-    if (placed && city.isCapital && (city.relicsInPalaceSlot ?? 0) === 0) city.relicsInPalaceSlot = 1;
-    unplaced -= placed;
+    while (unplaced > 0 && storeOneRelicInCity(state, city, civ.id)) unplaced--;
   }
+}
+
+/** Add physical slot provenance to saves that only persisted the city Relic count. */
+export function initializeRelicSlotSources(state: GameState, civ: Civ): void {
+  for (const city of state.cities.filter((entry) => entry.owner === civ.id)) syncCityRelicSlots(state, city, civ.id);
 }
 
 /** Transfer a city's stored Relics, then place them in the new owner's first free slots. */
@@ -91,19 +156,25 @@ export function transferStoredRelicOwnership(
 ): void {
   const count = city.relicsStored ?? 0;
   if (oldOwnerId === newOwnerId) return;
+  // Military capture changes the city's owner and Wonder tile owners before
+  // this helper runs, so preserve the pre-transfer source records without
+  // trying to validate them against the now-new owner's slot set.
+  const oldSources = city.relicSlotSources ?? [];
   const oldOwner = getCiv(state, oldOwnerId);
   const newOwner = getCiv(state, newOwnerId);
   if (newOwner) transferGreatWorksWithCity(state, city, newOwner, oldOwner);
   if (!count) return;
-  const palaceRelicCandidate = preservePalaceRelic && (city.relicsInPalaceSlot ?? 0) > 0 && oldOwner
+  const palaceRelicCandidate = preservePalaceRelic &&
+    (oldSources.includes('building:palace:0') || (city.relicsInPalaceSlot ?? 0) > 0) && oldOwner
     ? state.cities.find((target) => target.owner === oldOwner.id &&
-      (target.relicsStored ?? 0) < cityRelicSlotCapacity(state, target, oldOwner.id))
+      hasFreeRelicSlot(state, target, oldOwner.id))
     : undefined;
   const retainedPalaceRelic = palaceRelicCandidate ? 1 : 0;
   const transferredRelics = count - retainedPalaceRelic;
   if (oldOwner) oldOwner.relics = Math.max(0, oldOwner.relics - count + retainedPalaceRelic);
   if (newOwner) {
     city.relicsStored = 0;
+    city.relicSlotSources = [];
     city.relicsInPalaceSlot = 0;
     newOwner.relics += transferredRelics;
     // A captured city's slot may not be valid for the recipient; preserve its
@@ -111,8 +182,7 @@ export function transferStoredRelicOwnership(
     for (let i = 0; i < transferredRelics; i++) {
       let placed = false;
       for (const target of state.cities) {
-        if (target.owner !== newOwner.id || (target.relicsStored ?? 0) >= cityRelicSlotCapacity(state, target, newOwner.id)) continue;
-        target.relicsStored = (target.relicsStored ?? 0) + 1;
+        if (target.owner !== newOwner.id || !storeOneRelicInCity(state, target, newOwner.id)) continue;
         placed = true;
         break;
       }
@@ -120,8 +190,7 @@ export function transferStoredRelicOwnership(
     }
   }
   if (palaceRelicCandidate && retainedPalaceRelic) {
-    palaceRelicCandidate.relicsStored = (palaceRelicCandidate.relicsStored ?? 0) + 1;
-    if (canPlacePalaceRelic(state, palaceRelicCandidate)) palaceRelicCandidate.relicsInPalaceSlot = 1;
+    storeOneRelicInCity(state, palaceRelicCandidate, oldOwner!.id);
   }
 }
 
@@ -759,11 +828,19 @@ export function religiousTourismForCity(state: GameState, civ: Civ, city: City):
   if (city.owner !== civ.id) return 0;
   const hasStBasilsCathedral = state.tiles.some((tile) => tile.cityId === city.id &&
     tile.owner === civ.id && tile.wonder === 'stBasilsCathedral');
-  const relicTourism = (city.relicsStored ?? 0) * 8 * (cityFollowerBeliefReligions(state, city)
-    .some((religion) => religion.beliefs.includes('reliquaries')) ? 3 : 1);
+  const themedRelics = swedishThemedRelicCount(state, civ, city);
+  const relics = city.relicsStored ?? 0;
+  const reliquariesMultiplier = cityFollowerBeliefReligions(state, city)
+    .some((religion) => religion.beliefs.includes('reliquaries')) ? 3 : 1;
+  // Reliquaries' +200% Tourism and Kristina's +100% theming bonus are
+  // additive Tourism yield bonuses: a themed Reliquary is 4x base (32), not 6x.
+  const relicBaseTourism = relics * 8;
+  const relicTourism = relicBaseTourism * reliquariesMultiplier + themedRelics * 8;
   const holyCityTourism = state.religions.filter((religion) => religion.founder === civ.id && religion.holyCity === city.id).length * 8;
-  // St. Basil's doubles Religious Tourism generated by its host city.
-  return (relicTourism + holyCityTourism) * (hasStBasilsCathedral ? 2 : 1);
+  const baseReligiousTourism = relicBaseTourism + holyCityTourism;
+  // The +100% Wonder bonus adds to existing Religious Tourism percentage
+  // bonuses, rather than multiplying their already-boosted result again.
+  return relicTourism + holyCityTourism + (hasStBasilsCathedral ? baseReligiousTourism : 0);
 }
 
 export function religiousTourism(state: GameState, civ: Civ): number {

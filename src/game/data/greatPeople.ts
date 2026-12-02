@@ -120,6 +120,34 @@ export const GREAT_PEOPLE: GreatPersonDef[] = [
     activationDistrict: 'commercialHub', activationUnitType: 'greatMerchant', activationCharges: 1,
     mods: { tradeRouteTourismPct: 25, tradeRoutes: 1 },
   },
+  {
+    id: 'johnSpilsbury', requiresRuleset: 'riseAndFall', name: 'John Spilsbury', class: 'merchant', era: 'industrial', cost: 360,
+    effect: 'Grants 1 copy of Toys, a unique Luxury resource that provides +4 Amenities.',
+    desc: 'Activate in a Commercial Hub to gain one copy of Toys, a unique Luxury resource that provides +4 Amenities.',
+    activationDistrict: 'commercialHub', activationUnitType: 'greatMerchant', activationCharges: 1,
+    activationEffects: { luxuryResource: { resourceId: 'toys', copies: 1 } },
+  },
+  {
+    id: 'helenaRubinstein', requiresRuleset: 'riseAndFall', name: 'Helena Rubinstein', class: 'merchant', era: 'atomic', cost: 960,
+    effect: 'Grants 2 copies of Cosmetics, a unique Luxury resource that provides +4 Amenities.',
+    desc: 'Activate in a Commercial Hub to gain two copies of Cosmetics, a unique Luxury resource that provides +4 Amenities.',
+    activationDistrict: 'commercialHub', activationUnitType: 'greatMerchant', activationCharges: 1,
+    activationEffects: { luxuryResource: { resourceId: 'cosmetics', copies: 2 } },
+  },
+  {
+    id: 'leviStrauss', requiresRuleset: 'riseAndFall', name: 'Levi Strauss', class: 'merchant', era: 'atomic', cost: 960,
+    effect: 'Grants 2 copies of Jeans, a unique Luxury resource that provides +4 Amenities.',
+    desc: 'Activate in a Commercial Hub to gain two copies of Jeans, a unique Luxury resource that provides +4 Amenities.',
+    activationDistrict: 'commercialHub', activationUnitType: 'greatMerchant', activationCharges: 1,
+    activationEffects: { luxuryResource: { resourceId: 'jeans', copies: 2 } },
+  },
+  {
+    id: 'esteeLauder', requiresRuleset: 'gatheringStorm', name: 'Estée Lauder', class: 'merchant', era: 'information', cost: 1320,
+    effect: 'Grants 2 copies of Perfume, a unique Luxury resource that provides +6 Amenities.',
+    desc: 'Activate in a Commercial Hub to gain two copies of Perfume, a unique Luxury resource that provides +6 Amenities.',
+    activationDistrict: 'commercialHub', activationUnitType: 'greatMerchant', activationCharges: 1,
+    activationEffects: { luxuryResource: { resourceId: 'perfume', copies: 2 } },
+  },
 
   // ---------------------------------------------------------------- Generals
   {
@@ -294,7 +322,7 @@ export const GREAT_PEOPLE: GreatPersonDef[] = [
     militaryAura: { domain: 'sea', range: 2, unitEras: ['medieval', 'renaissance'], combatStrength: 5, movement: 1 },
   },
   {
-    id: 'rajendraChola', name: 'Rajendra Chola', class: 'admiral', era: 'medieval', cost: 160,
+    id: 'rajendraChola', requiresRuleset: 'gatheringStorm', name: 'Rajendra Chola', class: 'admiral', era: 'medieval', cost: 160,
     effect: 'Retire to gain 50 Gold (Standard speed) and grant military units +40% rewards for plundering sea Trade Routes. Medieval and Renaissance naval units within 2 tiles gain +5 Combat Strength and +1 Movement.',
     desc: 'Retire to gain 50 Gold and grant military units +40% rewards for plundering sea Trade Routes. Provides +5 Combat Strength and +1 Movement to Medieval and Renaissance naval units within 2 tiles.',
     activationUnitType: 'greatAdmiral', activationCharges: 1, retireGoldStandardSpeed: 50,
@@ -306,6 +334,14 @@ export const GREAT_PEOPLE: GreatPersonDef[] = [
     effect: 'Retire to instantly create an Ironclad with 1 promotion level. Renaissance and Industrial naval units within 2 tiles gain +5 Combat Strength and +1 Movement.',
     desc: 'Retire to create an Ironclad with one free promotion level. Provides +5 Combat Strength and +1 Movement to Renaissance and Industrial naval units within 2 tiles.',
     activationUnitType: 'greatAdmiral', activationCharges: 1, retireFreeUnit: 'ironclad', retireFreeUnitPromotionLevels: 1,
+    militaryAura: { domain: 'sea', range: 2, unitEras: ['renaissance', 'industrial'], combatStrength: 5, movement: 1 },
+  },
+  {
+    id: 'ferdinandMagellan', requiresRuleset: 'riseAndFall', name: 'Ferdinand Magellan', class: 'admiral', era: 'renaissance', cost: 240,
+    effect: 'Retire on a Luxury Resource to gain 300 Gold (Standard speed) and grant one free copy of that Luxury to your Capital.',
+    desc: 'Retire on a tile with a Luxury Resource. Gain 300 Gold and add one permanent copy of that resource to your civilization.',
+    activationUnitType: 'greatAdmiral', activationCharges: 1,
+    retireGoldStandardSpeed: 300, retireLuxuryResourceFromTile: true,
     militaryAura: { domain: 'sea', range: 2, unitEras: ['renaissance', 'industrial'], combatStrength: 5, movement: 1 },
   },
   {
@@ -323,7 +359,7 @@ export const GREAT_PEOPLE: GreatPersonDef[] = [
     militaryAura: { domain: 'sea', range: 2, unitEras: ['medieval', 'renaissance'], combatStrength: 5, movement: 1 },
   },
   {
-    id: 'himerios', requiresContentPack: 'babylon', name: 'Himerios', class: 'admiral', era: 'medieval', cost: 160,
+    id: 'himerios', requiresRuleset: 'riseAndFall', requiresContentPack: 'babylon', name: 'Himerios', class: 'admiral', era: 'medieval', cost: 160,
     effect: 'Retire to grant 1 promotion level and +25% Combat Experience to a military naval unit. Medieval and Renaissance naval units within 2 tiles gain +5 Combat Strength and +1 Movement.',
     desc: 'Retire to grant one promotion level and +25% Combat Experience to a military naval unit within 2 tiles. Provides +5 Combat Strength and +1 Movement to Medieval and Renaissance naval units within 2 tiles.',
     activationUnitType: 'greatAdmiral', activationCharges: 1, retireUnitPromotion: true, retireUnitPromotionXpBonusPct: 25,
@@ -790,7 +826,7 @@ export const COMANDANTE_GENERALS: GreatPersonDef[] = COMANDANTE_GENERAL_NAMES.ma
           : id === 'gregorMacGregor'
             ? 'Grants a promotion level to a military land unit and Gold equal to 50% of its purchase cost.'
             : id === 'manuelPiar'
-              ? 'Grants +7 Combat Strength to one military unit.'
+              ? 'Grants +7 Combat Strength to one land military unit.'
               : id === 'antonioNarino'
                 ? '+1 Trade Route capacity and a Trader in the nearest friendly city.'
                 : id === 'marianoMontilla'
@@ -799,7 +835,7 @@ export const COMANDANTE_GENERALS: GreatPersonDef[] = COMANDANTE_GENERAL_NAMES.ma
                     ? 'Opposing units within 2 tiles lose 30 HP.'
                     : id === 'antonioJoseDeSucre'
                       ? 'Creates the strongest unit you can build with one free promotion; in Gathering Storm it has no resource maintenance.'
-    : 'Grants +5 Combat Strength to friendly land military units within 2 tiles; unique retirement ability pending.',
+    : 'Grants +5 Combat Strength to friendly land military units within 2 tiles; retirement ability is defined per individual.',
   desc: id === 'rafaelUrdaneta'
     ? 'Retire to restore the Movement and attacks of friendly units within 2 tiles.'
     : id === 'franciscoDePaulaSantander'
@@ -820,7 +856,7 @@ export const COMANDANTE_GENERALS: GreatPersonDef[] = COMANDANTE_GENERAL_NAMES.ma
                     ? 'Retire to deal 30 damage to opposing units within 2 tiles.'
                     : id === 'antonioJoseDeSucre'
                       ? 'Retire to create the strongest currently buildable unit with one free promotion; no resource maintenance in Gathering Storm.'
-    : 'Gran Colombian Comandante General. Its unique retirement ability is still being implemented.',
+    : 'Gran Colombian Comandante General. Retire to activate this individual’s unique ability.',
   activationUnitType: 'greatGeneral', activationCharges: 1,
   ...(id === 'rafaelUrdaneta' ? { retireNearbyUnitActions: true } : {}),
   ...(id === 'joseAntonioPaez' ? { retireNearbyUnitClassCombatStrength: { classes: ['cavalry'], amount: 4 } } : {}),

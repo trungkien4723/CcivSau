@@ -34,7 +34,7 @@ export const DISTRICTS: DistrictDef[] = [
   {
     id: 'observatory', name: 'Observatory', cost: 27, tech: 'writing', costProgression: 'tree', costProgressionParam: 40,
     maintenance: 1, greatPeople: { scientist: 1 }, uniqueTo: 'maya', replaces: 'campus',
-    desc: 'Mayan Campus replacement. +2 Science per adjacent Plantation, Great Barrier Reef, or Pamukkale; +1 per two adjacent Farms or Districts; and +1 per adjacent Government Plaza. Secret Societies Ley Line adjacency is not modeled. Citizens provide +2 Science; domestic Trade Routes to this city provide +1 Food and international Trade Routes to this city provide +1 Science.',
+    desc: 'Mayan Campus replacement. +2 Science per adjacent Plantation, Great Barrier Reef, or Pamukkale; +1 per two adjacent Farms (or +1 per Farm after Feudalism) and +1 per two adjacent Districts; and +1 per adjacent Government Plaza. Secret Societies Ley Line adjacency is not modeled. Citizens provide +2 Science; domestic Trade Routes to this city provide +1 Food and international Trade Routes to this city provide +1 Science.',
   },
   {
     id: 'holySite', costProgression: 'tree', costProgressionParam: 40, name: 'Holy Site', cost: 54, tech: 'astrology',
@@ -99,7 +99,7 @@ export const DISTRICTS: DistrictDef[] = [
   {
     id: 'hansa', name: 'Hansa', cost: 27, tech: 'apprenticeship', costProgression: 'tree', costProgressionParam: 40,
     maintenance: 1, greatPeople: { engineer: 1 }, uniqueTo: 'germany', replaces: 'industrialZone',
-    desc: 'German Industrial Zone replacement. +1 Production per adjacent Resource tile, +2 per Commercial Hub, Aqueduct, Dam, or Canal in Gathering Storm, +1 per Government Plaza and every two adjacent Districts. Secret Societies Ley Line adjacency is not modeled.',
+    desc: 'German Industrial Zone replacement. +1 Production per adjacent Resource tile, +2 per Commercial Hub, Aqueduct, Bath, Dam, or Canal in Gathering Storm, +1 per Government Plaza and every two adjacent Districts. Secret Societies Ley Line adjacency is not modeled.',
   },
   {
     id: 'oppidum', name: 'Oppidum', cost: 27, tech: 'ironWorking', costProgression: 'tree', costProgressionParam: 40,

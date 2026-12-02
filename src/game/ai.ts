@@ -17,14 +17,14 @@ import {
 import { buildingBaseYields, cityBuildings, cityStats, civYields } from './yields';
 import { hasGovernorPromotion } from './governors';
 import {
-  attackTargets, bestAttackTarget, canAttackCity, canAttackDefensibleDistrict, canAttackUnit, canTheologicalCombat, cityBombardTargets, encampmentBombardTargets, oppidumBombardTargets, isRangedUnit,
+  attackTargets, bestAttackOption, canAttackCity, canAttackDefensibleDistrict, canAttackUnit, canTheologicalCombat, cityBombardTargets, encampmentBombardTargets, oppidumBombardTargets, isRangedUnit,
   airPillageTargets, resolveAirPillage, resolveCityBombard, resolveCityCombat, resolveDefensibleDistrictCombat, resolveEncampmentBombard, resolveOppidumBombard, resolveTheologicalCombat, resolveUnitCombat, theologicalCombatPrediction,
 } from './combat';
 import {
   availablePromotions, promotionsForFreeLevel, buildImprovement, buildMilitaryRoute, canBuildMilitaryRoad, canBuildRailroad, canCondemnHeretic, canHarvestFeature, harvestFeature, canParadropTo, canUseRoyalSociety, useRoyalSociety, paradropUnit, condemnHeretic, establishRouteWithUnit, foundCityWithUnit, moveAlongPath, promoteUnit,
   canHealReligiousUnits, canExcavateAntiquitySite, canConvertAdjacentBarbarians, convertAdjacentBarbarians,
   excavateAntiquitySite, healReligiousUnits, spreadReligionWithUnit, unitIsCivilian, validImprovementsForTile,
-  formMovementEscort,
+  formMovementEscort, movementEscortBlocker,
 } from './units';
 import {
   canEnterTile, cityAt, findPath, findPathToAdjacent, getCiv, getTile, isAtWar, isWater, tileDistance,
@@ -149,21 +149,22 @@ function moveToward(state: GameState, unit: Unit, q: number, r: number, maxCost?
 }
 
 function attackIfPossible(state: GameState, unit: Unit): boolean {
-  const target = bestAttackTarget(state, unit);
-  if (!target) return false;
+  const option = bestAttackOption(state, unit);
+  if (!option) return false;
+  const { target, mode } = option;
   if ('pop' in target) {
-    if (!canAttackCity(state, unit, target)) return false;
-    resolveCityCombat(state, unit, target);
+    if (!canAttackCity(state, unit, target, false, mode)) return false;
+    resolveCityCombat(state, unit, target, mode);
     return true;
   }
   if ('district' in target) {
-    if (!canAttackDefensibleDistrict(state, unit, target)) return false;
-    resolveDefensibleDistrictCombat(state, unit, target);
+    if (!canAttackDefensibleDistrict(state, unit, target, false, mode)) return false;
+    resolveDefensibleDistrictCombat(state, unit, target, mode);
     return true;
   }
   if (!('moves' in target)) return false;
-  if (!canAttackUnit(state, unit, target)) return false;
-  resolveUnitCombat(state, unit, target);
+  if (!canAttackUnit(state, unit, target, false, mode)) return false;
+  resolveUnitCombat(state, unit, target, mode);
   return true;
 }
 
@@ -340,6 +341,10 @@ function aiCityProduction(state: GameState, civ: Civ, city: City): void {
       const score = (b: typeof a) => {
         let s = 0;
         if (b.uniqueTo) s += 20;
+        const arabianReligion = civ.civ === 'arabia' && !civ.leaderVariantId && civ.religion !== null
+          ? state.religions.find((religion) => religion.id === civ.religion)
+          : undefined;
+        if (arabianReligion && b.worshipBelief && arabianReligion.beliefs.includes(b.worshipBelief)) s += 60;
         if (['monument', 'granary', 'shrine', 'library', 'market', 'amphitheater', 'temple', 'workshop', 'university', 'bank', 'factory'].includes(b.id)) s += 18;
         for (const v of Object.values(buildingBaseYields(state, b))) s += (v ?? 0) * 2;
         s -= b.cost / 20;
@@ -793,7 +798,10 @@ function aiUnit(state: GameState, civ: Civ, unit: Unit): void {
     const capacity = museumCity ? archaeologicalMuseumCapacity(state, museumCity) : 0;
     const artifacts = museumCity ? (state.greatWorks ?? []).filter((work) => work.ownerId === civ.id && work.cityId === museumCity.id && work.type === 'artifact').length : 0;
     const here = getTile(state, unit.q, unit.r);
-    const site = capacity > artifacts ? state.tiles.filter((tile) => tile.antiquitySite)
+    const site = capacity > artifacts ? state.tiles.filter((tile) => tile.antiquitySite &&
+      (tile.antiquitySite.kind === 'shipwreck'
+        ? gameHasExpansion(state, 'riseAndFall') && civ.civics.includes('culturalHeritage')
+        : civ.civics.includes('naturalHistory')))
       .sort((a, b) => tileDistance(here ?? a, a) - tileDistance(here ?? b, b))
       .find((tile) => !!findPath(state, unit, tile.q, tile.r)) : undefined;
     if (site && moveToward(state, unit, site.q, site.r)) return;
@@ -815,6 +823,7 @@ function aiUnit(state: GameState, civ: Civ, unit: Unit): void {
         const hereTile = getTile(state, unit.q, unit.r);
         const nearbyTarget = state.units.filter((candidate) => candidate.owner === civ.id &&
           UNIT_BY_ID[candidate.type]?.domain === 'land' &&
+          UNIT_BY_ID[candidate.type]?.class !== 'support' &&
           !!(UNIT_BY_ID[candidate.type]?.strength || UNIT_BY_ID[candidate.type]?.rangedStrength || UNIT_BY_ID[candidate.type]?.bombardStrength))
           .sort((a, b) => {
             const tileA = getTile(state, a.q, a.r);
@@ -1168,7 +1177,7 @@ function aiSpendGold(state: GameState, civ: Civ): void {
 
 /** Suleiman's AI recruits and uses Ibrahim when a legal foreign capital exists. */
 function aiOttomanIbrahim(state: GameState, civ: Civ): void {
-  if (civ.civ !== 'ottomans' || civ.leader !== 'Suleiman' || !gameHasExpansion(state, 'gatheringStorm')) return;
+  if (civ.civ !== 'ottomans' || civ.leader !== 'Suleiman' || civ.leaderVariantId || !gameHasExpansion(state, 'gatheringStorm')) return;
   const hasAlliance = (ownerId: number): boolean => {
     const relationship = civ.diplomacy[ownerId];
     return !!relationship?.allianceType || Object.keys(relationship?.alliances ?? {}).length > 0;
@@ -1212,11 +1221,17 @@ export function aiTurn(state: GameState, civ: Civ): void {
     const escorts = state.units.filter((unit) => unit.owner === civ.id &&
       (civ.civ === 'mongolia' ? unit.type === 'keshig' : unit.type === 'jong'));
     for (const escort of escorts) {
-      if (state.units.some((unit) => unit.escortedBy === escort.id)) continue;
-      const passenger = state.units.find((unit) => unit.owner === civ.id && unit.id !== escort.id &&
-        unit.q === escort.q && unit.r === escort.r && unit.escortedBy === undefined &&
-        (unitIsCivilian(unit) || UNIT_BY_ID[unit.type]?.class === 'support'));
-      if (passenger) formMovementEscort(state, escort, passenger);
+      let passenger = state.units.find((unit) => unit.owner === civ.id && unit.id !== escort.id &&
+        unit.q === escort.q && unit.r === escort.r &&
+        (unitIsCivilian(unit) || UNIT_BY_ID[unit.type]?.class === 'support') &&
+        !movementEscortBlocker(state, escort, unit));
+      while (passenger) {
+        formMovementEscort(state, escort, passenger);
+        passenger = state.units.find((unit) => unit.owner === civ.id && unit.id !== escort.id &&
+          unit.q === escort.q && unit.r === escort.r &&
+          (unitIsCivilian(unit) || UNIT_BY_ID[unit.type]?.class === 'support') &&
+          !movementEscortBlocker(state, escort, unit));
+      }
     }
   }
   adoptBestGovernment(state, civ);
