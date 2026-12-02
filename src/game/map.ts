@@ -570,7 +570,12 @@ export function tileMovementCost(
       tile.district?.type === 'royalDockyard' && tile.district.complete && !tile.district.pillaged;
     const royalDockyardTransition = hasActiveRoyalDockyard(from) || hasActiveRoyalDockyard(to);
     if (opts.amphibiousAttack) cost = 1;
-    else if (IndonesianReligiousUnit || PhoenicianSettler) cost = 1;
+    else if (IndonesianReligiousUnit || PhoenicianSettler) {
+      // These abilities remove only the embark/disembark surcharge. Preserve
+      // the normal terrain cost of the land tile when disembarking onto Hills,
+      // Woods, Marsh, etc.
+      if (toWaterDomain) cost = 1;
+    }
     else if (civ?.civ === 'norway') cost = toWaterDomain ? 1 : cost;
     else if (royalDockyardTransition) cost = toWaterDomain ? 1 : cost;
     else if (toWaterDomain) cost = 1; // Embarking spends all remaining MP when the move is applied.
