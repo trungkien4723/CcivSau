@@ -165,8 +165,11 @@ export function tileYields(state: GameState, tile: Tile, civ?: Civ): Yields {
   if (tile.hills) y.production += 1;
   if (civ?.civ === 'korea' && tile.owner === civ.id && !tile.improvementPillaged &&
       (tile.improvement === 'mine' || tile.improvement === 'farm')) {
-    const adjacentSeowons = tileNeighbors(state, tile).filter((neighbor) =>
-      neighbor.district?.type === 'seowon' && !neighbor.district.pillaged).length;
+    const adjacentSeowons = tileNeighbors(state, tile).filter((neighbor) => {
+      if (neighbor.district) return neighbor.district.type === 'seowon' && !neighbor.district.pillaged;
+      return state.cities.some((city) => city.production.some((order) =>
+        order.kind === 'district' && order.id === 'seowon' && order.q === neighbor.q && order.r === neighbor.r));
+    }).length;
     if (tile.improvement === 'mine') y.science += adjacentSeowons;
     else y.food += adjacentSeowons;
   }

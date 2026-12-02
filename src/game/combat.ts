@@ -197,7 +197,9 @@ function awardRoughRiderKillCulture(state: GameState, unit: Unit, defeatedType: 
 function awardGorgoKillCulture(state: GameState, unit: Unit, defeatedType: string): void {
   const civ = getCiv(state, unit.owner);
   if (civ?.civ !== 'greece' || civ.leaderVariantId !== 'gorgo') return;
-  const culture = Math.round((UNIT_BY_ID[defeatedType]?.strength ?? 0) * 0.5 * gameSpeedCostMultiplier(state.gameSpeed));
+  // Thermopylae can award fractional Culture (for example, 7.5 for an
+  // Archer's 15 base Melee Strength); do not round the yield to an integer.
+  const culture = (UNIT_BY_ID[defeatedType]?.strength ?? 0) * 0.5 * gameSpeedCostMultiplier(state.gameSpeed);
   civ.cultureOverflow += culture;
   civ.cultureLifetime += culture;
 }
