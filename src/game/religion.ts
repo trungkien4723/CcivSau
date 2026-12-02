@@ -27,7 +27,10 @@ const CITY_RELIC_SLOTS: Readonly<Record<string, number>> = {
 
 function cityRelicSlotSources(state: GameState, city: City, ownerId: number): string[] {
   const slots: string[] = [];
-  if (city.isCapital) slots.push('building:palace:0');
+  if (city.isCapital) {
+    const palaceSlots = getCiv(state, ownerId)?.civ === 'kongo' ? 5 : 1;
+    for (let index = 0; index < palaceSlots; index++) slots.push(`building:palace:${index}`);
+  }
   const buildings = cityBuildings(state, city);
   const relicBuilding = ['temple', 'prasat', 'staveChurch'].find((id) => buildings.includes(id));
   if (relicBuilding) slots.push(`building:${relicBuilding}:0`);
@@ -59,7 +62,7 @@ function syncCityRelicSlots(state: GameState, city: City, ownerId: number): stri
     occupied.push(source);
   }
   city.relicSlotSources = occupied.slice(0, stored);
-  city.relicsInPalaceSlot = city.relicSlotSources.includes('building:palace:0') ? 1 : 0;
+  city.relicsInPalaceSlot = city.relicSlotSources.filter((source) => source.startsWith('building:palace:')).length;
   return city.relicSlotSources;
 }
 
@@ -71,7 +74,7 @@ function storeOneRelicInCity(state: GameState, city: City, ownerId: number): boo
   if (!source) return false;
   city.relicsStored = (city.relicsStored ?? 0) + 1;
   city.relicSlotSources = [...current, source];
-  city.relicsInPalaceSlot = city.relicSlotSources.includes('building:palace:0') ? 1 : 0;
+  city.relicsInPalaceSlot = city.relicSlotSources.filter((source) => source.startsWith('building:palace:')).length;
   return true;
 }
 
@@ -162,20 +165,33 @@ export function transferStoredRelicOwnership(
   const oldSources = city.relicSlotSources ?? [];
   const oldOwner = getCiv(state, oldOwnerId);
   const newOwner = getCiv(state, newOwnerId);
-  if (newOwner) transferGreatWorksWithCity(state, city, newOwner, oldOwner);
-  if (!count) return;
-  const palaceRelicCandidate = preservePalaceRelic &&
-    (oldSources.includes('building:palace:0') || (city.relicsInPalaceSlot ?? 0) > 0) && oldOwner
-    ? state.cities.find((target) => target.owner === oldOwner.id &&
-      hasFreeRelicSlot(state, target, oldOwner.id))
-    : undefined;
-  const retainedPalaceRelic = palaceRelicCandidate ? 1 : 0;
-  const transferredRelics = count - retainedPalaceRelic;
-  if (oldOwner) oldOwner.relics = Math.max(0, oldOwner.relics - count + retainedPalaceRelic);
+  if (!count) {
+    if (newOwner) transferGreatWorksWithCity(state, city, newOwner, oldOwner);
+    return;
+  }
+  const palaceRelicCount = oldSources.filter((source) => source.startsWith('building:palace:')).length ||
+    Math.min(count, city.relicsInPalaceSlot ?? 0);
+  const palaceRelicTargets: City[] = [];
+  if (preservePalaceRelic && oldOwner) {
+    // The Palace moves to the previous owner's replacement Capital. Kongo's
+    // Palace has five general Great Work slots, each of which can hold a Relic.
+    for (let index = 0; index < palaceRelicCount; index++) {
+      const target = state.cities.find((candidate) => candidate.owner === oldOwner.id &&
+        hasFreeRelicSlot(state, candidate, oldOwner.id));
+      if (!target || !storeOneRelicInCity(state, target, oldOwner.id)) break;
+      palaceRelicTargets.push(target);
+    }
+  }
+  const retainedPalaceRelics = palaceRelicTargets.length;
+  const transferredRelics = count - retainedPalaceRelics;
+  if (oldOwner) oldOwner.relics = Math.max(0, oldOwner.relics - transferredRelics);
   if (newOwner) {
+    // Free the captured city's legacy Relic sources before transferring Great
+    // Work records, so those records can correctly reuse an emptied Palace slot.
     city.relicsStored = 0;
     city.relicSlotSources = [];
     city.relicsInPalaceSlot = 0;
+    transferGreatWorksWithCity(state, city, newOwner, oldOwner);
     newOwner.relics += transferredRelics;
     // A captured city's slot may not be valid for the recipient; preserve its
     // work total and place only what fits in the recipient's available slots.
@@ -188,9 +204,6 @@ export function transferStoredRelicOwnership(
       }
       if (!placed) break;
     }
-  }
-  if (palaceRelicCandidate && retainedPalaceRelic) {
-    storeOneRelicInCity(state, palaceRelicCandidate, oldOwner!.id);
   }
 }
 

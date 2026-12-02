@@ -1304,7 +1304,7 @@ export interface City {
   relicsStored?: number;
   /** Physical slots occupied by scalar Relics, retained for effects such as Kristina's theming. */
   relicSlotSources?: string[];
-  /** Relics using the Palace's one general Great Work slot. */
+  /** Relics using the Palace's general Great Work slots (five for Kongo). */
   relicsInPalaceSlot?: number;
   /** Turn on which the Royal Society Builder action was last used in this city. */
   royalSocietyUsedTurn?: number;

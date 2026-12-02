@@ -7,6 +7,11 @@ import { gameHasExpansion } from './ruleset';
 
 type Slot = { type: GreatWorkSlotType; source: string; q: number; r: number };
 
+function occupiedByRelic(city: City, slotSource: string): boolean {
+  return !!city.relicSlotSources?.includes(slotSource) ||
+    (!city.relicSlotSources && slotSource === 'building:palace:0' && (city.relicsInPalaceSlot ?? 0) > 0);
+}
+
 export function archaeologicalMuseumCapacity(state: GameState, city: City): number {
   const hasMuseum = city.buildings.includes('archaeologicalMuseum') && !city.pillagedBuildings?.includes('archaeologicalMuseum') ||
     state.tiles.some((tile) => tile.cityId === city.id && tile.district?.complete && !tile.district.pillaged &&
@@ -67,7 +72,7 @@ export function greatWorkActivationTargets(state: GameState, unit: Unit): Tile[]
   for (const city of state.cities.filter((entry) => entry.owner === unit.owner)) {
     for (const slot of citySlots(state, city)) {
       if (!compatible(slot.type, type) || state.greatWorks?.some((work) => work.cityId === city.id && work.slotSource === slot.source)) continue;
-      if (slot.source === 'building:palace:0' && (city.relicsInPalaceSlot ?? 0) > 0) continue;
+      if (occupiedByRelic(city, slot.source)) continue;
       const tile = state.tiles.find((entry) => entry.q === slot.q && entry.r === slot.r);
       if (tile && !targets.some((entry) => entry.q === tile.q && entry.r === tile.r)) targets.push(tile);
     }
@@ -87,11 +92,11 @@ export function activateGreatWorkUnit(state: GameState, unit: Unit): { ok: boole
   const city = state.cities.find((entry) => entry.owner === unit.owner &&
     citySlots(state, entry).some((slot) => slot.q === unit.q && slot.r === unit.r && compatible(slot.type, type) &&
       !state.greatWorks?.some((work) => work.cityId === entry.id && work.slotSource === slot.source) &&
-      !(slot.source === 'building:palace:0' && (entry.relicsInPalaceSlot ?? 0) > 0)));
+      !occupiedByRelic(entry, slot.source)));
   if (!city) return { ok: false, reason: 'No compatible Great Work slot is available on this tile.' };
   const slot = citySlots(state, city).find((entry) => entry.q === unit.q && entry.r === unit.r && compatible(entry.type, type) &&
     !state.greatWorks?.some((work) => work.cityId === city.id && work.slotSource === entry.source) &&
-    !(entry.source === 'building:palace:0' && (city.relicsInPalaceSlot ?? 0) > 0));
+    !occupiedByRelic(city, entry.source));
   if (!slot) return { ok: false, reason: 'No compatible Great Work slot is available on this tile.' };
   const civ = state.civs.find((entry) => entry.id === unit.owner);
   const creatorId = unit.greatPersonId;
@@ -124,8 +129,7 @@ function freeSlot(state: GameState, city: City, type: GreatWorkType, ignoreWorkI
   const records = state.greatWorks ?? [];
   return citySlots(state, city).find((slot) => compatible(slot.type, type) &&
     !records.some((work) => work.id !== ignoreWorkId && work.cityId === city.id && work.slotSource === slot.source) &&
-    !(slot.source === 'building:palace:0' && slot.type === 'any' &&
-      (city.relicsInPalaceSlot ?? 0) > 0));
+    !occupiedByRelic(city, slot.source));
 }
 
 export function canMoveGreatWorkToCity(state: GameState, civ: Civ, workId: number, cityId: number): boolean {
@@ -135,9 +139,10 @@ export function canMoveGreatWorkToCity(state: GameState, civ: Civ, workId: numbe
 }
 
 export function canPlacePalaceRelic(state: GameState, city: City): boolean {
-  const source = 'building:palace:0';
-  return !!city.isCapital && (city.relicsInPalaceSlot ?? 0) === 0 &&
-    !(state.greatWorks ?? []).some((work) => work.cityId === city.id && work.slotSource === source);
+  if (!city.isCapital) return false;
+  return citySlots(state, city).some((slot) => slot.source.startsWith('building:palace:') &&
+    !occupiedByRelic(city, slot.source) &&
+    !(state.greatWorks ?? []).some((work) => work.cityId === city.id && work.slotSource === slot.source));
 }
 
 export function moveGreatWorkToCity(state: GameState, civ: Civ, workId: number, cityId: number): boolean {
