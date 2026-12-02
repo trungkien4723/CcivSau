@@ -3837,6 +3837,10 @@ export function bestSettleSpot(state: GameState, civ: Civ, fromQ: number, fromR:
     if (t.river) score += 8;
     if (t.freshWater) score += 6;
     if (t.hills) score += 3;
+    // Dido's Sicilian Wars agenda directs Phoenician settlement toward the
+    // coast; use a first-pass preference when the AI ranks legal city sites.
+    if (civ.civ === 'phoenicia' && tileNeighbors(state, t).some((neighbor) =>
+      neighbor.terrain === 'coast' || neighbor.terrain === 'lake')) score += 8;
     for (const n of tileNeighbors(state, t)) {
       if (n.resource) {
         const r = RESOURCE_BY_ID[n.resource];

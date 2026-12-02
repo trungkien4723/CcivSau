@@ -423,7 +423,7 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
       }).length;
       const theirHillCities = mountainCities(theirs);
       // Sapa Inca wants to be the only leader settling near Mountains.
-      return result(theirHillCities === 0, theirHillCities > 0);
+      return result(theirs.length > 0 && theirHillCities === 0, theirHillCities > 0);
     }
     case 'korea': return actor.leaderVariantId === 'sejong'
       ? result(theirYield().science < ourYield().science && theirYield().culture < ourYield().culture,
@@ -482,7 +482,10 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
       const avgLoyalty = theirs.length ? theirs.reduce((sum, city) => sum + (city.loyalty ?? 100), 0) / theirs.length : 100;
       return result(avgLoyalty >= 80, avgLoyalty < 55);
     }
-    case 'phoenicia': return result(theirCoasts >= theirs.length * 0.8, theirCoasts < theirs.length * 0.4);
+    case 'phoenicia': return result(
+      theirs.length > 0 && theirCoasts < theirs.length * 0.4,
+      theirs.length > 0 && theirCoasts >= theirs.length * 0.8,
+    );
     case 'portugal': return result(exploration(state, target) >= exploration(state, actor), exploration(state, target) < exploration(state, actor) * 0.6);
     case 'scotland': {
       const targetsNeighbors = state.civs.some((other) => {

@@ -1,4 +1,4 @@
-import type { City, Civ, GameState, GreatPersonClass, NewGameOptions, Tile } from './types';
+import type { City, Civ, GameState, GreatPersonClass, NewGameOptions, Terrain, Tile } from './types';
 import { emptyYields, GREAT_PERSON_CLASSES, inferMapSize, tileKey, VICTORY_TYPES } from './types';
 import { CIVS, CIV_BY_ID } from './data/civs';
 import { CITY_STATE_BY_ID, cityStatesForGame, cityStatesForMatch, DIFFICULTY_BY_ID } from './data/cityStates';
@@ -221,16 +221,35 @@ export function createGame(options: NewGameOptions = {}): GameState {
   const height = options.height ?? Math.min(52, 24 + Math.floor(civCount * 1.4) + Math.floor(cityStateCount / 2));
   const humanCivId = options.humanCiv && CIV_BY_ID[options.humanCiv] ? options.humanCiv : 'rome';
   const aiCivIds = rng.shuffle(CIVS.filter((c) => c.id !== humanCivId).map((c) => c.id)).slice(0, civCount - 1);
+  const humanLeaderVariantId = CIV_BY_ID[humanCivId]?.alternateLeaders?.some((leader) => leader.id === options.humanLeaderVariantId)
+    ? options.humanLeaderVariantId : undefined;
+  // Alternate leader selection must happen before map generation so persona-
+  // specific start biases can affect both human and AI starting locations.
+  const usedLeaderVariantIds = new Set(humanLeaderVariantId ? [humanLeaderVariantId] : []);
+  const leaderVariantByCiv = new Map<string, string>();
+  if (humanLeaderVariantId) leaderVariantByCiv.set(humanCivId, humanLeaderVariantId);
+  for (const civId of aiCivIds) {
+    const alternateLeaders = (CIV_BY_ID[civId]?.alternateLeaders ?? [])
+      .filter((leader) => !usedLeaderVariantIds.has(leader.id));
+    const leaderVariantId = alternateLeaders.length && rng.chance(0.5) ? rng.pick(alternateLeaders).id : undefined;
+    if (leaderVariantId) {
+      usedLeaderVariantIds.add(leaderVariantId);
+      leaderVariantByCiv.set(civId, leaderVariantId);
+    }
+  }
   const majorStartBiases = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBias ?? []);
   const majorStartBiasHills = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasHills ?? false);
   const majorStartBiasHillTerrains = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasHillTerrains ?? []);
   const majorStartBiasMountainTier2Terrains = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasMountainTier2Terrains ?? []);
-  const majorStartBiasMountainTier5Terrains = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasMountainTier5Terrains ?? []);
+  const majorStartBiasMountainTier3Terrains = [humanCivId, ...aiCivIds].map((civId) =>
+    civId === 'america' && leaderVariantByCiv.get(civId) === 'teddyBullMoose' ? ['grassland', 'plains'] as Terrain[] : []);
+  const majorStartBiasMountainTier5Terrains = [humanCivId, ...aiCivIds].map((civId) =>
+    civId === 'america' && leaderVariantByCiv.get(civId) === 'teddyBullMoose'
+      ? ['desert', 'tundra'] as Terrain[] : CIV_BY_ID[civId]?.startBiasMountainTier5Terrains ?? []);
   const majorStartBiasTier3Terrains = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasTier3Terrains ?? []);
   const majorStartBiasTier3HillTerrains = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasTier3HillTerrains ?? []);
   const majorStartBiasRivers = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasRivers ?? false);
-  const majorStartBiasMountains = [humanCivId, ...aiCivIds].map((civId, index) =>
-    CIV_BY_ID[civId]?.startBiasMountains ?? (index === 0 && civId === 'america' && options.humanLeaderVariantId === 'teddyBullMoose'));
+  const majorStartBiasMountains = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasMountains ?? false);
   const majorStartBiasResources = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasResources ?? []);
   const majorStartBiasFeatures = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasFeatures ?? []);
   const turnLimit = options.turnLimit ?? gameSpeedTurnLimit(gameSpeed);
@@ -248,6 +267,7 @@ export function createGame(options: NewGameOptions = {}): GameState {
     startBiasHills: majorStartBiasHills,
     startBiasHillTerrains: majorStartBiasHillTerrains,
     startBiasMountainTier2Terrains: majorStartBiasMountainTier2Terrains,
+    startBiasMountainTier3Terrains: majorStartBiasMountainTier3Terrains,
     startBiasMountainTier5Terrains: majorStartBiasMountainTier5Terrains,
     startBiasTier3Terrains: majorStartBiasTier3Terrains,
     startBiasTier3HillTerrains: majorStartBiasTier3HillTerrains,
@@ -303,19 +323,12 @@ export function createGame(options: NewGameOptions = {}): GameState {
   state.climateRemovableFeatureTotal = countClimateFeatures(state);
   state.climateFeaturesCleared = 0;
 
-  const human = makeCiv(0, humanCivId, true, false, undefined,
-    CIV_BY_ID[humanCivId]?.alternateLeaders?.some((leader) => leader.id === options.humanLeaderVariantId)
-      ? options.humanLeaderVariantId : undefined);
+  const human = makeCiv(0, humanCivId, true, false, undefined, leaderVariantByCiv.get(humanCivId));
   state.civs.push(human);
-  const usedLeaderVariantIds = new Set(human.leaderVariantId ? [human.leaderVariantId] : []);
   state.humanCiv = human.id;
 
   for (const civId of aiCivIds) {
-    const alternateLeaders = (CIV_BY_ID[civId]?.alternateLeaders ?? [])
-      .filter((leader) => !usedLeaderVariantIds.has(leader.id));
-    const leaderVariantId = alternateLeaders.length && rng.chance(0.5) ? rng.pick(alternateLeaders).id : undefined;
-    if (leaderVariantId) usedLeaderVariantIds.add(leaderVariantId);
-    state.civs.push(makeCiv(state.civs.length, civId, false, false, undefined, leaderVariantId));
+    state.civs.push(makeCiv(state.civs.length, civId, false, false, undefined, leaderVariantByCiv.get(civId)));
   }
   const matchCityStatePool = cityStatesForMatch(ruleset, enabledContentPacks, new Set([humanCivId, ...aiCivIds]));
   const csIds = rng.shuffle(matchCityStatePool.map((c) => c.id)).slice(0, Math.min(cityStateCount, matchCityStatePool.length));
