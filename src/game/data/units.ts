@@ -785,7 +785,8 @@ export const UNITS: UnitDef[] = [
   {
     id: 'deZevenProvincien', name: 'De Zeven Provinciën', class: 'navalRanged', domain: 'sea', era: 'renaissance', cost: 280, maintenance: 5,
     strength: 50, rangedStrength: 60, range: 2, movement: 4, sight: 2, tech: 'squareRigging', resource: 'niter', resourceCost: 10, uniqueTo: 'netherlands', replaces: 'frigate',
-    districtAttackBonus: 7, desc: 'Dutch Frigate replacement. +7 Combat Strength when attacking defensible Districts.', icon: '🚢',
+    upgradeTargets: ['battleship', 'minasGeraes'], districtAttackBonus: 7,
+    desc: 'Dutch Frigate replacement. +7 Combat Strength when attacking defensible Districts. Upgrades to Battleship or Minas Geraes.', icon: '🚢',
   },
   {
     id: 'highlander', name: 'Highlander', class: 'scout', promotionClass: 'recon', domain: 'land', era: 'industrial', cost: 380, maintenance: 5,
