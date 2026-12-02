@@ -3174,7 +3174,9 @@ export function purchaseCostFaith(state: GameState, city: City, item: Production
     const unit = UNIT_BY_ID[item.id];
     const owner = getCiv(state, city.owner);
     if (unit?.domain === 'sea' && owner?.civ === 'indonesia') {
-      return roundPurchaseCost(productionCost(state, city, item) * 2);
+      const mods = civMods(state, owner);
+      return roundPurchaseCost(productionCost(state, city, item) * 2 *
+        (1 - Math.min(100, mods.faithPurchaseDiscount ?? 0) / 100));
     }
     if (unit?.id === 'archaeologist' && owner?.civ === 'ethiopia') {
       const mods = owner ? civMods(state, owner) : {};
