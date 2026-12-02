@@ -336,7 +336,7 @@ export const CIVS: CivDef[] = [
       abilityDesc: 'Cities on the same continent as the Capital gain +10% to all yields; cities on other continents lose 15%.',
       agenda: 'Decolonization: likes civilizations on continents where she has no cities; dislikes civilizations with a city on her home continent.',
     }],
-    abilityName: 'Nkisi', abilityDesc: '+2 Food, +2 Production, +1 Faith and +4 Gold from each Relic, Artifact and Sculpture Great Work. +50% Great Artist, Great Musician and Great Merchant points. Palace has 5 Great Work slots.',
+    abilityName: 'Nkisi', abilityDesc: '+2 Food, +2 Production, +1 Faith and +4 Gold from each Relic, Heroic Relic, Artifact and Sculpture Great Work. +50% Great Artist, Great Musician and Great Merchant points. Palace has 5 Great Work slots.',
     leaderAbilityName: 'Religious Convert', leaderAbilityDesc: 'Cannot build Holy Sites, recruit Great Prophets, or found a Religion. Gains all Beliefs of the majority Religion in its cities. Completing a Mbanza or Theater Square grants an Apostle of that Religion.',
     uniqueUnit: 'ngaoMbeba', uniqueDistrict: 'mbanza', startBiasFeatures: ['forest', 'rainforest'],
     agenda: 'Enthusiastic Disciple: likes civilizations that bring their Religion to Kongo; dislikes those that founded a Religion but have not brought it to a Kongolese city.',
