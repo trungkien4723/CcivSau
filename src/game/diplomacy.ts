@@ -244,6 +244,12 @@ function joinDefensiveAllianceWars(state: GameState, attackerId: number, defende
         clearAllianceAgreements(defenderView);
         clearAllianceAgreements(attackerView);
         cancelTradeRoutesBetween(state, attackerId, ally.id);
+        // A defensive pact makes this an automatic declaration of war against
+        // the attacker. It must trigger leader abilities that listen for a
+        // declaration received, including John Curtin's Citadel of Civilization.
+        if (ally.civ === 'australia' && ally.leader === 'John Curtin') {
+          ally.flags['australiaProductionBoostTurnsRemaining'] = 10;
+        }
         joined.add(ally.id);
         queued.push(ally.id);
         if (ally.isHuman) state.notifications.push({
