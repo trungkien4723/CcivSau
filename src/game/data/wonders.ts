@@ -64,7 +64,7 @@ export const WONDERS: WonderDef[] = [
   {
     id: 'mausoleumAtHalicarnassus', name: 'Mausoleum at Halicarnassus', era: 'classical', cost: 400, tech: 'engineering',
     district: 'harbor', cityTerrain: 'coast', cityTerrainYields: { science: 1, faith: 1, culture: 1 },
-    desc: '+1 Science, +1 Faith and +1 Culture on all Coast tiles in this city. All Great Engineers gain an additional charge (not yet modeled). Must be built adjacent to a Harbor.',
+    desc: '+1 Science, +1 Faith and +1 Culture on all Coast tiles in this city. All Great Engineers gain an additional charge. Must be built adjacent to a Harbor.',
     quote: 'A vast tomb lies over me in Halicarnassus, of such dimensions, of such exquisite beauty as no other shade can boast.',
   },
   {
