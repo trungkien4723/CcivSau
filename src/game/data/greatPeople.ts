@@ -868,7 +868,7 @@ export const COMANDANTE_GENERALS: GreatPersonDef[] = COMANDANTE_GENERAL_NAMES.ma
   ...(id === 'joseFelixRibas' ? { retireNearbyEnemyUnitDamage: 30 } : {}),
   ...(id === 'antonioJoseDeSucre' ? { retireStrongestAvailableUnit: true } : {}),
   ...(id === 'franciscoDePaulaSantander' ? { retireRandomCivicInBase: true, retireGovernorTitleInExpansions: true } : {}),
-  militaryAura: { range: 2, unitEras: [...ALL_UNIT_ERAS], combatStrength: 5, movement: 1 },
+  militaryAura: { range: 2, unitEras: [...ALL_UNIT_ERAS], combatStrength: 5 },
 }));
 
 export const GREAT_PERSON_BY_ID: Record<string, GreatPersonDef> = Object.fromEntries(
