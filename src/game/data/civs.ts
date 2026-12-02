@@ -444,7 +444,7 @@ export const CIVS: CivDef[] = [
   },
   {
     id: 'netherlands', name: 'Netherlands', adjective: 'Dutch', leader: 'Wilhelmina', leaderTitle: 'Queen', color: '#e98228', color2: '#f5e7c4',
-    abilityName: 'Grote Rivieren', abilityDesc: 'Campuses, Theater Squares, and Industrial Zones gain a Major adjacency bonus from Rivers. Completing a Harbor Culture Bombs adjacent tiles.',
+    abilityName: 'Grote Rivieren', abilityDesc: 'Campuses, Theater Squares, and Industrial Zones gain a Major adjacency bonus from Rivers. Completing a Harbor Culture Bombs adjacent tiles. +50% Production toward Dams and Flood Barriers.',
     leaderAbilityName: 'Radio Oranje', leaderAbilityDesc: 'Domestic Trade Routes to Dutch cities grant +2 Loyalty per turn to their origin city. Trade Routes connecting a Dutch city with a foreign city grant the Netherlands +2 Culture per turn.',
     mods: {}, uniqueUnit: 'deZevenProvincien', uniqueImprovement: 'polder', startBiasRivers: true, startBias: ['coast'], agenda: 'Billionaire: tries to maximize Trade Routes; likes civilizations that trade with the Netherlands and dislikes those that do not.',
     cityNames: ['Amsterdam', 'Rotterdam', 'Utrecht', 'Leiden', 'Delft', 'Groningen', 'Breda', 'Nijmegen', 'Haarlem', 'Maastricht', 'Eindhoven', 'Arnhem'],
