@@ -71,6 +71,8 @@ The Gathering Storm roster contains 50 civilizations. The project exposes all 50
 
 ## Source-to-project gap comments (2026-11-30)
 
+**Upgrade destination parity correction (2026-12-02):** The generic upgrade resolver now exposes the player's own replacement plus all other unique replacements of the same destination class listed by Civilopedia, after each candidate passes its normal unlock and resource checks. This closes a recurring omission where a unit's `replaces` chain exposed only the standard target (for example, a Legion previously offered Man-at-Arms but omitted Samurai, Berserker and Khevsur). Unique units with explicit, nonstandard `upgradeTargets` retain that authoritative list. The existing per-civilization checklists still need a full pass to reconcile each unit's destination list and any leader/ruleset exceptions.
+
 These are comparison findings, not implementation tasks already performed. “Unverified” means the source rule is documented but this pass has not yet traced every runtime/action/turn/save path; it must not be treated as complete. The nation’s full source baseline, including each unique, is in the linked section of `civilization-reference-draft.md`.
 
 ### Confirmed missing or incomplete across the roster

@@ -2282,8 +2282,15 @@ function unitUpgradeTargets(state: GameState, unit: Unit, current: UnitDef): Uni
   const baseTarget = targetId ? UNIT_BY_ID[targetId] : undefined;
   if (!baseTarget) return [];
   const civ = getCiv(state, unit.owner);
-  return [UNITS.find((candidate) => candidate.uniqueTo === civ?.civ && candidate.replaces === baseTarget.id &&
-    !candidate.unavailableToLeaderVariants?.includes(civ?.leaderVariantId ?? '')) ?? baseTarget];
+  const replacements = UNITS.filter((candidate) => candidate.replaces === baseTarget.id &&
+    !candidate.unavailableToLeaderVariants?.includes(civ?.leaderVariantId ?? ''));
+  const civReplacement = replacements.find((candidate) => candidate.uniqueTo === civ?.civ);
+  // Civilopedia lists every unit that replaces this upgrade class (for
+  // example, a Legion can upgrade to Man-at-Arms, Samurai, Berserker or
+  // Khevsur). Keep the player's own replacement first, then expose the other
+  // documented upgrade choices instead of silently dropping foreign uniques.
+  const primary = civReplacement ?? baseTarget;
+  return [primary, ...replacements.filter((candidate) => candidate.id !== primary.id)];
 }
 
 function unitBaseProductionCost(state: GameState, unit: UnitDef): number {
@@ -2314,7 +2321,7 @@ export function unitUpgradeInfo(state: GameState, unit: Unit, targetId?: string)
     goldCostMultiplier,
   ));
   let reason: string | undefined;
-  if (!unitUnlocked(state, civ, target, !!current.upgradeTargets?.includes(target.id))) {
+  if (!unitUnlocked(state, civ, target, !!target.uniqueTo && target.uniqueTo !== civ.civ)) {
     reason = `Requires ${target.tech ? TECH_BY_ID[target.tech]?.name ?? target.tech : CIVIC_BY_ID[target.civic ?? '']?.name ?? target.civic}.`;
   }
   else if (unit.moves <= 0) reason = 'This unit has no movement remaining.';
