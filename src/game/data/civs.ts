@@ -540,7 +540,7 @@ export const CIVS: CivDef[] = [
       abilityDesc: '+15% Science and Culture during a Golden or Heroic Age. Ottoman combat units gain +4 Combat Strength against units of civilizations that, like the Ottomans, are neither in a Golden nor Heroic Age.',
       agenda: 'Golden Age of Suleiman: likes civilizations that earn a Golden Age and dislikes civilizations in a Dark Age.',
     }],
-    mods: { siegeUnitProductionPct: 50 }, uniqueUnit: 'janissary', uniqueBuilding: 'grandBazaar', startBiasResources: ['niter'], agenda: 'Lawgiver: values happiness and Loyalty, especially in cities captured from other civilizations; dislikes civilizations with unhappy, disloyal cities or few captured cities.',
+    mods: { siegeUnitProductionPct: 50 }, uniqueUnit: 'barbaryCorsair', leaderUniqueUnit: 'janissary', uniqueBuilding: 'grandBazaar', startBiasResources: ['niter'], agenda: 'Lawgiver: values happiness and Loyalty, especially in cities captured from other civilizations; dislikes civilizations with unhappy, disloyal cities or few captured cities.',
     cityNames: ['Constantinople', 'Edirne', 'Bursa', 'Izmir', 'Ankara', 'Antalya', 'Konya', 'Trabzon', 'Samsun', 'Diyarbakır', 'Baghdad', 'Damascus'],
   },
   {
