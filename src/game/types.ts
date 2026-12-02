@@ -1135,7 +1135,7 @@ export interface ProjectDef {
   resource?: string;
   resourceCost?: number;
   desc: string;
-  effect: 'science' | 'gold' | 'culture' | 'faith' | 'scienceProject' | 'faithProject' | 'cultureProject' | 'goldProject' | 'productionConversion' | 'spaceSatellite' | 'spaceMoon' | 'spaceMars' | 'spaceExoplanet' | 'spaceLagrange' | 'spaceTerrestrial' | 'repairOuterDefenses' | 'carnival' | 'courtFestival' | 'breadAndCircuses' | 'carbonRecapture' | 'moveCapital' | 'worldGamesTraining';
+  effect: 'science' | 'gold' | 'culture' | 'faith' | 'scienceProject' | 'faithProject' | 'cultureProject' | 'goldProject' | 'productionConversion' | 'spaceSatellite' | 'spaceMoon' | 'spaceMars' | 'spaceExoplanet' | 'spaceLagrange' | 'spaceTerrestrial' | 'repairOuterDefenses' | 'carnival' | 'courtFestival' | 'breadAndCircuses' | 'carbonRecapture' | 'moveCapital' | 'worldGamesTraining' | 'internationalSpaceStationTraining';
   amount?: number;
   repeatable?: boolean;
   space?: boolean;
@@ -1498,7 +1498,7 @@ export interface AllianceAgreement {
 export type AllianceType = 'research' | 'cultural' | 'military' | 'religious' | 'economic';
 
 export type NobelCompetitionType = 'nobelPeacePrize' | 'nobelPrizeInPhysics' | 'nobelPrizeInLiterature';
-export type ScoredCompetitionType = NobelCompetitionType | 'worldGames';
+export type ScoredCompetitionType = NobelCompetitionType | 'worldGames' | 'internationalSpaceStation';
 
 export interface ActiveNobelCompetition {
   type: ScoredCompetitionType;

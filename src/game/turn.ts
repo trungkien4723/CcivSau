@@ -247,7 +247,8 @@ export function endTurn(state: GameState): void {
       const poweredTerrestrialStations = gameHasExpansion(state, 'gatheringStorm') ? state.cities
         .filter((city) => city.owner === civ.id && city.powered)
         .reduce((sum, city) => sum + (city.terrestrialStations ?? 0), 0) : 0;
-      const speed = 1 + civ.spaceship.lagrangeStations + poweredTerrestrialStations;
+      const competitionSpeed = civ.flags.internationalSpaceStationLightYearsPerTurn ?? 0;
+      const speed = 1 + civ.spaceship.lagrangeStations + poweredTerrestrialStations + competitionSpeed;
       civ.spaceship.lightYears = Math.min(target, civ.spaceship.lightYears + speed);
     }
   }

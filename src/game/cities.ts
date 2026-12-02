@@ -777,10 +777,12 @@ export function productionPerTurn(state: GameState, city: City, item: Production
   } else if (item.kind === 'project' && item.id !== 'repairOuterDefenses' &&
       !item.id.startsWith('repairBuilding:') && !item.id.startsWith('repairDistrict:')) {
     const pingalaSpaceBonus = PROJECT_BY_ID[item.id]?.space && hasGovernorPromotion(state, city.id, 'pingala', 'spaceInitiative') ? 30 : 0;
+    const internationalSpaceStationBonus = PROJECT_BY_ID[item.id]?.space
+      ? (civ.flags.internationalSpaceStationProductionPct ?? 0) : 0;
     const integratedSpaceCell = hasActivePolicy(civ, 'integratedSpaceCell') && PROJECT_BY_ID[item.id]?.district === 'spaceport' &&
       cityBuildings(state, city).some((buildingId) => buildingId === 'militaryAcademy' || buildingId === 'seaport') ? 15 : 0;
     const futureTechProjectBonus = gameHasExpansion(state, 'gatheringStorm') ? civ.futureTechCompletions * 5 : 0;
-    p *= 1 + ((mods.projectProductionPct ?? 0) + futureTechProjectBonus + integratedSpaceCell + pingalaSpaceBonus) / 100;
+    p *= 1 + ((mods.projectProductionPct ?? 0) + futureTechProjectBonus + integratedSpaceCell + pingalaSpaceBonus + internationalSpaceStationBonus) / 100;
   }
   p += cityStateProductionBonus(state, civ, city, item.kind);
   return Math.max(0, p);
@@ -1196,6 +1198,10 @@ export function productionBlockerReason(state: GameState, city: City, item: Prod
         state.activeNobelCompetition.participants && !state.activeNobelCompetition.participants.includes(civ.id))) {
       return 'Train Athletes is available only to participants in an active World Games competition.';
     }
+    if (p.effect === 'internationalSpaceStationTraining' && (state.activeNobelCompetition?.type !== 'internationalSpaceStation' ||
+        state.activeNobelCompetition.participants && !state.activeNobelCompetition.participants.includes(civ.id))) {
+      return 'Train Astronauts is available only to participants in an active International Space Station competition.';
+    }
     if (p.id === 'breadAndCircuses') {
       if (!hasDistrict(state, city, 'entertainmentComplex') && !hasDistrict(state, city, 'waterPark')) {
         return 'Requires an Entertainment Complex or Water Park.';
@@ -1594,6 +1600,8 @@ export function availableProjectsForCity(state: GameState, city: City): string[]
       if (!hasDistrict(state, city, 'entertainmentComplex') && !hasDistrict(state, city, 'waterPark')) return false;
     } else if (p.district && !hasDistrict(state, city, p.district)) return false;
     if (p.effect === 'worldGamesTraining' && (state.activeNobelCompetition?.type !== 'worldGames' ||
+        state.activeNobelCompetition.participants && !state.activeNobelCompetition.participants.includes(civ.id))) return false;
+    if (p.effect === 'internationalSpaceStationTraining' && (state.activeNobelCompetition?.type !== 'internationalSpaceStation' ||
         state.activeNobelCompetition.participants && !state.activeNobelCompetition.participants.includes(civ.id))) return false;
     if (p.effect === 'moveCapital' && (civ.leader !== 'Dido' || city.originalOwner !== civ.id || city.isCapital ||
       !state.tiles.some((tile) => tile.cityId === city.id && tile.district?.complete && !tile.district.pillaged && tile.district.type === 'cothon'))) return false;
@@ -2095,6 +2103,14 @@ function applyProject(state: GameState, civ: Civ, city: City, projectId: string,
     if (competition?.type === 'worldGames' &&
         (!competition.participants || competition.participants.includes(civ.id))) {
       competition.scores[civ.id] = (competition.scores[civ.id] ?? 0) + 50;
+    }
+    return;
+  }
+  if (p.effect === 'internationalSpaceStationTraining') {
+    const competition = state.activeNobelCompetition;
+    if (competition?.type === 'internationalSpaceStation' &&
+        (!competition.participants || competition.participants.includes(civ.id))) {
+      competition.scores[civ.id] = (competition.scores[civ.id] ?? 0) + 30;
     }
     return;
   }

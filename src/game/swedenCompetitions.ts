@@ -7,6 +7,7 @@ import { grantRandomTechBoost } from './boosts';
 import { nextGreatPerson } from './greatPeople';
 import { gainDiplomaticFavor } from './diplomaticFavor';
 export { gainDiplomaticFavor } from './diplomaticFavor';
+import { DISTRICT_BY_ID } from './data/districts';
 
 const PHYSICS_CLASSES = new Set<GreatPersonClass>(['scientist', 'engineer', 'merchant']);
 const LITERATURE_CLASSES = new Set<GreatPersonClass>(['writer', 'artist', 'musician']);
@@ -42,7 +43,9 @@ export function startNobelCompetition(state: GameState, type: NobelCompetitionTy
 function startScoredCompetition(state: GameState, type: ScoredCompetitionType, participants?: number[]): boolean {
   const eligible = type === 'worldGames'
     ? eraIndex(state.worldEra) >= eraIndex('atomic')
-    : !!state.civs.some((civ) => civ.alive && civ.civ === 'sweden') && eraIndex(state.worldEra) >= eraIndex('industrial');
+    : type === 'internationalSpaceStation'
+      ? eraIndex(state.worldEra) >= eraIndex('information')
+      : !!state.civs.some((civ) => civ.alive && civ.civ === 'sweden') && eraIndex(state.worldEra) >= eraIndex('industrial');
   if (!gameHasExpansion(state, 'gatheringStorm') || state.activeNobelCompetition || !eligible ||
       participants && participants.length === 0) return false;
   const duration = Math.max(1, Math.round(30 * gameSpeedCostMultiplier(state.gameSpeed)));
@@ -58,6 +61,7 @@ function startScoredCompetition(state: GameState, type: ScoredCompetitionType, p
 
 export function nobelCompetitionName(type: ScoredCompetitionType): string {
   if (type === 'worldGames') return 'World Games';
+  if (type === 'internationalSpaceStation') return 'International Space Station';
   return type === 'nobelPeacePrize' ? 'Nobel Peace Prize'
     : type === 'nobelPrizeInPhysics' ? 'Nobel Prize in Physics' : 'Nobel Prize in Literature';
 }
@@ -115,12 +119,26 @@ function awardCompetitionFavor(state: GameState, civ: Civ, baseAmount: number): 
 function awardWorldGamesTier(state: GameState, civ: Civ, tier: 1 | 2 | 3): void {
   if (tier === 1) {
     civ.diplomaticVictoryPoints += 1;
-    civ.flags.worldGamesTourismTier = Math.max(civ.flags.worldGamesTourismTier ?? 0, 1);
+    civ.flags.worldGamesGoldTourism = 1;
   } else if (tier === 2) {
     awardCompetitionFavor(state, civ, 50);
-    civ.flags.worldGamesTourismTier = Math.max(civ.flags.worldGamesTourismTier ?? 0, 2);
+    civ.flags.worldGamesSilverTourism = 1;
   } else {
-    civ.flags.worldGamesTourismTier = Math.max(civ.flags.worldGamesTourismTier ?? 0, 3);
+    civ.flags.worldGamesBronzeTourism = 1;
+  }
+}
+
+function awardInternationalSpaceStationTier(state: GameState, civ: Civ, tier: 1 | 2 | 3): void {
+  if (tier === 1) {
+    // Gold also receives the Silver reward.
+    civ.flags.internationalSpaceStationLightYearsPerTurn = (civ.flags.internationalSpaceStationLightYearsPerTurn ?? 0) + 3;
+    civ.flags.internationalSpaceStationProductionPct = Math.max(civ.flags.internationalSpaceStationProductionPct ?? 0, 40);
+    awardCompetitionFavor(state, civ, 50);
+  } else if (tier === 2) {
+    civ.flags.internationalSpaceStationProductionPct = Math.max(civ.flags.internationalSpaceStationProductionPct ?? 0, 40);
+    awardCompetitionFavor(state, civ, 50);
+  } else {
+    civ.flags.internationalSpaceStationProductionPct = Math.max(civ.flags.internationalSpaceStationProductionPct ?? 0, 20);
   }
 }
 
@@ -132,6 +150,20 @@ function scoreWorldGamesInfrastructure(state: GameState): void {
     const facilities = Number(hasConstructedBuilding(state, civ.id, 'stadium')) +
       Number(hasConstructedBuilding(state, civ.id, 'aquaticsCenter'));
     addCompetitionScore(state, civ, facilities, 'worldGames');
+  }
+}
+
+function scoreInternationalSpaceStationInfrastructure(state: GameState): void {
+  const contest = state.activeNobelCompetition;
+  if (!contest || contest.type !== 'internationalSpaceStation') return;
+  for (const civ of state.civs) {
+    if (!civ.alive || civ.isCityState || !isCompetitionParticipant(state, civ.id)) continue;
+    const points = state.tiles.reduce((sum, tile) => {
+      if (tile.owner !== civ.id || !tile.district?.complete) return sum;
+      const type = DISTRICT_BY_ID[tile.district.type]?.replaces ?? tile.district.type;
+      return sum + (type === 'spaceport' ? 5 : type === 'campus' ? 1 : 0);
+    }, 0);
+    addCompetitionScore(state, civ, points, 'internationalSpaceStation');
   }
 }
 
@@ -156,7 +188,11 @@ function settleNobelCompetition(state: GameState): void {
         : index <= silverCutoff ? 2
           : index <= bronzeCutoff ? 3 : undefined;
       if (!tier) continue;
-      if (contest.type === 'worldGames') awardWorldGamesTier(state, civ, tier);
+      if (contest.type === 'worldGames') {
+        awardWorldGamesTier(state, civ, tier);
+        if (tier === 1) awardWorldGamesTier(state, civ, 2);
+      }
+      else if (contest.type === 'internationalSpaceStation') awardInternationalSpaceStationTier(state, civ, tier);
       else {
         awardNobelTier(state, civ, contest.type, tier);
         // The Gold winner also receives Silver. Two-civ contests have the
@@ -234,7 +270,9 @@ function startableNobelCompetition(state: GameState, type: ScoredCompetitionType
   return gameHasExpansion(state, 'gatheringStorm') && !state.activeNobelCompetition &&
     !state.worldCongressNobelProposal && (type === 'worldGames'
       ? eraIndex(state.worldEra) >= eraIndex('atomic')
-      : state.civs.some((civ) => civ.alive && civ.civ === 'sweden') && eraIndex(state.worldEra) >= eraIndex('industrial'));
+      : type === 'internationalSpaceStation'
+        ? eraIndex(state.worldEra) >= eraIndex('information')
+        : state.civs.some((civ) => civ.alive && civ.civ === 'sweden') && eraIndex(state.worldEra) >= eraIndex('industrial'));
 }
 
 /** Schedule modeled Scored Competition proposals at regular Congress sessions. */
@@ -246,9 +284,10 @@ export function processNobelCongressSchedule(state: GameState): void {
     return;
   }
   const hasSweden = state.civs.some((civ) => civ.alive && civ.civ === 'sweden');
-  if (!hasSweden && state.activeNobelCompetition && state.activeNobelCompetition.type !== 'worldGames') delete state.activeNobelCompetition;
-  if (!hasSweden && state.worldCongressNobelProposal && state.worldCongressNobelProposal.type !== 'worldGames') delete state.worldCongressNobelProposal;
+  if (!hasSweden && state.activeNobelCompetition && !['worldGames', 'internationalSpaceStation'].includes(state.activeNobelCompetition.type)) delete state.activeNobelCompetition;
+  if (!hasSweden && state.worldCongressNobelProposal && !['worldGames', 'internationalSpaceStation'].includes(state.worldCongressNobelProposal.type)) delete state.worldCongressNobelProposal;
   scoreWorldGamesInfrastructure(state);
+  scoreInternationalSpaceStationInfrastructure(state);
   settleNobelCompetition(state);
   if (eraIndex(state.worldEra) < eraIndex('medieval')) return;
   if (state.worldCongressNextSessionTurn === undefined) state.worldCongressNextSessionTurn = state.turn;
@@ -261,6 +300,7 @@ export function processNobelCongressSchedule(state: GameState): void {
     candidates.push('nobelPeacePrize', 'nobelPrizeInPhysics', 'nobelPrizeInLiterature');
   }
   if (eraIndex(state.worldEra) >= eraIndex('atomic')) candidates.push('worldGames');
+  if (eraIndex(state.worldEra) >= eraIndex('information')) candidates.push('internationalSpaceStation');
   if (!candidates.length) return;
   const rng = new RNG(state.rngState);
   const type = rng.pick(candidates);

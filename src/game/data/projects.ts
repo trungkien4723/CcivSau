@@ -67,6 +67,11 @@ export const PROJECTS: ProjectDef[] = [
     desc: 'World Games competition project. Completing it grants 50 competition points.',
   },
   {
+    id: 'trainAstronauts', requiresRuleset: 'gatheringStorm', name: 'Train Astronauts', cost: 200,
+    district: 'spaceport', effect: 'internationalSpaceStationTraining', repeatable: true,
+    desc: 'International Space Station competition project. Completing it grants 30 competition points.',
+  },
+  {
     id: 'encampmentTraining', name: 'Encampment Training', cost: 25, costProgression: 'game', costProgressionParam: 1000, tech: 'bronzeWorking', district: 'encampment',
     effect: 'goldProject', repeatable: true, activeProductionYield: 'gold', completionGreatPersonClass: 'general', greatPersonPointRate: 0.22,
     desc: 'While active, converts 15% of this city’s Production to Gold. Grants Great General points on completion.',

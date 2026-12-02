@@ -1832,12 +1832,15 @@ export function cityStats(state: GameState, city: City): CityStats {
       y.food += districtAdjacency.faith;
     }
     const normalizedDistrict = DISTRICT_BY_ID[t.district.type]?.replaces ?? t.district.type;
-    const worldGamesTourismTier = civ?.flags.worldGamesTourismTier ?? 0;
-    if (worldGamesTourismTier === 1 && normalizedDistrict === 'campus') tourism += 2;
-    if (worldGamesTourismTier >= 2) {
+    const legacyWorldGamesTier = civ?.flags.worldGamesTourismTier ?? 0;
+    const worldGamesGoldTourism = !!civ?.flags.worldGamesGoldTourism || legacyWorldGamesTier === 1;
+    const worldGamesSilverTourism = !!civ?.flags.worldGamesSilverTourism || legacyWorldGamesTier === 2;
+    const worldGamesBronzeTourism = !!civ?.flags.worldGamesBronzeTourism || legacyWorldGamesTier >= 3;
+    if (worldGamesGoldTourism && normalizedDistrict === 'campus') tourism += 2;
+    if (worldGamesSilverTourism || worldGamesBronzeTourism) {
       const hasStadium = t.district.buildings.includes('stadium') && !t.district.pillagedBuildings?.includes('stadium');
       const hasAquaticsCenter = t.district.buildings.includes('aquaticsCenter') && !t.district.pillagedBuildings?.includes('aquaticsCenter');
-      const tourismPerFacility = worldGamesTourismTier === 2 ? 2 : 1;
+      const tourismPerFacility = Number(worldGamesSilverTourism) * 2 + Number(worldGamesBronzeTourism);
       if (hasStadium) tourism += tourismPerFacility;
       if (hasAquaticsCenter) tourism += tourismPerFacility;
     }
