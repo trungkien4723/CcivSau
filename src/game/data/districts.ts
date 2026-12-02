@@ -71,7 +71,7 @@ export const DISTRICTS: DistrictDef[] = [
     id: 'royalDockyard', name: 'Royal Navy Dockyard', cost: 27, tech: 'celestialNavigation',
     costProgression: 'tree', costProgressionParam: 40, housing: 1, coast: true,
     greatPeople: { admiral: 2 }, uniqueTo: 'england', replaces: 'harbor',
-    unitMovementBonus: { navalMelee: 1, navalRanged: 1, navalRaider: 1 },
+    unitMovementBonus: { navalMelee: 1, navalRanged: 1, navalRaider: 1, carrier: 1 },
     desc: 'English Harbor replacement. Removes embark/disembark penalties on its tile and gives +1 Movement to Naval units trained in its city; grants +2 Gold on a foreign continent. Keeps Harbor adjacency: +2 Gold from the City Center, +1 per adjacent sea resource and every two adjacent Districts, and +1 from a Government Plaza.',
   },
   {
