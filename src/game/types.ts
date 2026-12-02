@@ -1135,7 +1135,7 @@ export interface ProjectDef {
   resource?: string;
   resourceCost?: number;
   desc: string;
-  effect: 'science' | 'gold' | 'culture' | 'faith' | 'scienceProject' | 'faithProject' | 'cultureProject' | 'goldProject' | 'productionConversion' | 'spaceSatellite' | 'spaceMoon' | 'spaceMars' | 'spaceExoplanet' | 'spaceLagrange' | 'spaceTerrestrial' | 'repairOuterDefenses' | 'carnival' | 'courtFestival' | 'breadAndCircuses' | 'carbonRecapture' | 'moveCapital';
+  effect: 'science' | 'gold' | 'culture' | 'faith' | 'scienceProject' | 'faithProject' | 'cultureProject' | 'goldProject' | 'productionConversion' | 'spaceSatellite' | 'spaceMoon' | 'spaceMars' | 'spaceExoplanet' | 'spaceLagrange' | 'spaceTerrestrial' | 'repairOuterDefenses' | 'carnival' | 'courtFestival' | 'breadAndCircuses' | 'carbonRecapture' | 'moveCapital' | 'worldGamesTraining';
   amount?: number;
   repeatable?: boolean;
   space?: boolean;
@@ -1498,17 +1498,20 @@ export interface AllianceAgreement {
 export type AllianceType = 'research' | 'cultural' | 'military' | 'religious' | 'economic';
 
 export type NobelCompetitionType = 'nobelPeacePrize' | 'nobelPrizeInPhysics' | 'nobelPrizeInLiterature';
+export type ScoredCompetitionType = NobelCompetitionType | 'worldGames';
 
 export interface ActiveNobelCompetition {
-  type: NobelCompetitionType;
+  type: ScoredCompetitionType;
   startedTurn: number;
   endsTurn: number;
   /** Competition points earned while active, keyed by civilization id. */
   scores: Record<number, number>;
+  /** Civilizations that voted in favor and are eligible to compete. */
+  participants?: number[];
 }
 
 export interface WorldCongressNobelProposal {
-  type: NobelCompetitionType;
+  type: ScoredCompetitionType;
   votes: Record<number, { approve: boolean; favor: number }>;
 }
 
@@ -1788,11 +1791,11 @@ export interface GameState {
   victoryTypes: SelectableVictoryType[];
   /** Persisted shared offer for each Great Person class. */
   greatPeopleOffers?: Partial<Record<GreatPersonClass, string>>;
-  /** Active Swedish Nobel Prize Scored Competition, once World Congress support is enabled. */
+  /** Active modeled Scored Competition; legacy property name is retained for existing saves. */
   activeNobelCompetition?: ActiveNobelCompetition;
   /** Turn of the next scheduled World Congress session (Gathering Storm). */
   worldCongressNextSessionTurn?: number;
-  /** Swedish Nobel competition awaiting the Congress vote. */
+  /** Modeled Scored Competition awaiting the Congress vote; legacy property name is retained for existing saves. */
   worldCongressNobelProposal?: WorldCongressNobelProposal;
   defeated: boolean;
   defeatReason?: 'elimination' | 'time';

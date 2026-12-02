@@ -62,6 +62,11 @@ export const PROJECTS: ProjectDef[] = [
     desc: 'While active, each Citizen adds +0.5 Loyalty pressure to this city and nearby cities. Completing it grants +20 Loyalty.',
   },
   {
+    id: 'trainAthletes', requiresRuleset: 'gatheringStorm', name: 'Train Athletes', cost: 25, costProgression: 'game', costProgressionParam: 1000,
+    effect: 'worldGamesTraining', repeatable: true,
+    desc: 'World Games competition project. Completing it grants 50 competition points.',
+  },
+  {
     id: 'encampmentTraining', name: 'Encampment Training', cost: 25, costProgression: 'game', costProgressionParam: 1000, tech: 'bronzeWorking', district: 'encampment',
     effect: 'goldProject', repeatable: true, activeProductionYield: 'gold', completionGreatPersonClass: 'general', greatPersonPointRate: 0.22,
     desc: 'While active, converts 15% of this city’s Production to Gold. Grants Great General points on completion.',

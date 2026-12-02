@@ -1192,6 +1192,10 @@ export function productionBlockerReason(state: GameState, city: City, item: Prod
     if (!rulesetIncludes(state, p.requiresRuleset)) return `Requires the ${rulesetLabel(p.requiresRuleset!)} ruleset.`;
     if (p.uniqueTo && p.uniqueTo !== civ.civ) return 'This project is unique to another civilization.';
     if (p.uniqueToLeaderVariantId && p.uniqueToLeaderVariantId !== civ.leaderVariantId) return 'This project requires its unique leader profile.';
+    if (p.effect === 'worldGamesTraining' && (state.activeNobelCompetition?.type !== 'worldGames' ||
+        state.activeNobelCompetition.participants && !state.activeNobelCompetition.participants.includes(civ.id))) {
+      return 'Train Athletes is available only to participants in an active World Games competition.';
+    }
     if (p.id === 'breadAndCircuses') {
       if (!hasDistrict(state, city, 'entertainmentComplex') && !hasDistrict(state, city, 'waterPark')) {
         return 'Requires an Entertainment Complex or Water Park.';
@@ -1589,6 +1593,8 @@ export function availableProjectsForCity(state: GameState, city: City): string[]
     if (p.id === 'breadAndCircuses') {
       if (!hasDistrict(state, city, 'entertainmentComplex') && !hasDistrict(state, city, 'waterPark')) return false;
     } else if (p.district && !hasDistrict(state, city, p.district)) return false;
+    if (p.effect === 'worldGamesTraining' && (state.activeNobelCompetition?.type !== 'worldGames' ||
+        state.activeNobelCompetition.participants && !state.activeNobelCompetition.participants.includes(civ.id))) return false;
     if (p.effect === 'moveCapital' && (civ.leader !== 'Dido' || city.originalOwner !== civ.id || city.isCapital ||
       !state.tiles.some((tile) => tile.cityId === city.id && tile.district?.complete && !tile.district.pillaged && tile.district.type === 'cothon'))) return false;
     if (p.id === 'carnival' && !hasDistrict(state, city, 'streetCarnival') && !hasDistrict(state, city, 'copacabana')) return false;
@@ -2084,6 +2090,14 @@ function applyProject(state: GameState, civ: Civ, city: City, projectId: string,
   const p = PROJECT_BY_ID[projectId];
   if (!p) return;
   if (p.effect === 'productionConversion') return;
+  if (p.effect === 'worldGamesTraining') {
+    const competition = state.activeNobelCompetition;
+    if (competition?.type === 'worldGames' &&
+        (!competition.participants || competition.participants.includes(civ.id))) {
+      competition.scores[civ.id] = (competition.scores[civ.id] ?? 0) + 50;
+    }
+    return;
+  }
   if (p.effect === 'moveCapital') {
     if (civ.civ !== 'phoenicia' || civ.leader !== 'Dido' || city.originalOwner !== civ.id || city.isCapital) return;
     for (const oldCapital of state.cities.filter((candidate) => candidate.owner === civ.id && candidate.isCapital)) {

@@ -541,12 +541,11 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
       return result(hasLiberatedCity, occupiesEnemyCityAtWar);
     }
     case 'canada': {
-      // The project currently models Sweden's Nobel scored competitions but
-      // not the wider Emergency/competition system. Use active Nobel score as
-      // a narrow participation signal and leave the agenda neutral otherwise.
+      // Use recorded approval for an active modeled Scored Competition as a
+      // participation signal; Emergency behavior remains outside this model.
       const competition = state.activeNobelCompetition;
       if (!competition) return 0;
-      const targetParticipates = (competition.scores[target.id] ?? 0) > 0;
+      const targetParticipates = competition.participants?.includes(target.id) ?? (competition.scores[target.id] ?? 0) > 0;
       return result(targetParticipates, !targetParticipates);
     }
     default: return 0;
