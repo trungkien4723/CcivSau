@@ -2423,7 +2423,7 @@ export function completeProductionItem(state: GameState, city: City, item: Produ
     }
     addBuilding(state, city, item.id);
     if (civ.civ === 'egypt' && civ.leaderVariantId === 'ramsesII') {
-      const culture = Math.round(productionCost(state, city, item) * 0.15);
+      const culture = productionCost(state, city, item) * 0.15;
       civ.cultureOverflow += culture;
       civ.cultureLifetime += culture;
     }
@@ -2668,7 +2668,7 @@ export function completeProductionItem(state: GameState, city: City, item: Produ
     }
     tile.wonder = w.id;
     if (civ.civ === 'egypt' && civ.leaderVariantId === 'ramsesII') {
-      const culture = Math.round(productionCost(state, city, item) * 0.30);
+      const culture = productionCost(state, city, item) * 0.30;
       civ.cultureOverflow += culture;
       civ.cultureLifetime += culture;
     }

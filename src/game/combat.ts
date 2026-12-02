@@ -207,14 +207,18 @@ function awardGorgoKillCulture(state: GameState, unit: Unit, defeatedType: strin
 function awardGeorgiaKillFaith(state: GameState, unit: Unit, defeatedType: string): void {
   const civ = getCiv(state, unit.owner);
   if (civ?.civ !== 'georgia') return;
-  civ.faith += Math.round((UNIT_BY_ID[defeatedType]?.strength ?? 0) * 0.5 * gameSpeedCostMultiplier(state.gameSpeed));
+  // Tamar's combat-victory Faith is exactly half the defeated unit's base
+  // Combat Strength, including fractional values such as 7.5 for an Archer.
+  civ.faith += (UNIT_BY_ID[defeatedType]?.strength ?? 0) * 0.5 * gameSpeedCostMultiplier(state.gameSpeed);
 }
 
 function awardVarangianLeviedKillYields(state: GameState, unit: Unit, defeatedType: string): void {
   const civ = getCiv(state, unit.owner);
   if (civ?.civ !== 'norway' || civ.leaderVariantId !== 'haraldVarangian' ||
       unit.leviedFrom === undefined || !gameHasExpansion(state, 'riseAndFall')) return;
-  const reward = Math.round((UNIT_BY_ID[defeatedType]?.strength ?? 0) * 0.5 * gameSpeedCostMultiplier(state.gameSpeed));
+  // Varangian Guard grants exactly half the defeated unit's melee Strength;
+  // preserve fractions (for example, 7.5 from a 15-Strength Archer).
+  const reward = (UNIT_BY_ID[defeatedType]?.strength ?? 0) * 0.5 * gameSpeedCostMultiplier(state.gameSpeed);
   civ.faith += reward;
   civ.cultureOverflow += reward;
   civ.cultureLifetime += reward;

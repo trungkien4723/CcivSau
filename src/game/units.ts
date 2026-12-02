@@ -940,8 +940,11 @@ export function improvementValidForTile(state: GameState, civ: Civ, tile: Tile, 
       !tileNeighbors(state, tile).some((neighbor) => ['bonus', 'luxury'].includes(RESOURCE_BY_ID[neighbor.resource ?? '']?.kind ?? '')) ||
       tileNeighbors(state, tile).some((neighbor) => neighbor.improvement === 'mekewap'))) return false;
   if (imp.id === 'kampung' && (!['coast', 'lake'].includes(tile.terrain) ||
-      !tileNeighbors(state, tile).some((neighbor) => neighbor.resource && isWater(neighbor) &&
-        !!RESOURCE_BY_ID[neighbor.resource]))) return false;
+      !tileNeighbors(state, tile).some((neighbor) => {
+        if (!neighbor.resource || !isWater(neighbor)) return false;
+        const resource = RESOURCE_BY_ID[neighbor.resource];
+        return !!resource && (!resource.revealTech || hasTech(civ, resource.revealTech));
+      }))) return false;
   if (imp.id === 'polder' && (!['coast', 'lake'].includes(tile.terrain) ||
       tileNeighbors(state, tile).filter((neighbor) => !isWater(neighbor) && !isImpassable(neighbor)).length < 3)) return false;
   if (imp.id === 'golfCourse' && (tile.terrain === 'desert' || state.tiles.some((owned) => owned.cityId === tile.cityId && owned.improvement === 'golfCourse'))) return false;
