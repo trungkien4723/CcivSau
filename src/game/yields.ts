@@ -2858,7 +2858,9 @@ export function civYields(state: GameState, civ: Civ): CivYields {
     if (deal.buyerId === civ.id) total.gold -= deal.goldPerTurn;
   }
   if (civ.civ === 'netherlands') {
-    total.culture += state.civs.flatMap((routeOwner) => routeOwner.tradeRoutes).filter((route) => {
+    // Radio Oranje applies to the Netherlands' own international Trade Routes,
+    // not foreign civilizations' routes merely passing through Dutch cities.
+    total.culture += civ.tradeRoutes.filter((route) => {
       const from = state.cities.find((city) => city.id === route.fromCity);
       const to = state.cities.find((city) => city.id === route.toCity);
       return (from?.owner === civ.id && to?.owner !== civ.id) || (to?.owner === civ.id && from?.owner !== civ.id);
