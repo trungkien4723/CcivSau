@@ -288,7 +288,8 @@ export const BUILDINGS: BuildingDef[] = [
   },
   {
     id: 'sukiennice', name: 'Sukiennice', cost: 120, maintenance: 1, tech: 'currency', district: 'commercialHub',
-    uniqueTo: 'poland', replaces: 'market', yields: { gold: 3 }, greatPeople: { merchant: 1 }, citizenSlots: 1,
+    uniqueTo: 'poland', replaces: 'market', yields: { gold: 3 }, yieldsByRuleset: { riseAndFall: { gold: 2 }, gatheringStorm: { gold: 2 } },
+    greatPeople: { merchant: 1 }, citizenSlots: 1,
     desc: 'Polish Market replacement. Domestic Trade Routes from this city provide +4 Gold; International Trade Routes provide +2 Production.',
   },
   {
