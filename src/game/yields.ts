@@ -266,9 +266,13 @@ export function tileYields(state: GameState, tile: Tile, civ?: Civ): Yields {
       const visible = !res.revealTech || !civ || hasTech(civ, res.revealTech);
       if (visible) {
         addYields(y, res.yields);
-        if (civ?.civ === 'england' && civ.leaderVariantId === 'victoriaAgeOfSteam' &&
-            tile.owner === civ.id && res.kind === 'strategic') y.production += 2;
       }
+      // Age of Steam applies to every Strategic Resource tile in England's
+      // territory, including a still-hidden deposit and a resource under a
+      // City Center/district. Resource visibility gates ordinary resource
+      // yields and stockpile knowledge, not Victoria's tile-yield modifier.
+      if (civ?.civ === 'england' && civ.leaderVariantId === 'victoriaAgeOfSteam' &&
+          tile.owner === civ.id && res.kind === 'strategic') y.production += 2;
     }
   }
   if (tile.improvement && !tile.improvementPillaged) {

@@ -369,7 +369,8 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
           .filter((unit) => UNIT_BY_ID[unit.type]?.domain === 'land').length;
         const ourLandUnits = landArmySize(actor);
         const theirLandUnits = landArmySize(target);
-        return result(theirLandUnits >= ourLandUnits, theirLandUnits < ourLandUnits * 0.6);
+        return result(theirLandUnits > 0 && theirLandUnits >= ourLandUnits,
+          ourLandUnits > 0 && theirLandUnits < ourLandUnits * 0.6);
       }
       const surpriseDeclarations = target.flags['surpriseWarDeclarations'] ?? 0;
       if (surpriseDeclarations <= 0) return -6; // NeverSurpriseWarPenalty.
