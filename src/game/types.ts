@@ -1402,6 +1402,8 @@ export interface Unit {
   greatPersonMovementBonus?: number;
   /** Permanent +1 Movement from Light/Heavy Cavalry training in a Mongolian Ordu city. */
   orduMovementBonus?: number;
+  /** Permanent Movement from Naval training at an English Royal Navy Dockyard; retained on upgrade. */
+  royalDockyardMovementBonus?: number;
   /** Permanent flat Combat Strength earned from a Great Person retirement. */
   greatPersonCombatStrengthBonus?: number;
   /** Permanent flat Combat Strength granted to a unit by a leader ability. */

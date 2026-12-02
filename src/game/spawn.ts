@@ -93,6 +93,7 @@ export function spawnUnit(
     moves: opts.fullMoves === false ? 0 : moves,
     maxMoves: moves,
     ...(orduMovementBonus ? { orduMovementBonus } : {}),
+    ...(districtMovementBonus ? { royalDockyardMovementBonus: districtMovementBonus } : {}),
     fortified: 0,
     fortifyTurns: 0,
     hasAttacked: false,

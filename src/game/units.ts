@@ -251,6 +251,8 @@ export function resetUnitTurn(state: GameState, unit: Unit): void {
   let maxMoves = def.movement + (mods.movement ?? 0) + (def.domain === 'sea' ? (mods.navalMovement ?? 0) : 0);
   // This bonus is attached when the unit is trained; it follows the unit after it leaves the Ordu city.
   maxMoves += unit.orduMovementBonus ?? 0;
+  // Royal Navy Dockyard Movement is retained when its trained unit is upgraded.
+  maxMoves += unit.royalDockyardMovementBonus ?? 0;
   if (def.coastalMovementBonus && startTile?.terrain === 'coast') maxMoves += def.coastalMovementBonus;
   // Mana grants +2 Movement to embarked land units, not to naval units that
   // happen to begin their turn on a water tile.
