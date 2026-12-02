@@ -179,9 +179,18 @@ export function tileYields(state: GameState, tile: Tile, civ?: Civ): Yields {
     y.food += tileNeighbors(state, tile).filter((neighbor) => neighbor.improvement === 'terraceFarm' && !neighbor.improvementPillaged).length;
   }
   if (civ?.civ === 'khmer' && tile.owner === civ.id && tile.improvement === 'farm' && !tile.improvementPillaged) {
-    const adjacent = tileNeighbors(state, tile).filter((neighbor) => neighbor.district?.complete && !neighbor.district.pillaged);
-    if (adjacent.some((neighbor) => neighbor.district?.type === 'aqueduct' || DISTRICT_BY_ID[neighbor.district!.type]?.replaces === 'aqueduct')) y.food += 2;
-    if (adjacent.some((neighbor) => neighbor.district?.type === 'holySite' || DISTRICT_BY_ID[neighbor.district!.type]?.replaces === 'holySite')) y.faith += 1;
+    const adjacentDistrict = (districtTile: Tile, type: string) => {
+      const district = districtTile.district;
+      if (district && !district.pillaged && (district.type === type || DISTRICT_BY_ID[district.type]?.replaces === type)) return true;
+      // The adjacency is tied to the selected district tile; it takes effect
+      // once construction is placed, not only after the district completes.
+      return state.cities.some((city) => city.production.some((order) => order.kind === 'district' &&
+        order.q === districtTile.q && order.r === districtTile.r &&
+        (order.id === type || DISTRICT_BY_ID[order.id as DistrictType]?.replaces === type)));
+    };
+    const adjacent = tileNeighbors(state, tile);
+    if (adjacent.some((neighbor) => adjacentDistrict(neighbor, 'aqueduct'))) y.food += 2;
+    if (adjacent.some((neighbor) => adjacentDistrict(neighbor, 'holySite'))) y.faith += 1;
   }
   if (civ?.civ === 'maya' && tile.owner === civ.id && tile.improvement === 'farm' && !tile.improvementPillaged) {
     y.gold += 1;
