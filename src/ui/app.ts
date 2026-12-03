@@ -58,7 +58,7 @@ import { canDeclareWar, relationshipSummary, meetVisibleCivs } from '../game/dip
 import { TECH_BY_ID } from '../game/data/techs';
 import { autosave } from '../game/save';
 import { victoryName } from '../game/victory';
-import { tradeRouteTargets, routeYields } from '../game/trade';
+import { tradeRouteCapacity, tradeRouteTargets, routeYields } from '../game/trade';
 import { climateChangePoints, deforestationCO2Multiplier, globalCO2 } from '../game/climate';
 import {
   districtDisplayIcon, YIELD_COLOR, YIELD_ICON, improvementIcon, projectIcon,
@@ -478,6 +478,9 @@ export class GameApp {
     this.selectedTileKey = tileKey(unit.q, unit.r);
     this.updateOverlays();
     this.refresh();
+    if (unit.type === 'trader' && unit.tradeRouteId === undefined && !unit.tradeRouteLockedUntilNextTurn && unit.moves > 0) {
+      this.openTradeRoutePicker(unit.id);
+    }
   }
 
   selectCity(cityId: number): void {
@@ -2682,10 +2685,13 @@ export class GameApp {
     const origin = unit ? cityAt(this.state, unit.q, unit.r) : undefined;
     const civ = unit ? getCiv(this.state, unit.owner) : undefined;
     if (!unit || !origin || !civ) return;
-    const targets = tradeRouteTargets(this.state, civ, origin);
+    const hasCapacity = civ.tradeRoutes.length < tradeRouteCapacity(this.state, civ);
+    const targets = hasCapacity ? tradeRouteTargets(this.state, civ, origin) : [];
     const m = modal('Choose Trade Route Destination');
     if (!targets.length) {
-      m.body.append(el('div', { className: 'empty-state', text: 'No valid cities are in Trade Route range.' }));
+      m.body.append(el('div', { className: 'empty-state', text: hasCapacity
+        ? 'No valid cities are in Trade Route range.'
+        : 'All Trade Route capacity is in use. This Trader can choose a route when capacity is available.' }));
       return;
     }
     const list = el('div', { className: 'option-list' });
@@ -2973,7 +2979,10 @@ export class GameApp {
         const human = this.human;
         const y = civYields(this.state, human);
         toast(`Turn ${this.state.turn} · +${fmt(y.science, 1)} science · +${fmt(y.culture, 1)} culture · ${y.goldIncome >= 0 ? '+' : ''}${fmt(y.goldIncome, 1)} gold`, 'info', 3000);
-        if (this.state.units.some((u) => u.owner === human.id && u.moves > 0) && !this.selectedUnitId) this.selectNextUnit();
+        const selected = this.selectedUnitId === null ? undefined : this.state.units.find((unit) => unit.id === this.selectedUnitId);
+        if (selected?.type === 'trader' && selected.tradeRouteId === undefined && selected.moves > 0) {
+          this.openTradeRoutePicker(selected.id);
+        } else if (this.state.units.some((u) => u.owner === human.id && u.moves > 0) && !this.selectedUnitId) this.selectNextUnit();
       }
     }, 40);
   }

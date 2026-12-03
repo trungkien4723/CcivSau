@@ -677,7 +677,10 @@ function grantNaturalWonderMovementAbilities(state: GameState, unit: Unit, tile:
 }
 
 export function moveUnit(state: GameState, unit: Unit, tq: number, tr: number): boolean {
-  if (unit.tradeRouteId !== undefined) return false;
+  // Traders are controlled only by choosing a route in a City Center. Once a
+  // route is active their path is advanced by processTradeRoutes; an idle
+  // Trader must not become a freely movable civilian unit between routes.
+  if (unit.type === 'trader' || unit.tradeRouteId !== undefined) return false;
   if (unit.escortedBy !== undefined) {
     const escort = state.units.find((candidate) => candidate.id === unit.escortedBy);
     if (escort && isMovementEscort(state, escort) && escort.owner === unit.owner) return moveUnit(state, escort, tq, tr);
