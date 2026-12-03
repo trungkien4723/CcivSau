@@ -5,8 +5,8 @@ import { getTile } from './map';
 import { updateRoadTerritoryTier } from './types';
 
 /** Nîhithaw claims neutral plots a Trader enters within three tiles of a Cree city. */
-export function claimCreeTraderTile(state: GameState, civ: Civ, unitType: string, q: number, r: number): boolean {
-  if (civ.civ !== 'cree' || unitType !== 'trader') return false;
+export function claimCreeTraderTile(state: GameState, civ: Civ | undefined, unitType: string, q: number, r: number): boolean {
+  if (!civ || civ.civ !== 'cree' || unitType !== 'trader') return false;
   const tile = getTile(state, q, r);
   if (!tile || tile.owner !== undefined || tile.cityId !== undefined ||
       state.cities.some((city) => city.q === q && city.r === r)) return false;

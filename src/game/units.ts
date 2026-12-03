@@ -701,7 +701,7 @@ export function moveUnit(state: GameState, unit: Unit, tq: number, tr: number): 
   if (dist === 1 && canStack && stepCost <= unit.moves + 1e-6 && canEnterTile(state, unit, goal, false)) {
     unit.q = tq;
     unit.r = tr;
-    claimCreeTraderTile(state, getCiv(state, unit.owner)!, unit.type, tq, tr);
+    claimCreeTraderTile(state, getCiv(state, unit.owner), unit.type, tq, tr);
     grantNaturalWonderMovementAbilities(state, unit, goal);
     unit.hasMovedThisTurn = true;
     unit.moves = embarkConsumesAllMovement(state, unit, start, goal) ? 0 : Math.max(0, unit.moves - stepCost);
@@ -783,7 +783,7 @@ export function moveAlongPath(state: GameState, unit: Unit, path: Tile[]): boole
     if (step >= 999 || step > unit.moves + 1e-6) break;
     unit.q = next.q;
     unit.r = next.r;
-    claimCreeTraderTile(state, getCiv(state, unit.owner)!, unit.type, next.q, next.r);
+    claimCreeTraderTile(state, getCiv(state, unit.owner), unit.type, next.q, next.r);
     grantNaturalWonderMovementAbilities(state, unit, next);
     unit.hasMovedThisTurn = true;
     unit.moves = embarkConsumesAllMovement(state, unit, cur, next) ? 0 : Math.max(0, unit.moves - step);
