@@ -717,7 +717,7 @@ export const UNITS: UnitDef[] = [
     maintenanceByRuleset: { gatheringStorm: 2 },
     strength: 40, movement: 2, sight: 3, tech: 'horsebackRiding', uniqueTo: 'india', replaces: 'horseman', upgradesTo: 'cuirassier',
     ignoresUnitZoneOfControl: true,
-    desc: 'Indian unique Classical heavy cavalry. Ignores enemy unit Zone of Control. Adjacent enemy units lose 5 Combat Strength; this penalty stacks in Base Game and Rise & Fall, but not Gathering Storm.',
+    desc: 'Indian unique Classical heavy cavalry. Ignores enemy Zone of Control. Adjacent enemy units lose 5 Combat Strength; this penalty stacks in Base Game and Rise & Fall, but not Gathering Storm.',
     icon: '🐘',
   },
   {
