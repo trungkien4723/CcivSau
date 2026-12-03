@@ -16,7 +16,7 @@ import { gameHasExpansion } from './ruleset';
 
 type NumericModKey = { [Key in keyof Mods]-?: Mods[Key] extends number | undefined ? Key : never }[keyof Mods];
 
-const MOD_KEYS: NumericModKey[] = [
+const MOD_KEYS = [
   'cityFood', 'cityProduction', 'cityGold', 'cityScience', 'cityCulture', 'cityFaith',
   'foodPct', 'productionPct', 'goldPct', 'sciencePct', 'culturePct', 'faithPct',
   'empireGold', 'empireScience', 'empireCulture', 'empireFaith',
@@ -35,7 +35,17 @@ const MOD_KEYS: NumericModKey[] = [
   'vsCity', 'vsBarbarians', 'heal',
   'extraWildcard', 'extraMilitary', 'extraEconomic', 'extraDiplomatic',
   'firstStrikeDamage', 'greatGeneralPct', 'greatScientistPct', 'greatProphetPct',
-];
+] as const satisfies readonly NumericModKey[];
+
+// These numeric fields describe direct, one-time effects and must not be summed
+// into the additive modifier bundle. Keep this list exhaustive with Mods.
+const DIRECT_EFFECT_MOD_KEYS = ['housingEmpireWide', 'populationAllCurrentCities'] as const satisfies readonly NumericModKey[];
+type UnclassifiedNumericModKey = Exclude<
+  NumericModKey,
+  (typeof MOD_KEYS)[number] | (typeof DIRECT_EFFECT_MOD_KEYS)[number]
+>;
+const allNumericModsAreClassified: UnclassifiedNumericModKey extends never ? true : never = true;
+void allNumericModsAreClassified;
 
 export function addMods(target: Mods, add: Mods | undefined): Mods {
   if (!add) return target;
