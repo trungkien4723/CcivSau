@@ -517,6 +517,14 @@ export function startSpyMission(state: GameState, civId: number, spyId: number, 
   return { ok: true };
 }
 
+function awardWuOffensiveMissionYields(state: GameState, civ: Civ, city: GameState['cities'][number]): void {
+  if (civ.civ !== 'china' || civ.leaderVariantId !== 'wuZetian') return;
+  const yields = cityStats(state, city).yields;
+  civ.scienceOverflow += yields.science;
+  civ.cultureOverflow += yields.culture;
+  civ.faith += yields.faith;
+}
+
 function finishMission(state: GameState, civ: Civ, spy: Spy): void {
   const city = state.cities.find((entry) => entry.id === spy.targetCityId);
   if (!city || city.owner === civ.id ||
@@ -729,12 +737,16 @@ function finishMission(state: GameState, civ: Civ, spy: Spy): void {
   } else if (spy.mission === 'gainSources') {
     civ.spySourceBoosts ??= {};
     civ.spySourceBoosts[city.id] = { levelBonus: 2, turnsRemaining: scaledTurns(24, state) };
+    awardWuOffensiveMissionYields(state, civ, city);
+    if (normalAgeDedicationApplies(civ, 'bodyguardLies')) addEraScore(state, civ, 1, 'completed a successful offensive Spy operation');
   } else if (spy.mission === 'listeningPost') {
     const relation = civ.diplomacy[city.owner];
     if (relation) {
       relation.spyVisibilityLevel = Math.max(relation.spyVisibilityLevel ?? 0, spyOperationalLevel(civ, spy) >= 3 ? 2 : 1);
       relation.spyVisibilityTurns = scaledTurns(8, state);
     }
+    awardWuOffensiveMissionYields(state, civ, city);
+    if (normalAgeDedicationApplies(civ, 'bodyguardLies')) addEraScore(state, civ, 1, 'completed a successful offensive Spy operation');
   } else if (spy.mission === 'stealTechBoost') {
     const targetCiv = state.civs.find((entry) => entry.id === city.owner);
     const techId = spy.missionTechId;
