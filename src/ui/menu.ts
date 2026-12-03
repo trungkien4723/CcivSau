@@ -8,6 +8,7 @@ import { ALL_CONTENT_PACKS } from '../game/ruleset';
 import { hasSave, loadGame, loadAutosave, uploadSave } from '../game/save';
 import { button, el, modal, toast } from './dom';
 import { ERA_ICON } from './icons';
+import { USER_MODS, USER_MOD_IDS } from '../game/userMods';
 
 interface MenuOptions {
   onStart: (state: GameState) => void;
@@ -26,6 +27,7 @@ interface StoredSettings {
   victoryTypes: SelectableVictoryType[];
   ruleset: RulesetId;
   enabledContentPacks: ContentPackId[];
+  enabledModIds: string[];
 }
 
 const SETTINGS_KEY = 'civsau-settings-v1';
@@ -43,6 +45,7 @@ const DEFAULT_SETTINGS: StoredSettings = {
   victoryTypes: VICTORY_TYPES.filter((type) => type !== 'diplomatic'),
   ruleset: 'base',
   enabledContentPacks: [...ALL_CONTENT_PACKS],
+  enabledModIds: [],
 };
 
 function loadSettings(): StoredSettings {
@@ -63,10 +66,13 @@ function loadSettings(): StoredSettings {
     // Civilization and individual-pack content are always available. Only the
     // selected ruleset controls which expansion rules are active.
     const enabledContentPacks = [...ALL_CONTENT_PACKS];
+    const enabledModIds = Array.isArray(parsed.enabledModIds)
+      ? [...new Set(parsed.enabledModIds.filter((id): id is string => typeof id === 'string' && USER_MOD_IDS.includes(id)))]
+      : [];
     const cityStateCount = Math.min(Number.isFinite(parsed.cityStateCount) ? Math.max(0, Number(parsed.cityStateCount)) : DEFAULT_SETTINGS.cityStateCount,
       cityStateLimits(mapSize).max, cityStatesForGame(ruleset, enabledContentPacks).length);
     return {
-      ...DEFAULT_SETTINGS, ...parsed, mapSize, disasterIntensity, ruleset, enabledContentPacks,
+      ...DEFAULT_SETTINGS, ...parsed, mapSize, disasterIntensity, ruleset, enabledContentPacks, enabledModIds,
       cityStateCount,
       victoryTypes: ruleset === 'gatheringStorm' ? victoryTypes : victoryTypes.filter((type) => type !== 'diplomatic'),
       gameSpeed: normalizeGameSpeed(parsed.gameSpeed),
@@ -308,6 +314,23 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
     refreshCityStateCount();
     refreshVictoryOptions();
   });
+  if (USER_MODS.length) {
+    const modChoices = el('div', { className: 'mod-options' });
+    for (const mod of USER_MODS) {
+      const input = el('input', {
+        attrs: { type: 'checkbox', checked: settings.enabledModIds.includes(mod.id) },
+        onchange: (event) => {
+          settings.enabledModIds = (event.target as HTMLInputElement).checked
+            ? [...new Set([...settings.enabledModIds, mod.id])]
+            : settings.enabledModIds.filter((id) => id !== mod.id);
+        },
+      });
+      modChoices.append(el('label', { className: 'checkbox-field mod-choice' }, input,
+        el('span', {}, el('strong', { text: mod.name }),
+          el('small', { className: 'muted', text: mod.description ?? `Version ${mod.version}` }))));
+    }
+    controls.append(el('div', { className: 'field' }, el('span', { text: 'Mods' }), modChoices));
+  }
   addSelect('Map type', settings.mapType, [
     { value: 'continents', label: 'Continents' },
     { value: 'pangaea', label: 'Pangaea' },
@@ -411,6 +434,7 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
       disasterIntensity: settings.disasterIntensity,
       ruleset: settings.ruleset,
       enabledContentPacks: [...settings.enabledContentPacks],
+      enabledModIds: [...settings.enabledModIds],
       victoryTypes: [...settings.victoryTypes],
       width: size.width,
       height: size.height,

@@ -496,6 +496,8 @@ export interface UnitDef {
   /** Persona-specific restrictions for unique units that must not leak to another leader profile. */
   unavailableToLeaderVariants?: string[];
   replaces?: string;
+  /** Unique unit replacements that become standalone additions in later rulesets. */
+  standaloneRulesets?: RulesetId[];
   /** Explicit upgrade destination for units outside the normal replacement chain. */
   upgradesTo?: string;
   /** Explicit selectable upgrade destinations when a unit has multiple branches. */
@@ -504,6 +506,8 @@ export interface UnitDef {
   desc?: string;
   abilities?: string[];
   icon?: string;
+  /** Optional 1–3-symbol recipe for combined badges (for example, elephant + bow). */
+  iconParts?: string[];
 }
 
 export interface BuildingDef {
@@ -1007,6 +1011,8 @@ export interface GreatPersonDef {
   retireNearbyEnemyUnitDamage?: number;
   /** Creates the strongest unit currently buildable by this civilization. */
   retireStrongestAvailableUnit?: boolean;
+  /** Great Person action is unavailable while another military unit occupies its tile. */
+  retireRequiresNoMilitaryUnitOnTile?: boolean;
   /** One-time retirement creates one Relic, requiring an available Relic slot. */
   retireRelic?: boolean;
   /** One-time Great Admiral retirement grants a free copy of the Luxury on its tile. */
@@ -1417,6 +1423,8 @@ export interface Unit {
   fortified: number;
   fortifyTurns: number;
   fortifyOrder?: 'hold' | 'heal';
+  /** Persistent Sleep order; the unit receives movement each turn but is skipped by auto-order prompts. */
+  sleeping?: boolean;
   hasAttacked: boolean;
   /** Fighter is deployed over the map on a persistent Patrol mission. */
   airPatrolling?: boolean;
@@ -1504,6 +1512,15 @@ export interface Diplomacy {
   warTurns: number;
   warDeclaredBy?: number;
   warBySuzerainty?: boolean;
+  /** Pending AI peace offer shown to the human; war remains active until accepted. */
+  peaceOfferPending?: boolean;
+  /** Assets requested/offered by the AI's pending peace deal, viewed symmetrically. */
+  peaceOfferTerms?: PeaceDealTerms;
+  /** Pending AI trade table proposal waiting for the human's response. */
+  tradeOfferPending?: TradeTableOffer;
+  tradeOfferDeclinedUntilTurn?: number;
+  /** Prevents repeating a peace offer immediately after the human rejects it. */
+  peaceOfferDeclinedUntilTurn?: number;
   /** Civ VI: this pair were allies when their current war began; cities captured from that ally cannot be razed. */
   warStartedWithAlliance?: boolean;
   friendship: boolean;
@@ -1533,6 +1550,16 @@ export interface Diplomacy {
   tradeTurns?: number;
   /** Player-specific City-State quest; only created after the player places an Envoy. */
   cityStateQuest?: CityStateQuest;
+}
+
+/** One-time items negotiated as part of a peace deal. City IDs are validated at execution time. */
+export interface PeaceDealTerms {
+  fromCivId: number;
+  toCivId: number;
+  goldFromOfferer?: number;
+  goldFromRecipient?: number;
+  cityFromOffererId?: number;
+  cityFromRecipientId?: number;
 }
 
 export interface AllianceAgreement {
@@ -1595,6 +1622,46 @@ export interface LuxuryResourceDeal {
   turnsRemaining: number;
 }
 
+export interface GoldPerTurnDeal {
+  id: number;
+  sellerId: number;
+  buyerId: number;
+  amount: number;
+  turnsRemaining: number;
+}
+
+export interface StrategicResourceAccessDeal {
+  id: number;
+  sellerId: number;
+  buyerId: number;
+  resourceId: string;
+  amount: number;
+  turnsRemaining: number;
+}
+
+export interface TradeResourceOffer {
+  resourceId: string;
+  amount: number;
+}
+
+export interface TradeTableOffer {
+  goldFromHuman?: number;
+  goldFromAI?: number;
+  goldPerTurnFromHuman?: number;
+  goldPerTurnFromAI?: number;
+  resourceFromHuman?: TradeResourceOffer;
+  resourceFromAI?: TradeResourceOffer;
+  /** Multiple resource items can be bundled in one table deal; singular fields remain for older pending AI offers. */
+  resourcesFromHuman?: TradeResourceOffer[];
+  resourcesFromAI?: TradeResourceOffer[];
+  /** GPT paid by the buyer to the seller of the resource offered by the human. */
+  resourcePriceFromHuman?: number;
+  /** GPT paid by the buyer to the seller of the resource offered by the AI. */
+  resourcePriceFromAI?: number;
+  humanGrantsOpenBorders?: boolean;
+  aiGrantsOpenBorders?: boolean;
+}
+
 export interface Religion {
   id: number;
   name: string;
@@ -1621,6 +1688,8 @@ export interface Notification {
 export interface Civ {
   id: number;
   civ: string;
+  /** Original spawn point used to center the minimap consistently for this player. */
+  startPosition?: { q: number; r: number };
   leader: string;
   /** Optional selected alternate leader persona; omitted for the default leader. */
   leaderVariantId?: string;
@@ -1812,6 +1881,8 @@ export interface GameState {
   ruleset?: RulesetId;
   /** Optional non-civilization DLC packs; civ identities remain available regardless. */
   enabledContentPacks?: ContentPackId[];
+  /** Data-only user mods enabled for this match. */
+  enabledModIds?: string[];
   difficulty: string;
   width: number;
   height: number;
@@ -1826,6 +1897,10 @@ export interface GameState {
   greatWorks?: GreatWorkRecord[];
   /** Active 30-turn Luxury transfers; one copy per deal. */
   luxuryResourceDeals?: LuxuryResourceDeal[];
+  /** Negotiated bilateral Gold-per-turn items; canceled by war/elimination. */
+  goldPerTurnDeals?: GoldPerTurnDeal[];
+  /** Base/R&F strategic resource access rented for the duration of a deal. */
+  strategicResourceAccessDeals?: StrategicResourceAccessDeal[];
   notifications: Notification[];
   nextUnitId: number;
   nextCityId: number;
@@ -1933,6 +2008,7 @@ export interface NewGameOptions {
   disasterIntensity?: DisasterIntensity;
   ruleset?: RulesetId;
   enabledContentPacks?: ContentPackId[];
+  enabledModIds?: string[];
   turnLimit?: number;
   victoryTypes?: SelectableVictoryType[];
   humanCiv?: string;

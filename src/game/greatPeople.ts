@@ -36,6 +36,11 @@ function strongestBuildableMilitaryUnit(state: GameState, civ: Civ): UnitDef | u
       Math.max(a.strength ?? 0, a.rangedStrength ?? 0, a.bombardStrength ?? 0))[0];
 }
 
+function isMilitaryCombatUnit(unit: Unit): boolean {
+  const def = UNIT_BY_ID[unit.type];
+  return !!def && def.class !== 'support' && !!(def.strength || def.rangedStrength || def.bombardStrength);
+}
+
 function greatPersonBaseCost(state: GameState, def: GreatPersonDef): number {
   const eras = ['ancient', 'classical', 'medieval', 'renaissance', 'industrial', 'modern', 'atomic', 'information', 'future'];
   const baseCosts: Record<string, number> = {
@@ -417,8 +422,11 @@ export function canActivateGreatPersonUnit(state: GameState, unit: Unit): boolea
       !def.retireNearbyUnitActions && !def.retireNearbyUnitClassCombatStrength && !def.retireOneUnitCombatStrength &&
       !def.retireRandomCivicInBase && !def.retireGovernorTitleInExpansions && !def.retireTraderInNearestCity && !def.retireNearbyDistrictDefenseBonus && !def.retireNearbyEnemyUnitDamage && !def.retireStrongestAvailableUnit) return false;
   if (def.retireCityStateEnvoyTakeover) return false;
+  if (def.retireRequiresNoMilitaryUnitOnTile && state.units.some((target) =>
+      target.id !== unit.id && target.q === unit.q && target.r === unit.r && isMilitaryCombatUnit(target))) return false;
   if (def.retireNearbyEnemyUnitDamage && !state.units.some((target) =>
-      target.owner !== unit.owner && (target.owner === -1 || isAtWar(state, unit.owner, target.owner)) &&
+      target.owner !== unit.owner && isMilitaryCombatUnit(target) &&
+      (target.owner === -1 || isAtWar(state, unit.owner, target.owner)) &&
       hexDistance(unit.q, unit.r, target.q, target.r) <= 2)) return false;
   if (def.retireRandomTechBoostEras) {
     const civ = state.civs.find((entry) => entry.id === unit.owner);
@@ -634,6 +642,7 @@ export function activateGreatPersonUnit(state: GameState, unit: Unit): { ok: boo
   }
   if (def.retireNearbyEnemyUnitDamage && commanderTile) {
     const targets = state.units.filter((target) => target.owner !== unit.owner &&
+      isMilitaryCombatUnit(target) &&
       (target.owner === -1 || isAtWar(state, unit.owner, target.owner)) &&
       hexDistance(unit.q, unit.r, target.q, target.r) <= 2);
     for (const target of targets) {

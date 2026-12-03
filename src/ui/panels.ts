@@ -1,4 +1,4 @@
-import type { AllianceAgreement, AllianceType, City, Civ, GameState, GovernorId, Mods, ProductionItem } from '../game/types';
+import type { AllianceAgreement, AllianceType, City, Civ, GameState, GovernorId, Mods, PeaceDealTerms, ProductionItem, TradeResourceOffer, TradeTableOffer } from '../game/types';
 import type { GameApp, PanelKind } from './app';
 import { GREAT_PERSON_CLASSES, YIELD_KEYS, tileKey } from '../game/types';
 import { hexDistance, hexSpiral } from '../game/hex';
@@ -17,7 +17,7 @@ import { CIV_BY_ID } from '../game/data/civs';
 import { civAbilityForRuleset } from '../game/data/civs';
 import { GREAT_PERSON_BY_ID } from '../game/data/greatPeople';
 import { IMPROVEMENT_BY_ID, NATURAL_WONDER_BY_ID, RESOURCE_BY_ID } from '../game/data/terrain';
-import { luxuryTradeOptions } from '../game/luxuryDeals';
+import { tradeableResourceOptions } from '../game/tradeTable';
 import { aircraftBaseCapacity, aircraftAtBase } from '../game/aircraft';
 import {
   availableBuildingsForCity, availableDistrictsForCity, availableProjectsForCity, availableUnitsForCiv,
@@ -52,9 +52,9 @@ import { citySpecialistYields } from '../game/yields';
 import { availableGovernorPromotions, GOVERNORS } from '../game/governors';
 import {
   buyGoldAction, buyFaithAction, buyFaithDistrictAction, buyGoldDistrictAction, denounceAction, declareFriendshipAction, declareWarAction,
-  formAllianceAction, giftGoldAction, greetAction, levyCityStateAction, makePeaceAction, openBordersAction, confirmEnvoyAssignmentsAction,
+  acceptTradeOfferAction, formAllianceAction, greetAction, levyCityStateAction, makePeaceAction, proposePeaceDealAction, rejectPeaceOfferAction, rejectTradeOfferAction, confirmEnvoyAssignmentsAction,
   recruitGovernorAction, promoteGovernorAction, assignGovernorAction,
-  tradeAgreementAction, luxuryResourceDealAction,
+  signTradeTableAction,
   adoptGovernmentAction, togglePolicyAction, unlockPolicyReconfigurationAction, foundPantheonAction,
   recruitGreatPersonAction, setCityProductionAction, cancelProductionAction, moveProductionAction,
   passGreatPersonAction,
@@ -62,8 +62,9 @@ import {
   castNobelCompetitionVoteAction,
 } from '../game/actions';
 import {
-  DISTRICT_ICON, ERA_ICON, GREAT_PERSON_ICON, POLICY_SLOT_ICON, YIELD_COLOR, YIELD_ICON,
-  buildingIcon, improvementIcon, projectIcon, resourceIcon, iconGlyph, unitIcon, wonderIcon, eraLabel,
+  DISTRICT_ICON, districtDisplayIcon, ERA_ICON, GREAT_PERSON_ICON, POLICY_SLOT_ICON, YIELD_COLOR, YIELD_ICON,
+  buildingDisplayIcon, improvementIcon, projectIcon, resourceIcon, iconGlyph, unitDisplayIcon, wonderDisplayIcon, eraLabel,
+  type IconGlyph,
 } from './icons';
 import { bar, button, clear, confirmDialog, div, el, fmt, icon, modal, progressLine, section, signed, span, toast } from './dom';
 import { saveGame, downloadSave, uploadSave, autosave } from '../game/save';
@@ -471,7 +472,7 @@ export function openCityPanel(app: GameApp, cityId: number): void {
           },
         } : undefined;
         addUnitOption({
-          iconText: unitIcon(u.id, u.class),
+          iconText: unitDisplayIcon(u.id, u.class),
           title: u.name,
           subtitle: `${u.class === 'missionary' ? 'religious' : u.class} · ${u.era}${u.strength ? ` · ${u.strength} STR` : ''}${u.religiousStrength ? ` · ${u.religiousStrength} Religious Strength` : ''}${u.rangedStrength ? ` · ${u.rangedStrength} RNG` : ''}${u.bombardStrength ? ` · ${u.bombardStrength} BOMB` : ''}${u.movement ? ` · ${u.movement} MOV` : ''}`,
           desc: u.desc ?? '',
@@ -496,7 +497,7 @@ export function openCityPanel(app: GameApp, cityId: number): void {
             const naval = u.domain === 'sea';
             const formationName = size === 2 ? (naval ? 'Fleet' : 'Corps') : (naval ? 'Armada' : 'Army');
             addUnitOption({
-              iconText: unitIcon(u.id, u.class),
+              iconText: unitDisplayIcon(u.id, u.class),
               title: `${formationName}: ${u.name}`,
               subtitle: `${size} units · ${u.era}${u.strength ? ` · ${u.strength + (size === 2 ? 10 : 17) + (civ.civ === 'zulu' && civ.leader === 'Shaka' ? 5 : 0)} STR` : ''}`,
               desc: `Train directly as a ${formationName}. Requires ${naval ? 'a Seaport' : civ.civ === 'zulu' && civ.leader === 'Shaka' ? 'an Ikanda or Military Academy' : 'a Military Academy'} and the matching Civic.`,
@@ -546,7 +547,7 @@ export function openCityPanel(app: GameApp, cityId: number): void {
         const faithCost = purchaseCostFaith(state, live, item);
         const queueBlocker = productionQueueBlockerReason(state, live, item, true);
         optionsBox.append(optionRow({
-          iconText: buildingIcon(b.id),
+          iconText: buildingDisplayIcon(b.id),
           title: b.name,
           subtitle: `${b.district ?? 'city center'} · ${fmt(b.maintenance, 1)} maintenance${b.housing ? ` · +${b.housing} housing` : ''}${b.amenities ? ` · +${b.amenities} amenities` : ''}`,
           desc: [b.desc, b.yields ? Object.entries(b.yields).filter(([, v]) => v).map(([k, v]) => `${YIELD_ICON[k as keyof typeof YIELD_ICON] ?? k}${signed(v ?? 0)}`).join(' ') : ''].filter(Boolean).join(' · '),
@@ -596,7 +597,7 @@ export function openCityPanel(app: GameApp, cityId: number): void {
         const buyItem = queuedDistrict ?? { ...item, ...(legalSite ? { q: legalSite.q, r: legalSite.r } : {}) };
         const purchaseBlocker = hasLegalSite ? productionBlockerReason(state, live, buyItem) : null;
         optionsBox.append(optionRow({
-          iconText: DISTRICT_ICON[type],
+          iconText: districtDisplayIcon(type),
           title: d.name,
           subtitle: `${d.desc ?? ''}`,
           desc: d.yields ? Object.entries(d.yields).filter(([, v]) => v).map(([k, v]) => `${YIELD_ICON[k as keyof typeof YIELD_ICON] ?? k}${signed(v ?? 0)}`).join(' ') : '',
@@ -664,7 +665,7 @@ export function openCityPanel(app: GameApp, cityId: number): void {
         const per = productionPerTurn(state, live, item);
         const queueBlocker = productionQueueBlockerReason(state, live, item, true);
         optionsBox.append(optionRow({
-          iconText: wonderIcon(w.id),
+          iconText: wonderDisplayIcon(w.id),
           title: w.name,
           subtitle: `${eraLabel(w.era)} · ${w.desc}`,
           desc: [w.quote, w.mods ? modsText(w.mods) : ''].filter(Boolean).join(' · '),
@@ -713,11 +714,11 @@ export function openCityPanel(app: GameApp, cityId: number): void {
   render();
 }
 
-function productionIcon(item: ProductionItem): string {
-  if (item.kind === 'unit') return unitIcon(item.id, UNIT_BY_ID[item.id]?.class);
-  if (item.kind === 'building') return buildingIcon(item.id);
-  if (item.kind === 'district') return DISTRICT_ICON[item.id as keyof typeof DISTRICT_ICON] ?? '🏙️';
-  if (item.kind === 'wonder') return wonderIcon(item.id);
+function productionIcon(item: ProductionItem): IconGlyph {
+  if (item.kind === 'unit') return unitDisplayIcon(item.id, UNIT_BY_ID[item.id]?.class);
+  if (item.kind === 'building') return buildingDisplayIcon(item.id);
+  if (item.kind === 'district') return districtDisplayIcon(item.id as keyof typeof DISTRICT_ICON);
+  if (item.kind === 'wonder') return wonderDisplayIcon(item.id);
   return projectIcon(item.id);
 }
 
@@ -765,7 +766,7 @@ function detailLine(label: string, value: string): HTMLElement {
 }
 
 interface OptionRowOpts {
-  iconText: string;
+  iconText: IconGlyph;
   title: string;
   subtitle: string;
   desc: string;
@@ -931,7 +932,7 @@ export function openGovernmentPanel(app: GameApp): void {
   const state = app.state;
   const civ = getCiv(state, state.humanCiv);
   if (!civ) return;
-  const m = modal('Government', { wide: true });
+  const m = modal('Government', { wide: true, className: 'government-modal' });
   const render = () => {
     clear(m.body);
     const gov = currentGovernment(civ);
@@ -1068,13 +1069,15 @@ export function openGovernmentPanel(app: GameApp): void {
       });
     }
 
-    // Keep the active configuration and cards near the top. The long
-    // Government/Governor lists previously pushed policy assignment below
-    // the fold, hiding the main interaction from players.
-    m.body.append(head,
-      section('Policy Cards (' + used + '/' + slots.length + ' slots)', policyBox),
-      section('Governments', govs),
-      ...(gameHasExpansion(state, 'riseAndFall') ? [section('Governors (' + civ.governorTitles + ' Titles available)', governorCards)] : []));
+    // Give policy assignment the wide column; Governments and Governors stay
+    // in a separate scrollable column so the cards remain large and visible.
+    const policySection = section('Policy Cards (' + used + '/' + slots.length + ' slots)', policyBox);
+    policySection.classList.add('government-policy-section');
+    const side = el('div', { className: 'government-side' }, section('Governments', govs));
+    if (gameHasExpansion(state, 'riseAndFall')) {
+      side.append(section('Governors (' + civ.governorTitles + ' Titles available)', governorCards));
+    }
+    m.body.append(head, el('div', { className: 'government-content' }, policySection, side));
   };
   render();
 }
@@ -1295,6 +1298,176 @@ export function openGreatPeoplePanel(app: GameApp): void {
 // Diplomacy
 // ---------------------------------------------------------------------------
 
+function openTradeTableEditor(app: GameApp, targetId: number, initialOffer?: TradeTableOffer): void {
+  const state = app.state;
+  const human = getCiv(state, state.humanCiv);
+  const other = getCiv(state, targetId);
+  if (!human || !other) return;
+  const deal = modal(`Make Deal · ${civLeader(other)}`, { wide: true });
+  const resourceSelect = (sellerId: number): HTMLSelectElement => {
+    const select = el('select', { className: 'select' });
+    const none = el('option', { text: 'No resource' });
+    none.value = '';
+    select.append(none);
+    for (const item of tradeableResourceOptions(state, sellerId)) {
+      const option = el('option', { text: `${item.name} · ${item.available}${item.lumpSum ? ' stockpile' : ' tradable'}` });
+      option.value = item.resourceId;
+      select.append(option);
+    }
+    return select;
+  };
+  const savedHumanResources = initialOffer?.resourcesFromHuman ?? (initialOffer?.resourceFromHuman ? [initialOffer.resourceFromHuman] : []);
+  const savedAiResources = initialOffer?.resourcesFromAI ?? (initialOffer?.resourceFromAI ? [initialOffer.resourceFromAI] : []);
+  const numberInput = (max: number | undefined, value = 0) => el('input', { className: 'input', attrs: {
+    type: 'number', min: '0', ...(max === undefined ? {} : { max: String(Math.floor(max)) }), value: String(value),
+  } });
+  type ResourceRow = { select: HTMLSelectElement; amount: HTMLInputElement; element: HTMLElement };
+  const humanResources: ResourceRow[] = [];
+  const aiResources: ResourceRow[] = [];
+  const humanResourceList = el('div', { className: 'trade-resource-list' });
+  const aiResourceList = el('div', { className: 'trade-resource-list' });
+  const makeResourceRow = (sellerId: number, initial?: TradeResourceOffer): ResourceRow => {
+    const select = resourceSelect(sellerId);
+    const maxAvailable = (resourceId: string) => tradeableResourceOptions(state, sellerId)
+      .find((item) => item.resourceId === resourceId)?.available ?? 0;
+    const amount = numberInput(maxAvailable(initial?.resourceId ?? ''), initial?.amount);
+    select.value = initial?.resourceId ?? '';
+    select.addEventListener('change', () => {
+      const available = maxAvailable(select.value);
+      amount.max = String(available);
+      const current = Math.floor(Number(amount.value) || 0);
+      amount.value = available > 0 ? String(Math.max(1, Math.min(available, current || 1))) : '0';
+    });
+    return { select, amount, element: el('div', { className: 'trade-resource-row' }) };
+  };
+  const renderResourceRows = (sellerId: number, rows: ResourceRow[], list: HTMLElement) => {
+    clear(list);
+    rows.forEach((resourceRow, index) => {
+      resourceRow.element.replaceChildren(
+        el('span', { className: 'small muted', text: `Resource ${index + 1}` }),
+        el('label', { className: 'field' }, el('span', { text: 'Type' }), resourceRow.select),
+        el('label', { className: 'field' }, el('span', { text: 'Quantity' }), resourceRow.amount),
+        button('Remove', 'btn btn-sm btn-ghost', () => {
+          rows.splice(index, 1);
+          renderResourceRows(sellerId, rows, list);
+        }),
+      );
+      list.append(resourceRow.element);
+    });
+  };
+  const addResourceRow = (sellerId: number, rows: ResourceRow[], list: HTMLElement, initial?: TradeResourceOffer) => {
+    rows.push(makeResourceRow(sellerId, initial));
+    renderResourceRows(sellerId, rows, list);
+  };
+  for (const item of savedHumanResources) addResourceRow(human.id, humanResources, humanResourceList, item);
+  for (const item of savedAiResources) addResourceRow(other.id, aiResources, aiResourceList, item);
+  const humanAddResource = button('Add resource', 'btn btn-sm btn-ghost', () => addResourceRow(human.id, humanResources, humanResourceList));
+  const aiAddResource = button('Add resource', 'btn btn-sm btn-ghost', () => addResourceRow(other.id, aiResources, aiResourceList));
+  const humanGold = numberInput(human.gold, initialOffer?.goldFromHuman);
+  const aiGold = numberInput(other.gold, initialOffer?.goldFromAI);
+  const humanGpt = numberInput(undefined, initialOffer?.goldPerTurnFromHuman);
+  const aiGpt = numberInput(undefined, initialOffer?.goldPerTurnFromAI);
+  const priceForHumanLuxury = numberInput(undefined, initialOffer?.resourcePriceFromHuman);
+  const priceForAiLuxury = numberInput(undefined, initialOffer?.resourcePriceFromAI);
+  const humanBorders = el('input', { attrs: { type: 'checkbox' } });
+  const aiBorders = el('input', { attrs: { type: 'checkbox' } });
+  humanBorders.checked = !!initialOffer?.humanGrantsOpenBorders;
+  aiBorders.checked = !!initialOffer?.aiGrantsOpenBorders;
+  const row = (title: string, children: HTMLElement[]) => el('div', { className: 'peace-deal-side' },
+    el('strong', { className: 'peace-deal-side-title', text: title }), ...children);
+  deal.body.append(
+    el('p', { className: 'muted', text: 'Trade Luxury or Strategic resources, immediate Gold, Gold per turn, and Open Borders. Gathering Storm trades Strategic resources as a stockpile lump sum; Base Game and Rise & Fall trade resource access for 30 turns. Bonus resources such as Cattle cannot be traded in Civ VI.' }),
+    row('You offer', [
+      el('label', { className: 'field' }, el('span', { text: 'Immediate Gold' }), humanGold),
+      el('label', { className: 'field' }, el('span', { text: 'Gold per turn paid by you' }), humanGpt),
+      humanResourceList,
+      humanAddResource,
+      el('label', { className: 'field' }, el('span', { text: 'GPT paid to you per offered copy' }), priceForHumanLuxury),
+      el('label', { className: 'checkbox-field' }, humanBorders, el('span', { text: 'Grant them Open Borders' })),
+    ]),
+    row(`${civLeader(other)} offers`, [
+      el('label', { className: 'field' }, el('span', { text: 'Immediate Gold' }), aiGold),
+      el('label', { className: 'field' }, el('span', { text: 'Gold per turn paid to you' }), aiGpt),
+      aiResourceList,
+      aiAddResource,
+      el('label', { className: 'field' }, el('span', { text: 'GPT you pay per received copy' }), priceForAiLuxury),
+      el('label', { className: 'checkbox-field' }, aiBorders, el('span', { text: 'Request their Open Borders' })),
+    ]),
+    button('Propose Deal', 'btn btn-primary', () => {
+      const offer: TradeTableOffer = {
+        goldFromHuman: Math.max(0, Math.floor(Number(humanGold.value) || 0)),
+        goldFromAI: Math.max(0, Math.floor(Number(aiGold.value) || 0)),
+        goldPerTurnFromHuman: Math.max(0, Math.floor(Number(humanGpt.value) || 0)),
+        goldPerTurnFromAI: Math.max(0, Math.floor(Number(aiGpt.value) || 0)),
+        resourcesFromHuman: humanResources.flatMap(({ select, amount }) => select.value ? [{ resourceId: select.value, amount: Math.max(1, Math.floor(Number(amount.value) || 1)) }] : []),
+        resourcesFromAI: aiResources.flatMap(({ select, amount }) => select.value ? [{ resourceId: select.value, amount: Math.max(1, Math.floor(Number(amount.value) || 1)) }] : []),
+        resourcePriceFromHuman: Math.max(0, Math.floor(Number(priceForHumanLuxury.value) || 0)),
+        resourcePriceFromAI: Math.max(0, Math.floor(Number(priceForAiLuxury.value) || 0)),
+        humanGrantsOpenBorders: humanBorders.checked,
+        aiGrantsOpenBorders: aiBorders.checked,
+      };
+      const result = signTradeTableAction(state, other.id, offer);
+      if (!result.ok) { toast(result.reason ?? 'Trade proposal rejected.', 'bad'); return; }
+      deal.close();
+      toast(`Trade deal signed with ${civLeader(other)}.`, 'good');
+      app.refresh();
+      openDiplomacyPanel(app);
+    }),
+  );
+}
+
+function openPeaceDealEditor(app: GameApp, targetId: number, afterSubmit: () => void): void {
+  const state = app.state;
+  const human = getCiv(state, state.humanCiv);
+  const other = getCiv(state, targetId);
+  if (!human || !other || other.isCityState) return;
+  const deal = modal(`Negotiate Peace · ${civLeader(other)}`, { wide: true });
+  const citySelect = (ownerId: number): HTMLSelectElement => {
+    const select = el('select', { className: 'select' });
+    const none = el('option', { text: 'No city' });
+    none.value = '';
+    select.append(none);
+    const cities = state.cities.filter((city) => city.owner === ownerId && !city.isCapital &&
+      state.cities.filter((candidate) => candidate.owner === ownerId).length > 1);
+    for (const city of cities) {
+      const option = el('option', { text: `${city.name} · population ${city.pop}` });
+      option.value = String(city.id);
+      select.append(option);
+    }
+    return select;
+  };
+  const humanCity = citySelect(human.id);
+  const otherCity = citySelect(other.id);
+  const humanGold = el('input', { className: 'input', attrs: { type: 'number', min: '0', max: String(Math.floor(human.gold)), value: '0' } });
+  const otherGold = el('input', { className: 'input', attrs: { type: 'number', min: '0', max: String(Math.floor(other.gold)), value: '0' } });
+  const row = (title: string, city: HTMLSelectElement, gold: HTMLInputElement) => el('div', { className: 'peace-deal-side' },
+    el('strong', { className: 'peace-deal-side-title', text: title }),
+    el('label', { className: 'field' }, el('span', { text: 'City' }), city),
+    el('label', { className: 'field' }, el('span', { text: 'Immediate Gold' }), gold),
+  );
+  deal.body.append(
+    el('p', { className: 'muted', text: 'Choose one-time Gold and city transfers for both sides. Capitals and each civilization’s last city are excluded. The other leader evaluates the offer; peace is made only if accepted.' }),
+    row(`You give to ${civLeader(other)}`, humanCity, humanGold),
+    row(`${civLeader(other)} gives to you`, otherCity, otherGold),
+    button('Propose Peace Deal', 'btn btn-primary', () => {
+      const terms: PeaceDealTerms = {
+        fromCivId: human.id,
+        toCivId: other.id,
+        goldFromOfferer: Math.max(0, Math.floor(Number(humanGold.value) || 0)),
+        goldFromRecipient: Math.max(0, Math.floor(Number(otherGold.value) || 0)),
+        cityFromOffererId: humanCity.value ? Number(humanCity.value) : undefined,
+        cityFromRecipientId: otherCity.value ? Number(otherCity.value) : undefined,
+      };
+      const result = proposePeaceDealAction(state, other.id, terms);
+      if (!result.ok) { toast(result.reason ?? 'Peace deal rejected.', 'bad'); return; }
+      deal.close();
+      toast(`Peace deal signed with ${civLeader(other)}.`, 'good');
+      app.refresh();
+      afterSubmit();
+    }),
+  );
+}
+
 export function openDiplomacyPanel(app: GameApp): void {
   const state = app.state;
   const civ = getCiv(state, state.humanCiv);
@@ -1314,7 +1487,6 @@ export function openDiplomacyPanel(app: GameApp): void {
     for (const other of known) {
       const d = civ.diplomacy[other.id];
       if (!d) continue;
-      const otherRelation = other.diplomacy[civ.id];
       const status = relationshipSummary(state, civ, other.id);
       const ourVisibility = diplomaticVisibilityLevel(state, civ, other.id);
       const theirVisibility = diplomaticVisibilityLevel(state, other, civ.id);
@@ -1334,12 +1506,35 @@ export function openDiplomacyPanel(app: GameApp): void {
       const checkTerritorialExpansionWar = canDeclareTerritorialExpansionWar(state, civ.id, other.id);
       const canPeace = canMakePeace(state, civ.id, other.id);
       const actions = el('div', { className: 'diplo-actions' });
+      const firstContact = !war && !d.greeted;
       if (war) {
-        actions.append(button('Make Peace', 'btn btn-sm btn-primary', () => {
-          const r = makePeaceAction(state, other.id);
-          if (!r.ok) toast(r.reason ?? 'Cannot make peace.', 'bad');
+        if (d.peaceOfferPending) {
+          const terms = d.peaceOfferTerms;
+          const offerSummary = terms
+            ? `Offer: ${terms.goldFromOfferer ?? 0} Gold + ${terms.cityFromOffererId === undefined ? 'no city' : state.cities.find((city) => city.id === terms.cityFromOffererId)?.name ?? 'a city'} from them; you provide ${terms.goldFromRecipient ?? 0} Gold + ${terms.cityFromRecipientId === undefined ? 'no city' : state.cities.find((city) => city.id === terms.cityFromRecipientId)?.name ?? 'a city'}.`
+            : 'They offer peace without listed concessions.';
+          actions.append(el('span', { className: 'small muted', text: offerSummary }));
+          actions.append(button('Accept Peace Deal', 'btn btn-sm btn-primary', () => {
+            const r = makePeaceAction(state, other.id);
+            if (!r.ok) toast(r.reason ?? 'Could not accept this peace deal.', 'bad');
+            app.refresh(); render();
+          }, { disabled: !canPeace }));
+          actions.append(button('Counteroffer', 'btn btn-sm btn-ghost', () => openPeaceDealEditor(app, other.id, () => openDiplomacyPanel(app))));
+          actions.append(button('Reject Offer', 'btn btn-sm btn-ghost', () => {
+            const r = rejectPeaceOfferAction(state, other.id);
+            if (!r.ok) toast(r.reason ?? 'Cannot reject this peace offer.', 'bad');
+            app.refresh(); render();
+          }));
+        } else {
+          actions.append(button('Negotiate Peace', 'btn btn-sm btn-primary', () => openPeaceDealEditor(app, other.id, () => openDiplomacyPanel(app)), { disabled: !canPeace }));
+        }
+      } else if (firstContact) {
+        actions.append(button('👋 Greet', 'btn btn-sm btn-primary', () => {
+          const r = greetAction(state, other.id);
+          if (!r.ok) toast(r.reason ?? 'Cannot greet.', 'bad');
+          else toast(`You greet ${civLeader(other)}.`, 'good');
           app.refresh(); render();
-        }, { disabled: !canPeace }));
+        }));
       } else {
         actions.append(
           button('Declare War', 'btn btn-sm btn-danger', () => {
@@ -1406,7 +1601,7 @@ export function openDiplomacyPanel(app: GameApp): void {
           }, { disabled: d.denounced }),
         );
       }
-      if (!war && !other.isCityState) {
+      if (!war && !other.isCityState && !firstContact) {
         const allianceTypes: AllianceType[] = ['research', 'cultural', 'military', 'religious', 'economic'];
         for (const [type, alliance] of Object.entries(allianceAgreements(d)) as Array<[AllianceType, AllianceAgreement]>) {
           actions.append(el('span', {
@@ -1430,72 +1625,28 @@ export function openDiplomacyPanel(app: GameApp): void {
           }));
         }
       }
-      actions.append(
-        button('Gift 50 🪙', 'btn btn-sm btn-gold', () => {
-          const r = giftGoldAction(state, other.id, 50);
-          if (!r.ok) toast(r.reason ?? 'Not enough Gold.', 'bad');
-          app.refresh(); render();
-        }, { disabled: civ.gold < 50 }),
-        button('Gift 100 🪙', 'btn btn-sm btn-gold', () => {
-          const r = giftGoldAction(state, other.id, 100);
-          if (!r.ok) toast(r.reason ?? 'Not enough Gold.', 'bad');
-          app.refresh(); render();
-        }, { disabled: civ.gold < 100 }),
-      );
-      if (!war) {
-        actions.append(
-          button(d.greeted ? '👋 Greeted' : '👋 Greet', 'btn btn-sm btn-ghost', () => {
-            const r = greetAction(state, other.id);
-            if (!r.ok) toast(r.reason ?? 'Cannot greet.', 'bad');
-            else toast(`You greet ${civLeader(other)}. Relations improve.`, 'good');
+      if (!war && !firstContact && !other.isCityState) {
+        if (d.tradeOfferPending) {
+          const offer = d.tradeOfferPending;
+          const aiResources = offer.resourcesFromAI ?? (offer.resourceFromAI ? [offer.resourceFromAI] : []);
+          const humanResources = offer.resourcesFromHuman ?? (offer.resourceFromHuman ? [offer.resourceFromHuman] : []);
+          const offeredResource = aiResources.map((item) => `${item.amount} ${RESOURCE_BY_ID[item.resourceId]?.name ?? item.resourceId}`).join(', ');
+          const requestedResource = humanResources.map((item) => `${item.amount} ${RESOURCE_BY_ID[item.resourceId]?.name ?? item.resourceId}`).join(', ');
+          actions.append(el('span', { className: 'small muted', text:
+            `Trade offer: ${offer.goldFromAI ?? 0} Gold + ${offer.goldPerTurnFromAI ?? 0} GPT from them; ${offer.goldFromHuman ?? 0} Gold + ${offer.goldPerTurnFromHuman ?? 0} GPT from you${offeredResource ? `; ${offeredResource}` : ''}${requestedResource ? `; ${requestedResource}` : ''}${offer.aiGrantsOpenBorders ? '; they grant Open Borders' : ''}${offer.humanGrantsOpenBorders ? '; you grant Open Borders' : ''}.` }));
+          actions.append(button('Accept Deal', 'btn btn-sm btn-primary', () => {
+            const result = acceptTradeOfferAction(state, other.id);
+            if (!result.ok) toast(result.reason ?? 'Could not accept the trade offer.', 'bad');
             app.refresh(); render();
-          }, { disabled: !!d.greeted }),
-          button(d.tradeAgreement ? `Mutual Gold Agreement (${d.tradeTurns ?? 0}t)` : 'Mutual Gold Agreement', 'btn btn-sm btn-ghost', () => {
-            const r = tradeAgreementAction(state, other.id);
-            if (!r.ok) toast(r.reason ?? 'Cannot trade.', 'bad');
+          }));
+          actions.append(button('Reject', 'btn btn-sm btn-ghost', () => {
+            const result = rejectTradeOfferAction(state, other.id);
+            if (!result.ok) toast(result.reason ?? 'Could not reject the trade offer.', 'bad');
             app.refresh(); render();
-          }, { disabled: d.attitude < -10 }),
-          button(d.openBorders ? `Access their lands (${d.openBordersTurns ?? '—'}t)` : 'Access their lands', 'btn btn-sm btn-ghost', () => {
-            const r = openBordersAction(state, other.id);
-            if (!r.ok) toast(r.reason ?? 'Cannot open borders.', 'bad');
-            app.refresh(); render();
-          }, { disabled: (otherRelation?.attitude ?? 0) < 0 || !civ.civics.includes('earlyEmpire') || !other.civics.includes('earlyEmpire') }),
-          button(otherRelation?.openBorders
-            ? `Grant access (${otherRelation.openBordersTurns ?? '—'}t)`
-            : 'Grant access', 'btn btn-sm btn-ghost', () => {
-            const r = openBordersAction(state, other.id, true);
-            if (!r.ok) toast(r.reason ?? 'Cannot grant access.', 'bad');
-            app.refresh(); render();
-          }, { disabled: !civ.civics.includes('earlyEmpire') || !other.civics.includes('earlyEmpire') }),
-        );
-        const sellOptions = luxuryTradeOptions(state, civ.id);
-        const buyOptions = luxuryTradeOptions(state, other.id);
-        const activeLuxuryDeals = (state.luxuryResourceDeals ?? []).filter((deal) =>
-          deal.turnsRemaining > 0 && ((deal.sellerId === civ.id && deal.buyerId === other.id) ||
-            (deal.sellerId === other.id && deal.buyerId === civ.id)));
-        if (sellOptions.length || buyOptions.length || activeLuxuryDeals.length) {
-          const resourceDeals = el('details', { className: 'luxury-deal-options' });
-          resourceDeals.append(el('summary', { text: 'Luxury resource deals' }));
-          for (const deal of activeLuxuryDeals) {
-            const direction = deal.sellerId === civ.id ? 'You provide' : 'You receive';
-            resourceDeals.append(el('div', { className: 'small muted', text:
-              `${direction} ${RESOURCE_BY_ID[deal.resourceId]?.name ?? deal.resourceId} · ${deal.turnsRemaining} turns · ${deal.sellerId === civ.id ? '+2' : '−2'} Gold/turn` }));
-          }
-          for (const option of sellOptions) {
-            resourceDeals.append(button(`Sell ${option.name} (+2 Gold/turn)`, 'btn btn-sm btn-ghost', () => {
-              const result = luxuryResourceDealAction(state, other.id, option.resourceId, 'sell');
-              if (!result.ok) toast(result.reason ?? 'Luxury trade was refused.', 'bad');
-              app.refresh(); render();
-            }, { disabled: (otherRelation?.attitude ?? 0) < -10, title: `${option.availableCopies} spare copy/copies available.` }));
-          }
-          for (const option of buyOptions) {
-            resourceDeals.append(button(`Buy ${option.name} (costs 2 Gold/turn)`, 'btn btn-sm btn-ghost', () => {
-              const result = luxuryResourceDealAction(state, other.id, option.resourceId, 'buy');
-              if (!result.ok) toast(result.reason ?? 'Luxury trade was refused.', 'bad');
-              app.refresh(); render();
-            }, { disabled: (otherRelation?.attitude ?? 0) < -10, title: `${option.availableCopies} spare copy/copies available.` }));
-          }
-          actions.append(resourceDeals);
+          }));
+          actions.append(button('Counteroffer', 'btn btn-sm btn-ghost', () => openTradeTableEditor(app, other.id, offer)));
+        } else {
+          actions.append(button('Make Deal', 'btn btn-sm btn-primary', () => openTradeTableEditor(app, other.id)));
         }
       }
       majorList.append(el('div', { className: `diplo-card ${war ? 'at-war' : ''}` },
@@ -1866,7 +2017,7 @@ export function openRankingsPanel(app: GameApp): void {
       { key: 'science', label: 'Science', iconText: '🚀', desc: 'Launch a satellite, land on the Moon and colonize Mars.', color: '#63c6e8' },
       { key: 'culture', label: 'Culture', iconText: '🎭', desc: 'Attract enough tourists from every civilization.', color: '#c98ce8' },
       { key: 'religion', label: 'Religion', iconText: '🕊️', desc: 'Convert 60% of the world’s cities to your religion.', color: '#f0e6c8' },
-      { key: 'diplomatic', label: 'Diplomatic', iconText: '🕊️', desc: `${civ.diplomaticVictoryPoints} / 20 Diplomatic Victory Points. World Congress is not yet implemented.`, color: '#76c7a3' },
+      { key: 'diplomatic', label: 'Diplomatic', iconText: '🕊️', desc: `${civ.diplomaticVictoryPoints} / 20 Diplomatic Victory Points. Scored Competitions are partly modeled; World Congress resolutions and Emergencies are not yet implemented.`, color: '#76c7a3' },
     ] satisfies { key: keyof typeof p; label: string; iconText: string; desc: string; color: string }[])
       .filter((row) => row.key !== 'diplomatic' || gameHasExpansion(state, 'gatheringStorm'));
     for (const r of rowsData) {

@@ -52,7 +52,7 @@ export function luxuryTradeOptions(state: GameState, sellerId: number): LuxuryDe
 }
 
 export function createLuxuryResourceDeal(
-  state: GameState, sellerId: number, buyerId: number, resourceId: string,
+  state: GameState, sellerId: number, buyerId: number, resourceId: string, goldPerTurn = 2,
 ): { ok: boolean; reason?: string; deal?: LuxuryResourceDeal } {
   const seller = state.civs.find((civ) => civ.id === sellerId);
   const buyer = state.civs.find((civ) => civ.id === buyerId);
@@ -60,6 +60,7 @@ export function createLuxuryResourceDeal(
     return { ok: false, reason: 'Luxury transfers require two living major civilizations.' };
   }
   if (RESOURCE_BY_ID[resourceId]?.kind !== 'luxury') return { ok: false, reason: 'Choose a Luxury resource.' };
+  if (!Number.isInteger(goldPerTurn) || goldPerTurn < 0) return { ok: false, reason: 'Gold per turn must be a non-negative whole number.' };
   const sellerRelation = seller.diplomacy[buyer.id];
   const buyerRelation = buyer.diplomacy[seller.id];
   if (!sellerRelation?.met || !buyerRelation?.met) return { ok: false, reason: 'You have not met this civilization.' };
@@ -75,7 +76,7 @@ export function createLuxuryResourceDeal(
   const deals = state.luxuryResourceDeals ??= [];
   const deal: LuxuryResourceDeal = {
     id: deals.reduce((max, entry) => Math.max(max, entry.id), 0) + 1,
-    resourceId, sellerId, buyerId, goldPerTurn: 2, turnsRemaining: duration,
+    resourceId, sellerId, buyerId, goldPerTurn, turnsRemaining: duration,
   };
   deals.push(deal);
   sellerRelation.attitude += 2;
@@ -85,7 +86,7 @@ export function createLuxuryResourceDeal(
     const other = civ.id === seller.id ? buyer : seller;
     state.notifications.push({
       id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
-      text: `${RESOURCE_BY_ID[resourceId]?.name ?? resourceId} Luxury deal with ${other.leader}: ${civ.id === seller.id ? '+2' : '−2'} Gold per turn for ${duration} turns.`,
+      text: `${RESOURCE_BY_ID[resourceId]?.name ?? resourceId} Luxury deal with ${other.leader}: ${civ.id === seller.id ? `+${goldPerTurn}` : `−${goldPerTurn}`} Gold per turn for ${duration} turns.`,
       type: 'diplo',
     });
   }

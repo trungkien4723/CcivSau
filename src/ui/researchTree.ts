@@ -16,6 +16,8 @@ import {
 import { contentPackIncludes, gameHasExpansion, improvementRequiredCivic, improvementRequiredTech, rulesetIncludes } from '../game/ruleset';
 import { setCivicAction, setResearchAction } from '../game/actions';
 import { civYields } from '../game/yields';
+import { allianceAgreement } from '../game/alliances';
+import { getCiv } from '../game/map';
 import type { GameApp } from './app';
 import { button, el, fmt, modal, progressLine, toast } from './dom';
 import { ERA_ICON, eraLabel } from './icons';
@@ -262,6 +264,25 @@ function openTree(app: GameApp, track: Track): void {
     const node = currentId ? byId.get(currentId) : undefined;
     const yields = civYields(state, civ);
     const progress = tech ? civ.researchProgress : civ.civicProgress;
+    let researchScience = yields.science;
+    if (tech && civ.researching && gameHasExpansion(state, 'riseAndFall')) {
+      for (const [allyId, relation] of Object.entries(civ.diplomacy)) {
+        const ally = getCiv(state, Number(allyId));
+        const agreement = allianceAgreement(relation, 'research');
+        if (!ally?.alive || !agreement || agreement.turns <= 0 || agreement.level < 3) continue;
+        if (ally.techs.includes(civ.researching) || ally.researching === civ.researching) {
+          researchScience += civYields(state, ally).science * 0.1;
+        }
+      }
+    }
+    const researchTurnsLeft = tech && node && currentId === civ.researching && researchScience > 0
+      ? Math.ceil(Math.max(0, techCost(state, node.id) - progress - civ.scienceOverflow) / researchScience)
+      : undefined;
+    const researchEstimate = tech && node && currentId === civ.researching
+      ? researchTurnsLeft !== undefined
+        ? `About ${researchTurnsLeft} ${researchTurnsLeft === 1 ? 'turn' : 'turns'} remaining at current Science output`
+        : 'Paused · no Science output'
+      : undefined;
     const queuedId = goalId();
     const goal = queuedId && queuedId !== currentId ? byId.get(queuedId) : undefined;
     status.replaceChildren(
@@ -269,6 +290,11 @@ function openTree(app: GameApp, track: Track): void {
         el('strong', { text: node ? `${tech ? 'Researching' : 'Developing'} ${node.name}` : `Choose a ${tech ? 'technology' : 'civic'}` }),
         goal ? el('div', { className: 'small muted', text: `Queued goal: ${goal.name}` }) : null,
         node ? progressLine(progress, cost(node.id), `${fmt(progress)} / ${fmt(cost(node.id))}`, tech ? '#63c6e8' : '#c98ce8') : null,
+        researchEstimate ? el('div', {
+          className: 'small research-turn-estimate',
+          text: researchEstimate,
+          title: 'Estimate assumes Science output stays constant; future boosts, one-time effects, and yield changes can alter it.',
+        }) : null,
       ),
       el('span', { className: 'small muted', text: `${fmt(tech ? yields.science : yields.culture, 1)} ${currency}/turn` }),
     );

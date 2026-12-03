@@ -385,7 +385,9 @@ export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: 
       y.food += 2;
       y.production += 2;
     }
-    if (civ.civ === 'russia' && civ.leader === 'Peter the Great' && destinationOwner) {
+    // Peter's Grand Embassy applies to Trade Routes to more advanced
+    // civilizations. City-States are not civilizations for this ability.
+    if (civ.civ === 'russia' && civ.leader === 'Peter the Great' && destinationOwner && !destinationOwner.isCityState) {
       y.science += Math.floor(Math.max(0, destinationOwner.techs.length - civ.techs.length) / 3);
       y.culture += Math.floor(Math.max(0, destinationOwner.civics.length - civ.civics.length) / 3);
     }

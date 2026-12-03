@@ -18,6 +18,7 @@ uses simple vector/emoji graphics, and is built with TypeScript + Vite + Canvas 
 - Barbarians, goody huts, natural wonders, eras/ages
 - Unit promotions, all four victory types + score victory
 - AI opponents and city-state AI
+- Data-only balance mods in `mods/`, selectable per new game
 
 ## Civilizations
 
@@ -53,3 +54,10 @@ the TWA packaging.
 Pull requests welcome. Please keep `npm run build` and `npm test` green.
 Game logic lives in `src/game/` (pure, deterministic, serializable);
 rendering and UI live in `src/ui/`.
+
+## Mods
+
+Create a folder under `mods/` with a `mod.json` file to add a selectable,
+data-only balance mod. See [mods/README.md](mods/README.md) and the example
+mod for the format and its current limits. Mods are selected per new game and
+their IDs are stored with the save.

@@ -355,14 +355,57 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
     case 'babylon': return result(theirDistricts.kinds.size >= ourDistricts.kinds.size, theirDistricts.kinds.size < Math.max(2, ourDistricts.kinds.size - 1));
     case 'spain': return result(sameReligion, cityMajorityReligion(state, target) !== null && !sameReligion);
     case 'sumeria': {
-      const allianceCount = (civ: Civ) => Object.values(civ.diplomacy).filter((d) =>
-        Object.values(d.alliances ?? {}).some((alliance) => alliance.turns > 0)).length;
-      const ourAlliances = allianceCount(actor);
-      const theirAlliances = allianceCount(target);
-      return result(theirAlliances >= ourAlliances, theirAlliances === 0 && ourAlliances > 0);
+      // Ally of Enkidu's source triggers on the subject declaring friendship
+      // with Gilgamesh and on the subject denouncing one of Gilgamesh's friends.
+      const declaredFriend = !!target.diplomacy[actor.id]?.friendship;
+      const denouncedOurFriend = Object.entries(actor.diplomacy).some(([friendId, relation]) =>
+        Number(friendId) !== target.id && relation.friendship &&
+        !!target.diplomacy[Number(friendId)]?.denounced);
+      const friendshipKey = `allyOfEnkiduFriendTurn:${actor.id}`;
+      const denouncementKey = `allyOfEnkiduDenouncedFriendTurn:${actor.id}`;
+      let friendshipTurn = target.flags[friendshipKey];
+      if (declaredFriend && friendshipTurn === undefined) {
+        friendshipTurn = state.turn;
+        target.flags[friendshipKey] = friendshipTurn;
+      }
+      // The denouncement trigger persists after the public denunciation timer
+      // ends. Older saves have no event stamp, so seed the initial value from
+      // a still-active relation when first evaluated.
+      let denouncementTurn = target.flags[denouncementKey];
+      if (denouncementTurn === undefined && denouncedOurFriend) {
+        denouncementTurn = state.turn;
+        target.flags[denouncementKey] = denouncementTurn;
+      }
+      const friendshipOpinion = friendshipTurn === undefined ? 0 : Math.max(0,
+        12 - Math.floor(Math.max(0, state.turn - friendshipTurn) / 10));
+      const denouncementOpinion = denouncementTurn === undefined ? 0 : Math.min(0,
+        -12 + Math.floor(Math.max(0, state.turn - denouncementTurn) / 10));
+      return friendshipOpinion + denouncementOpinion;
     }
-    case 'scythia': return result(!!target.diplomacy[actor.id]?.friendship,
-      (target.flags[`surpriseWarAgainstFriend:${actor.id}`] ?? 0) > 0);
+    case 'scythia': {
+      const friendship = !!target.diplomacy[actor.id]?.friendship;
+      const friendshipKey = `backstabAverseFriendTurn:${actor.id}`;
+      const surpriseWarKey = `backstabAverseSurpriseWarTurn:${actor.id}`;
+      let friendshipTurn = target.flags[friendshipKey];
+      if (friendship && friendshipTurn === undefined) {
+        friendshipTurn = state.turn;
+        target.flags[friendshipKey] = friendshipTurn;
+      }
+      const recordedSurpriseWars = target.flags[`surpriseWarAgainstFriend:${actor.id}`] ?? 0;
+      let surpriseWarTurn = target.flags[surpriseWarKey];
+      if (surpriseWarTurn === undefined && recordedSurpriseWars > 0) {
+        surpriseWarTurn = state.turn;
+        target.flags[surpriseWarKey] = surpriseWarTurn;
+      }
+      // Extracted Base arguments: friendship starts at +1 and increases by
+      // +1 every 10 turns up to +12; Surprise War starts at -10 and recovers
+      // by 1 every 10 turns. Native renewal/stacking behavior remains open.
+      const friendshipOpinion = friendshipTurn === undefined ? 0 : Math.min(12,
+        1 + Math.floor(Math.max(0, state.turn - friendshipTurn) / 10));
+      const surpriseWarOpinion = surpriseWarTurn === undefined ? 0 : Math.min(0,
+        -10 + Math.floor(Math.max(0, state.turn - surpriseWarTurn) / 10));
+      return friendshipOpinion + surpriseWarOpinion;
+    }
     case 'persia': {
       if (actor.leaderVariantId === 'naderShah') {
         const landArmySize = (civ: Civ) => militaryUnits(state, civ)
@@ -430,7 +473,19 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
       ? result(theirYield().science < ourYield().science && theirYield().culture < ourYield().culture,
         theirYield().science > ourYield().science && theirYield().culture > ourYield().culture)
       : result(theirYield().science >= ourYield().science, theirYield().science < ourYield().science * 0.7);
-    case 'zulu': return result(theirArmy.some((unit) => (unit.formationSize ?? 1) > 1), !theirArmy.some((unit) => (unit.formationSize ?? 1) > 1) && ourArmy.some((unit) => (unit.formationSize ?? 1) > 1));
+    case 'zulu': {
+      // Horn, Chest, Loins concerns land Corps and Armies specifically;
+      // naval Fleets/Armadas must not count toward Shaka's comparison.
+      const landFormations = (army: Unit[]) => army.filter((unit) =>
+        UNIT_BY_ID[unit.type]?.domain === 'land' && (unit.formationSize ?? 1) > 1).length;
+      const ourLandFormations = landFormations(ourArmy);
+      const theirLandFormations = landFormations(theirArmy);
+      // The source says Shaka likes civilizations that form many Corps and
+      // Armies and dislikes those with few, but publishes no numeric threshold.
+      // Compare the two counts as a first-pass relative heuristic.
+      return result(theirLandFormations > 0 && theirLandFormations >= ourLandFormations,
+        theirLandFormations < ourLandFormations);
+    }
     case 'poland': return result(theirYield().faithIncome >= ourYield().faithIncome, theirYield().faithIncome < ourYield().faithIncome * 0.6);
     case 'cree': {
       const count = (civ: Civ) => Object.values(civ.diplomacy).filter((d) =>

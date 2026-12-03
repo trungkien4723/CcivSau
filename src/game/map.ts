@@ -956,6 +956,25 @@ export function computeVisibility(state: GameState, civId: number): void {
       reveal(tile, sight, sentry);
     }
   }
+  // Sleep is persistent, but units wake when an enemy enters their sight.
+  // The shared visibility map handles line-of-sight; the distance check keeps
+  // a distant enemy spotted by an ally from waking every sleeper.
+  for (const unit of state.units) {
+    if (unit.owner !== civId || !unit.sleeping) continue;
+    const unitTile = getTile(state, unit.q, unit.r);
+    const def = UNIT_BY_ID[unit.type];
+    if (!unitTile || !def) continue;
+    const sight = (def.sight ?? 2) + (unitTile.hills ? 1 : 0) +
+      (civ.bonusMods.sight ?? 0) + (civ.civ === 'portugal' ? 1 : 0) +
+      unit.promotions.reduce((bonus, id) => bonus + (PROMOTION_BY_ID[id]?.sight ?? 0), 0);
+    const enemySpotted = state.units.some((enemy) => {
+      if (enemy.owner === civId) return false;
+      if (enemy.owner >= 0 && (!getCiv(state, enemy.owner)?.alive || !isAtWar(state, civId, enemy.owner))) return false;
+      const enemyTile = getTile(state, enemy.q, enemy.r);
+      return !!enemyTile && civ.visible[tileKey(enemy.q, enemy.r)] === 1 && hexDistance(unit.q, unit.r, enemy.q, enemy.r) <= sight;
+    });
+    if (enemySpotted) unit.sleeping = false;
+  }
 }
 
 /** Military Alliances of Level 2+ share vision normally; Poundmaker shares it through every active Alliance type. */

@@ -1075,6 +1075,55 @@ export function cityHousedGreatWorkTourism(state: GameState, civ: Civ, city: Cit
   return tourism;
 }
 
+/** Tourism contributed by this city's improved tiles, before global tourism modifiers. */
+export function cityImprovementTourism(state: GameState, civ: Civ, city: City): number {
+  const tiles = state.tiles.filter((tile) => tile.owner === civ.id && tile.cityId === city.id &&
+    hexDistance(tile.q, tile.r, city.q, city.r) <= 3 &&
+    tile.improvement && !tile.improvementPillaged);
+  const goldenGateBonus = state.tiles.some((tile) => tile.owner === civ.id && tile.cityId === city.id &&
+    tile.wonder === 'goldenGateBridge');
+  const hasFlight = hasTech(civ, 'flight');
+  const hasCristoRedentor = state.tiles.some((tile) => tile.owner === civ.id && tile.wonder === 'cristoRedentor');
+  let tourism = 0;
+
+  for (const tile of tiles) {
+    const improvement = tile.improvement!;
+    const yields = tileYields(state, tile, civ);
+    if (hasFlight) {
+      let cultureTourism = ['greatWall', 'sphinx', 'chateau', 'pairidaeza', 'chemamull'].includes(improvement)
+        ? yields.culture : 0;
+      if (civ.civ === 'gaul' && improvement === 'mine') cultureTourism += yields.culture;
+      if (civ.civ === 'scotland' && improvement === 'golfCourse') cultureTourism += yields.culture;
+      if (civ.civ === 'indonesia' && improvement === 'kampung') cultureTourism += yields.food;
+      if (improvement === 'batey') cultureTourism += yields.culture;
+
+      const faithTourism = ['kurgan', 'colossalHead', 'rockHewnChurch'].includes(improvement) ? yields.faith : 0;
+      tourism += cultureTourism + faithTourism;
+      if (goldenGateBonus) {
+        if (improvement && (
+          (IMPROVEMENT_BY_ID[improvement]?.yields?.culture ?? 0) > 0 || improvement === 'greatWall' ||
+          improvement === 'iceHockeyRink' || (improvement === 'colossalHead' && civ.civics.includes('humanism')) ||
+          (improvement === 'seastead' && tileNeighbors(state, tile).some((neighbor) => neighbor.feature === 'reef'))
+        )) tourism += yields.culture;
+        if (['kurgan', 'colossalHead', 'rockHewnChurch'].includes(improvement)) tourism += yields.faith;
+        if (improvement === 'batey') tourism += yields.culture;
+      }
+    }
+    if (improvement === 'seastead') {
+      const reefTourism = tileNeighbors(state, tile).filter((neighbor) => neighbor.feature === 'reef').length;
+      tourism += reefTourism * (1 + Number(goldenGateBonus));
+    }
+    if (civ.civ === 'sweden' && improvement === 'openAirMuseum') {
+      tourism += swedishCityCenterTerrainTypeCount(state, civ) * 2;
+    }
+    if (improvement === 'seasideResort') {
+      const resortTourism = Math.max(0, tileAppeal(state, tile));
+      tourism += resortTourism * (hasCristoRedentor ? 2 : 1) + (goldenGateBonus ? resortTourism : 0);
+    }
+  }
+  return tourism;
+}
+
 function isBuildingPillaged(state: GameState, city: City, buildingId: string): boolean {
   return cityBuildingIsPillaged(city, buildingId) || state.tiles.some((tile) => tile.cityId === city.id &&
     tile.district?.buildings.includes(buildingId) &&
@@ -2296,7 +2345,7 @@ export function cityStats(state: GameState, city: City): CityStats {
   if (civ) addYields(y, cityStateYieldBonus(state, civ, city));
 
   if (hasActivePolicy(civ, 'meritocracy')) y.culture += specialtyDistricts;
-  if (hasActiveGovernment(civ, 'digitalDemocracy')) y.culture += specialtyDistricts * 2;
+  y.culture += specialtyDistricts * (mods.culturePerSpecialtyDistrict ?? 0);
 
   if (hasGovernmentEffect(civ, 'autocracy')) {
     let qualifyingBuildings = city.buildings.filter((id) => id === 'palace').length;
@@ -2404,11 +2453,11 @@ export function cityStats(state: GameState, city: City): CityStats {
   const victoriaIndustrialBuildingPct = civ?.civ === 'england' && civ.leaderVariantId === 'victoriaAgeOfSteam' && city.owner === civ.id
     ? cityBuildings(state, city).filter((id) => BUILDING_BY_ID[id]?.district === 'industrialZone').length * 10
     : 0;
-  const governmentLocalProductionPct = hasActiveGovernment(civ, 'corporateLibertarianism')
-    ? state.tiles.filter((tile) => tile.cityId === city.id && tile.district?.complete && !tile.district.pillaged &&
-      (tile.district.type === 'commercialHub' || tile.district.type === 'encampment' ||
-        DISTRICT_BY_ID[tile.district.type]?.replaces === 'commercialHub' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'encampment')).length * 10
-    : 0;
+  const productionPctPerCommercialHubOrEncampment = mods.productionPerCommercialHubEncampmentPct ?? 0;
+  const governmentLocalProductionPct = state.tiles.filter((tile) => tile.cityId === city.id && tile.district?.complete && !tile.district.pillaged &&
+    (tile.district.type === 'commercialHub' || tile.district.type === 'encampment' ||
+      DISTRICT_BY_ID[tile.district.type]?.replaces === 'commercialHub' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'encampment')).length *
+    productionPctPerCommercialHubOrEncampment;
   const governorEstablishedHere = activeGovernor?.civ.id === civ?.id && hasEstablishedGovernor(state, city.id);
   if (gameHasExpansion(state, 'riseAndFall') && hasGovernmentEffect(civ, 'communism') && governorEstablishedHere) {
     y.production += city.pop * 0.6;
@@ -2753,12 +2802,13 @@ export function civYields(state: GameState, civ: Civ): CivYields {
       : 0;
     tourism += (renewableImprovementPower + hydroPower + cardiffPower + governmentPower) * 3;
   }
-  const goldenGateCities = new Set(state.tiles.filter((tile) =>
+  const goldenGateBridgeCities = new Set(state.tiles.filter((tile) =>
     tile.owner === civ.id && tile.wonder === 'goldenGateBridge' && tile.cityId !== undefined,
   ).map((tile) => tile.cityId!));
+  const doubledNationalParkCities = new Set(goldenGateBridgeCities);
   if (goldenAgeDedicationApplies(civ, 'wishYouWereHere')) {
     for (const city of state.cities) {
-      if (city.owner === civ.id && governorForCity(state, city.id)?.civ.id === civ.id) goldenGateCities.add(city.id);
+      if (city.owner === civ.id && governorForCity(state, city.id)?.civ.id === civ.id) doubledNationalParkCities.add(city.id);
     }
   }
   if (hasTech(civ, 'flight')) {
@@ -2786,17 +2836,17 @@ export function civYields(state: GameState, civ: Civ): CivYields {
       tourism += state.tiles.filter((tile) => tile.owner === civ.id && tile.improvement === 'golfCourse' && !tile.improvementPillaged)
         .reduce((sum, tile) => sum + tileYields(state, tile, civ).culture, 0);
     }
-    tourism += state.tiles.filter((tile) => tile.owner === civ.id && tile.cityId !== undefined && goldenGateCities.has(tile.cityId) &&
+    tourism += state.tiles.filter((tile) => tile.owner === civ.id && tile.cityId !== undefined && goldenGateBridgeCities.has(tile.cityId) &&
       tile.improvement && !tile.improvementPillaged &&
       ((IMPROVEMENT_BY_ID[tile.improvement]?.yields?.culture ?? 0) > 0 || tile.improvement === 'greatWall' ||
         tile.improvement === 'iceHockeyRink' ||
         (tile.improvement === 'colossalHead' && civ.civics.includes('humanism')) ||
         (tile.improvement === 'seastead' && tileNeighbors(state, tile).some((neighbor) => neighbor.feature === 'reef'))))
       .reduce((sum, tile) => sum + tileYields(state, tile, civ).culture, 0);
-    tourism += state.tiles.filter((tile) => tile.owner === civ.id && tile.cityId !== undefined && goldenGateCities.has(tile.cityId) &&
+    tourism += state.tiles.filter((tile) => tile.owner === civ.id && tile.cityId !== undefined && goldenGateBridgeCities.has(tile.cityId) &&
       ['kurgan', 'colossalHead', 'rockHewnChurch'].includes(tile.improvement ?? '') && !tile.improvementPillaged)
       .reduce((sum, tile) => sum + tileYields(state, tile, civ).faith, 0);
-    tourism += state.tiles.filter((tile) => tile.owner === civ.id && tile.cityId !== undefined && goldenGateCities.has(tile.cityId) &&
+    tourism += state.tiles.filter((tile) => tile.owner === civ.id && tile.cityId !== undefined && goldenGateBridgeCities.has(tile.cityId) &&
       tile.improvement === 'batey' && !tile.improvementPillaged)
       .reduce((sum, tile) => sum + tileYields(state, tile, civ).culture, 0);
     // These improvements convert their Faith output (rather than Culture) to Tourism after Flight.
@@ -2810,7 +2860,7 @@ export function civYields(state: GameState, civ: Civ): CivYields {
   const seasteadReefTourism = state.tiles.filter((tile) => tile.owner === civ.id && tile.improvement === 'seastead' && !tile.improvementPillaged)
     .reduce((sum, tile) => sum + tileNeighbors(state, tile).filter((neighbor) => neighbor.feature === 'reef').length, 0);
   tourism += seasteadReefTourism + state.tiles.filter((tile) => tile.owner === civ.id && tile.cityId !== undefined &&
-    goldenGateCities.has(tile.cityId) && tile.improvement === 'seastead' && !tile.improvementPillaged)
+    goldenGateBridgeCities.has(tile.cityId) && tile.improvement === 'seastead' && !tile.improvementPillaged)
     .reduce((sum, tile) => sum + tileNeighbors(state, tile).filter((neighbor) => neighbor.feature === 'reef').length, 0);
   if (civ.civ === 'sweden') {
     tourism += state.tiles.filter((tile) => tile.owner === civ.id && tile.improvement === 'openAirMuseum' && !tile.improvementPillaged).length *
@@ -2818,11 +2868,11 @@ export function civYields(state: GameState, civ: Civ): CivYields {
   }
   const seasideResortTiles = state.tiles.filter((tile) => tile.owner === civ.id && tile.improvement === 'seasideResort' && !tile.improvementPillaged);
   const seasideResortTourism = seasideResortTiles.reduce((sum, tile) => sum + Math.max(0, tileAppeal(state, tile)), 0);
-  const goldenGateResortTourism = seasideResortTiles.filter((tile) => tile.cityId !== undefined && goldenGateCities.has(tile.cityId))
+  const goldenGateResortTourism = seasideResortTiles.filter((tile) => tile.cityId !== undefined && goldenGateBridgeCities.has(tile.cityId))
     .reduce((sum, tile) => sum + Math.max(0, tileAppeal(state, tile)), 0);
   const hasCristoRedentor = state.tiles.some((tile) => tile.owner === civ.id && tile.wonder === 'cristoRedentor');
   tourism += seasideResortTourism * (hasCristoRedentor ? 2 : 1) + goldenGateResortTourism;
-  tourism += nationalParkTourism(state, civ.id, goldenGateCities);
+  tourism += nationalParkTourism(state, civ.id, doubledNationalParkCities);
   if (hasActivePolicy(civ, 'inspiration')) greatPeople.scientist += 2;
   if (hasActivePolicy(civ, 'revelation')) greatPeople.prophet += 2;
   if (hasActivePolicy(civ, 'strategos')) greatPeople.general += 2;
@@ -2860,6 +2910,13 @@ export function civYields(state: GameState, civ: Civ): CivYields {
     if (deal.turnsRemaining <= 0 || !partner?.alive || civ.diplomacy[partner.id]?.war) continue;
     if (deal.sellerId === civ.id) total.gold += deal.goldPerTurn;
     if (deal.buyerId === civ.id) total.gold -= deal.goldPerTurn;
+  }
+  for (const deal of state.goldPerTurnDeals ?? []) {
+    const partnerId = deal.sellerId === civ.id ? deal.buyerId : deal.buyerId === civ.id ? deal.sellerId : undefined;
+    const partner = partnerId === undefined ? undefined : getCiv(state, partnerId);
+    if (deal.turnsRemaining <= 0 || !partner?.alive || civ.diplomacy[partner.id]?.war) continue;
+    if (deal.sellerId === civ.id) total.gold += deal.amount;
+    if (deal.buyerId === civ.id) total.gold -= deal.amount;
   }
   if (civ.civ === 'netherlands') {
     // Radio Oranje applies to the Netherlands' own international Trade Routes,

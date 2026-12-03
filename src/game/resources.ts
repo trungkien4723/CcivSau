@@ -207,13 +207,22 @@ export function processStrategicResourceIncome(state: GameState, civ: Civ): void
 export function strategicResourceAccessCount(state: GameState, civ: Civ, resourceId: string): number {
   const resource = RESOURCE_BY_ID[resourceId];
   if (resource?.kind !== 'strategic' || resource.revealTech && !civ.techs.includes(resource.revealTech)) return 0;
-  return state.tiles.filter((tile) => {
+  const ownedCopies = state.tiles.filter((tile) => {
     const owner = tile.owner === undefined ? undefined : state.civs.find((candidate) => candidate.id === tile.owner);
     const cityStateAccess = !!owner?.isCityState && getSuzerain(state, owner.id) === civ.id;
     if ((tile.owner !== civ.id && !cityStateAccess) || tile.resource !== resourceId || tile.improvementPillaged) return false;
     const automatic = !!tile.wonder || !!tile.district?.complete || state.cities.some((city) => city.q === tile.q && city.r === tile.r);
     return automatic || !resource.improvement || tile.improvement === resourceImprovementForTile(resource, tile);
   }).length;
+  let tradedCopies = 0;
+  for (const deal of state.strategicResourceAccessDeals ?? []) {
+    if (deal.resourceId !== resourceId || deal.turnsRemaining <= 0) continue;
+    const partnerId = deal.sellerId === civ.id ? deal.buyerId : deal.buyerId === civ.id ? deal.sellerId : undefined;
+    if (partnerId === undefined || civ.diplomacy[partnerId]?.war) continue;
+    if (deal.buyerId === civ.id) tradedCopies += deal.amount;
+    if (deal.sellerId === civ.id) tradedCopies -= deal.amount;
+  }
+  return Math.max(0, ownedCopies + tradedCopies);
 }
 
 export function processStrategicResourceMaintenance(state: GameState, civ: Civ): void {

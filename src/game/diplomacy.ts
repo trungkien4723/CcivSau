@@ -873,6 +873,7 @@ export function declareWar(state: GameState, attackerId: number, defenderId: num
       if (!scythia.alive || scythia.civ !== 'scythia' || scythia.id === attackerId) continue;
       const agendaKey = `surpriseWarAgainstFriend:${scythia.id}`;
       attacker.flags[agendaKey] = (attacker.flags[agendaKey] ?? 0) + 1;
+      attacker.flags[`backstabAverseSurpriseWarTurn:${scythia.id}`] = state.turn;
     }
   }
   da.friendship = false;
@@ -983,10 +984,15 @@ export function declareWar(state: GameState, attackerId: number, defenderId: num
   return true;
 }
 
-export function makePeace(state: GameState, aId: number, bId: number): boolean {
+export function makePeace(state: GameState, aId: number, bId: number, acceptedByHumanId?: number): boolean {
   const a = getCiv(state, aId);
   const b = getCiv(state, bId);
   if (!a || !b) return false;
+  const humanParty = a.isHuman ? a : b.isHuman ? b : undefined;
+  // AI diplomacy must offer peace to a human and wait for an explicit player
+  // action. Keep this invariant at the mutation boundary so a new call site
+  // cannot silently end the player's war again.
+  if (humanParty && acceptedByHumanId !== humanParty.id) return false;
   const da = ensureDiplomacy(a, bId);
   const db = ensureDiplomacy(b, aId);
   if (!da.war || !db.war) return false;
@@ -996,6 +1002,12 @@ export function makePeace(state: GameState, aId: number, bId: number): boolean {
   if (suzerainId !== null && getCiv(state, suzerainId)?.diplomacy[opposingCiv.id]?.war) return false;
   da.war = false;
   db.war = false;
+  delete da.peaceOfferPending;
+  delete db.peaceOfferPending;
+  delete da.peaceOfferTerms;
+  delete db.peaceOfferTerms;
+  delete da.peaceOfferDeclinedUntilTurn;
+  delete db.peaceOfferDeclinedUntilTurn;
   da.warTurns = 0;
   db.warTurns = 0;
   delete da.warDeclaredBy;
@@ -1021,6 +1033,22 @@ export function makePeace(state: GameState, aId: number, bId: number): boolean {
   return true;
 }
 
+/** Reject an AI peace offer without ending the war. */
+export function rejectPeaceOffer(state: GameState, humanId: number, otherId: number): boolean {
+  const human = getCiv(state, humanId);
+  const other = getCiv(state, otherId);
+  if (!human?.isHuman || !other || other.isHuman) return false;
+  const humanView = ensureDiplomacy(human, otherId);
+  const otherView = ensureDiplomacy(other, humanId);
+  if (!humanView.war || !humanView.peaceOfferPending) return false;
+  delete humanView.peaceOfferPending;
+  delete otherView.peaceOfferPending;
+  delete humanView.peaceOfferTerms;
+  delete otherView.peaceOfferTerms;
+  otherView.peaceOfferDeclinedUntilTurn = state.turn + Math.max(5, Math.round(10 * gameSpeedCostMultiplier(state.gameSpeed)));
+  return true;
+}
+
 export function declareFriendship(state: GameState, aId: number, bId: number): boolean {
   const a = getCiv(state, aId);
   const b = getCiv(state, bId);
@@ -1032,6 +1060,10 @@ export function declareFriendship(state: GameState, aId: number, bId: number): b
   da.friendship = true;
   db.friendship = true;
   da.friendshipTurns = db.friendshipTurns = Math.round(30 * gameSpeedCostMultiplier(state.gameSpeed));
+  if (a.civ === 'scythia') b.flags[`backstabAverseFriendTurn:${a.id}`] = state.turn;
+  if (b.civ === 'scythia') a.flags[`backstabAverseFriendTurn:${b.id}`] = state.turn;
+  if (a.civ === 'sumeria') b.flags[`allyOfEnkiduFriendTurn:${a.id}`] = state.turn;
+  if (b.civ === 'sumeria') a.flags[`allyOfEnkiduFriendTurn:${b.id}`] = state.turn;
   da.attitude += 25;
   db.attitude += 25;
   if (a.isHuman || b.isHuman) {
@@ -1057,6 +1089,12 @@ export function denounce(state: GameState, aId: number, bId: number): boolean {
   da.denouncedTurns = Math.round(30 * gameSpeedCostMultiplier(state.gameSpeed));
   db.denouncedBy = true;
   db.denouncedByTurns = da.denouncedTurns;
+  for (const gilgamesh of state.civs) {
+    if (gilgamesh.civ !== 'sumeria' || gilgamesh.id === aId || gilgamesh.id === bId) continue;
+    if (gilgamesh.diplomacy[bId]?.friendship) {
+      a.flags[`allyOfEnkiduDenouncedFriendTurn:${gilgamesh.id}`] = state.turn;
+    }
+  }
   da.friendship = false;
   db.friendship = false;
   delete da.friendshipTurns;
@@ -1210,7 +1248,14 @@ export function canDeclareWar(state: GameState, civId: number, targetId: number,
 export function canMakePeace(state: GameState, civId: number, targetId: number): boolean {
   const civ = getCiv(state, civId);
   const d = civ?.diplomacy[targetId];
-  return !!d?.war;
+  if (!civ || !d?.war) return false;
+  const target = getCiv(state, targetId);
+  if (!target) return false;
+  const cityState = civ.isCityState ? civ : target.isCityState ? target : undefined;
+  const opposingCiv = cityState?.id === civ.id ? target : civ;
+  const suzerainId = cityState ? getSuzerain(state, cityState.id) : null;
+  if (suzerainId !== null && getCiv(state, suzerainId)?.diplomacy[opposingCiv.id]?.war) return false;
+  return true;
 }
 
 export function processDiplomacy(state: GameState): void {
@@ -1444,6 +1489,23 @@ export function processDiplomacy(state: GameState): void {
       void id;
     }
   }
+  const liveGoldDeals = state.goldPerTurnDeals ?? [];
+  state.goldPerTurnDeals = liveGoldDeals.filter((deal) => {
+    const seller = getCiv(state, deal.sellerId);
+    const buyer = getCiv(state, deal.buyerId);
+    const relation = seller?.diplomacy[deal.buyerId];
+    if (!seller?.alive || !buyer?.alive || relation?.war) return false;
+    deal.turnsRemaining -= 1;
+    return deal.turnsRemaining > 0;
+  });
+  const resourceAccessDeals = state.strategicResourceAccessDeals ?? [];
+  state.strategicResourceAccessDeals = resourceAccessDeals.filter((deal) => {
+    const seller = getCiv(state, deal.sellerId);
+    const buyer = getCiv(state, deal.buyerId);
+    if (!seller?.alive || !buyer?.alive || seller.diplomacy[buyer.id]?.war) return false;
+    deal.turnsRemaining -= 1;
+    return deal.turnsRemaining > 0;
+  });
   processLuxuryResourceDeals(state);
   reconcileCityStateLevies(state);
   syncWarLists(state);

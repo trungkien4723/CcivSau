@@ -2,7 +2,7 @@ import { hasActivePolicy } from './government';
 import type { Civ, City, GameState, ImprovementDef, RoadTier, Tile, Unit, UnitDef } from './types';
 import { advanceRoadTier, emptyYields, eraIndex, roadTierForEra, roadTierIndex, setRoadBaseTier } from './types';
 import { hexDistance } from './hex';
-import { UNIT_BY_ID, unitUpgradeTargetId, UNITS, PROMOTIONS, PROMOTION_BY_ID } from './data/units';
+import { UNIT_BY_ID, unitReplacementForRuleset, unitUpgradeTargetId, UNITS, PROMOTIONS, PROMOTION_BY_ID } from './data/units';
 import { TECH_BY_ID } from './data/techs';
 import { CIVIC_BY_ID } from './data/civics';
 import { BUILDING_BY_ID } from './data/buildings';
@@ -514,9 +514,12 @@ export function collectGoodyHut(state: GameState, unit: Unit, tile: Tile): void 
   const civ = getCiv(state, unit.owner);
   if (!civ) return;
   const rng = new RNG(state.rngState);
-  // Faith gifts enter the GS reward pool at turn 20; do not roll the Faith
-  // category before its first result is eligible.
-  const villageTypes = state.turn >= 20 ? [0, 1, 2, 3, 4, 5, 6] : [0, 1, 3, 4, 5, 6];
+  // Faith enters the village pool at turn 20. Diplomacy is not a Base Game
+  // reward category: Rise & Fall adds Governor Titles from turn 30, while
+  // Gathering Storm also adds Envoys and Diplomatic Favor.
+  const villageTypes = state.turn >= 20 ? [0, 1, 2, 3, 5, 6] : [0, 1, 3, 5, 6];
+  if (gameHasExpansion(state, 'gatheringStorm') ||
+      gameHasExpansion(state, 'riseAndFall') && state.turn >= 30) villageTypes.push(4);
   const villageType = villageTypes[rng.int(0, villageTypes.length - 1)];
   let text = '';
   const pickWeighted = (entries: Array<[number, () => string]>): string => {
@@ -561,15 +564,17 @@ export function collectGoodyHut(state: GameState, unit: Unit, tile: Tile): void 
         : [[55, () => techReward(1)]]);
   } else if (villageType === 4) {
     const envoy = () => { civ.envoys += 1; return 'A tribal village introduces you to a nearby city-state: +1 Envoy.'; };
-    if (state.turn < 30 || !gameHasExpansion(state, 'riseAndFall')) {
+    if (!gameHasExpansion(state, 'gatheringStorm')) {
+      civ.governorTitles += 1;
+      text = 'A tribal village shares government secrets: +1 Governor Title.';
+    } else if (state.turn < 30) {
       text = envoy();
     } else {
-      const diplomacyRewards: Array<[number, () => string]> = [[40, envoy]];
-      if (gameHasExpansion(state, 'gatheringStorm')) {
-        diplomacyRewards.push([45, () => { gainDiplomaticFavor(state, civ, 20); return 'A tribal village spreads your civilization’s fame: +20 Diplomatic Favor.'; }]);
-      }
-      diplomacyRewards.push([15, () => { civ.governorTitles += 1; return 'A tribal village shares government secrets: +1 Governor Title.'; }]);
-      text = pickWeighted(diplomacyRewards);
+      text = pickWeighted([
+        [40, envoy],
+        [45, () => { gainDiplomaticFavor(state, civ, 20); return 'A tribal village spreads your civilization’s fame: +20 Diplomatic Favor.'; }],
+        [15, () => { civ.governorTitles += 1; return 'A tribal village shares government secrets: +1 Governor Title.'; }],
+      ]);
     }
   } else if (villageType === 5) {
     text = pickWeighted([
@@ -2110,8 +2115,19 @@ export function canFortifyUnit(state: GameState, unit: Unit): boolean {
 }
 
 export function unitAwaitsOrders(unit: Unit): boolean {
-  return unit.hp > 0 && unit.moves > 0 && unit.tradeRouteId === undefined && !unit.airPatrolling && !unit.movedThisTurn &&
+  return unit.hp > 0 && unit.moves > 0 && unit.tradeRouteId === undefined && !unit.airPatrolling && !unit.sleeping && !unit.movedThisTurn &&
     unit.fortifyOrder !== 'hold' && (unit.fortifyOrder !== 'heal' || unit.hp >= 100);
+}
+
+export function sleepUnit(unit: Unit): void {
+  unit.sleeping = true;
+  unit.moves = 0;
+  unit.destination = undefined;
+  clearUnitFortification(unit);
+}
+
+export function wakeUnit(unit: Unit): void {
+  unit.sleeping = false;
 }
 
 export function clearUnitFortification(unit: Unit): void {
@@ -2281,12 +2297,12 @@ function unitUpgradeTargets(state: GameState, unit: Unit, current: UnitDef): Uni
   if (current.upgradeTargets?.length) {
     return current.upgradeTargets.map((id) => UNIT_BY_ID[id]).filter((def): def is UnitDef => !!def);
   }
-  const baseId = current.replaces ?? current.id;
+  const baseId = unitReplacementForRuleset(current, state.ruleset ?? 'gatheringStorm') ?? current.id;
   const targetId = current.upgradesTo ?? unitUpgradeTargetId(baseId, gameHasExpansion(state, 'gatheringStorm'));
   const baseTarget = targetId ? UNIT_BY_ID[targetId] : undefined;
   if (!baseTarget) return [];
   const civ = getCiv(state, unit.owner);
-  const replacements = UNITS.filter((candidate) => candidate.replaces === baseTarget.id &&
+  const replacements = UNITS.filter((candidate) => unitReplacementForRuleset(candidate, state.ruleset ?? 'gatheringStorm') === baseTarget.id &&
     !candidate.unavailableToLeaderVariants?.includes(civ?.leaderVariantId ?? ''));
   const civReplacement = replacements.find((candidate) => candidate.uniqueTo === civ?.civ);
   // Civilopedia lists every unit that replaces this upgrade class (for

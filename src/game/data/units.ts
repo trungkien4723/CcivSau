@@ -1,4 +1,4 @@
-import type { PromotionDef, UnitDef } from '../types';
+import type { PromotionDef, RulesetId, UnitDef } from '../types';
 
 export const UNITS: UnitDef[] = [
   // ---------------------------------------------------------------- Civilian
@@ -225,13 +225,15 @@ export const UNITS: UnitDef[] = [
   {
     id: 'archer', name: 'Archer', class: 'ranged', promotionClass: 'ranged', domain: 'land', era: 'ancient', cost: 60, maintenance: 1,
     strength: 15, rangedStrength: 25, range: 2, movement: 2, sight: 2, tech: 'archery',
+    upgradeTargets: ['crossbowman', 'voiChien'],
     desc: 'Ranged unit that attacks from 2 tiles away.',
     icon: '🏹',
   },
   {
     id: 'pitatiArcher', name: 'Pítati Archer', class: 'ranged', promotionClass: 'ranged', domain: 'land', era: 'ancient', cost: 70, maintenance: 1,
     strength: 17, rangedStrength: 30, range: 2, movement: 3, sight: 2, tech: 'archery', uniqueTo: 'nubia', replaces: 'archer',
-    desc: 'Nubian unique Ancient ranged unit replacing the Archer. Stronger and faster than the Archer.',
+    upgradeTargets: ['crossbowman', 'voiChien'],
+    desc: 'Nubian unique Ancient ranged unit replacing the Archer. Stronger and faster than the Archer; upgrades to Crossbowman or Voi Chiến.',
     icon: '🏹',
   },
   {
@@ -252,13 +254,15 @@ export const UNITS: UnitDef[] = [
   },
   {
     id: 'warCart', name: 'War-Cart', class: 'cavalry', cavalryRole: 'heavy', domain: 'land', era: 'ancient', cost: 55, maintenance: 0,
-    strength: 30, movement: 3, sight: 2, openTerrainMovementBonus: 1, uniqueTo: 'sumeria', upgradesTo: 'knight', ignoresAntiCavalryBonus: true,
-    desc: 'Sumerian unique Ancient Heavy Cavalry unit. Requires no strategic resource and no technology. Anti-Cavalry units receive no Combat Strength bonus against it. Gains +1 Movement when starting its turn on open terrain.',
+    strength: 30, movement: 3, sight: 2, openTerrainMovementBonus: 1, uniqueTo: 'sumeria',
+    upgradeTargets: ['knight', 'mamluk', 'mandekaluCavalry', 'tagma'], ignoresAntiCavalryBonus: true,
+    desc: 'Sumerian unique Ancient Heavy Cavalry unit. Requires no strategic resource and no technology. Anti-Cavalry units receive no Combat Strength bonus against it. Gains +1 Movement when starting its turn on open terrain. Upgrades to Knight, Mamluk, Mandekalu Cavalry, or Tagma.',
     icon: '🛞',
   },
   {
     id: 'heavyChariot', name: 'Heavy Chariot', class: 'cavalry', cavalryRole: 'heavy', domain: 'land', era: 'ancient', cost: 65, maintenance: 1,
-    strength: 28, movement: 2, sight: 2, tech: 'wheel', desc: 'Heavy cavalry. Fast and strong in the open.',
+    strength: 28, movement: 2, sight: 2, tech: 'wheel', upgradeTargets: ['knight', 'mamluk', 'tagma'],
+    desc: 'Heavy cavalry. Upgrades to Knight, Mamluk, or Tagma.',
     icon: '🛞',
   },
   {
@@ -517,7 +521,7 @@ export const UNITS: UnitDef[] = [
   },
   {
     id: 'wingedHussar', name: 'Winged Hussar', class: 'cavalry', cavalryRole: 'heavy', domain: 'land', era: 'renaissance', cost: 330, maintenance: 5,
-    strength: 64, movement: 4, sight: 3, civic: 'mercantilism', resource: 'iron', resourceCost: 10,
+    strength: 64, movement: 4, sight: 2, civic: 'mercantilism', resource: 'iron', resourceCost: 10,
     uniqueTo: 'poland', replaces: 'cuirassier', pushesDefender: true,
     desc: 'Polish heavy cavalry. When it deals more damage than it receives in melee combat, it pushes a surviving defender back; defenders with no legal retreat tile suffer additional damage.', icon: '🐎',
   },
@@ -656,8 +660,8 @@ export const UNITS: UnitDef[] = [
   {
     id: 'maryannu', name: 'Maryannu Chariot Archer', class: 'ranged', promotionClass: 'ranged', cavalryRole: 'ranged', domain: 'land', era: 'ancient', cost: 90, maintenance: 1,
     strength: 25, rangedStrength: 35, range: 2, movement: 2, openTerrainMovementBonus: 2, sight: 2, tech: 'wheel',
-    uniqueTo: 'egypt', replaces: 'heavyChariot', upgradesTo: 'crossbowman',
-    desc: 'Egyptian unique Ancient Ranged unit replacing the Heavy Chariot. Has 25 Melee and 35 Ranged Strength, Range 2, and 4 Movement when starting in open terrain.',
+    uniqueTo: 'egypt', replaces: 'heavyChariot', standaloneRulesets: ['gatheringStorm'], upgradeTargets: ['crossbowman', 'voiChien'],
+    desc: 'Egyptian unique Ancient Ranged unit replacing the Heavy Chariot. Has 25 Melee and 35 Ranged Strength, Range 2, and 4 Movement when starting in open terrain; upgrades to Crossbowman or Voi Chiến.',
     icon: '🏹',
   },
   {
@@ -715,9 +719,10 @@ export const UNITS: UnitDef[] = [
   {
     id: 'varu', name: 'Varu', class: 'cavalry', cavalryRole: 'heavy', domain: 'land', era: 'classical', cost: 120, maintenance: 3,
     maintenanceByRuleset: { gatheringStorm: 2 },
-    strength: 40, movement: 2, sight: 3, tech: 'horsebackRiding', uniqueTo: 'india', replaces: 'horseman', upgradesTo: 'cuirassier',
+    strength: 40, movement: 2, sight: 3, tech: 'horsebackRiding', uniqueTo: 'india', replaces: 'horseman',
+    upgradeTargets: ['cuirassier', 'wingedHussar', 'roughRider'],
     ignoresUnitZoneOfControl: true,
-    desc: 'Indian unique Classical heavy cavalry. Ignores enemy Zone of Control. Adjacent enemy units lose 5 Combat Strength; this penalty stacks in Base Game and Rise & Fall, but not Gathering Storm.',
+    desc: 'Indian unique Classical heavy cavalry. Ignores enemy Zone of Control. Adjacent enemy units lose 5 Combat Strength; this penalty stacks in Base Game and Rise & Fall, but not Gathering Storm. Upgrades to Cuirassier, Winged Hussar, or Rough Rider.',
     icon: '🐘',
   },
   {
@@ -729,8 +734,8 @@ export const UNITS: UnitDef[] = [
   {
     id: 'keshig', name: 'Keshig', class: 'cavalry', cavalryRole: 'ranged', domain: 'land', era: 'medieval', cost: 160, maintenance: 3,
     strength: 35, rangedStrength: 45, range: 2, movement: 4, sight: 2, tech: 'stirrups', resource: 'horses', resourceCost: 10,
-    uniqueTo: 'mongolia', replaces: 'knight', upgradesTo: 'crossbowman', obsoleteTech: 'advancedBallistics',
-    desc: 'Mongolian unique ranged cavalry. Extremely mobile.',
+    uniqueTo: 'mongolia', replaces: 'knight', upgradeTargets: ['fieldCannon', 'hwacha'], obsoleteTech: 'advancedBallistics',
+    desc: 'Mongolian unique Knight replacement. Ranged Cavalry that can escort civilian and Support units at its Movement speed; upgrades to Field Cannon or Hwacha.',
     icon: '🏹',
   },
   {
@@ -745,8 +750,8 @@ export const UNITS: UnitDef[] = [
     costByRuleset: { base: 180, riseAndFall: 180, gatheringStorm: 220 },
     maintenanceByRuleset: { base: 3, riseAndFall: 3, gatheringStorm: 4 },
     strength: 50, movement: 4, sight: 3, tech: 'stirrups', resource: 'iron', resourceCost: 10,
-    resourceRequiredRuleset: 'gatheringStorm', uniqueTo: 'arabia', replaces: 'knight',
-    desc: 'Arabian unique Knight. Heals at the end of every turn.',
+    resourceRequiredRuleset: 'gatheringStorm', uniqueTo: 'arabia', replaces: 'knight', upgradesTo: 'cuirassier',
+    desc: 'Arabian unique Knight replacement. Heals at the end of every turn and upgrades to Cuirassier.',
     icon: '🐎',
   },
   {
@@ -760,8 +765,8 @@ export const UNITS: UnitDef[] = [
   {
     id: 'sakaHorseArcher', name: 'Saka Horse Archer', class: 'cavalry', promotionClass: 'ranged', cavalryRole: 'light', domain: 'land', era: 'classical', cost: 100, maintenance: 2,
     strength: 20, rangedStrength: 25, range: 1, movement: 4, sight: 2, tech: 'horsebackRiding',
-    uniqueTo: 'scythia', replaces: 'horseman', upgradesTo: 'crossbowman',
-    desc: 'Scythian unique ranged cavalry. Upgrades to Crossbowman.',
+    uniqueTo: 'scythia', replaces: 'horseman', upgradeTargets: ['crossbowman', 'voiChien'],
+    desc: 'Scythian unique ranged cavalry. Upgrades to Crossbowman or Voi Chiến.',
     icon: '🏹',
   },
   {
@@ -779,7 +784,7 @@ export const UNITS: UnitDef[] = [
   {
     id: 'voiChien', name: 'Voi Chiến', class: 'ranged', promotionClass: 'ranged', domain: 'land', era: 'medieval', cost: 200, maintenance: 3,
     strength: 35, rangedStrength: 40, range: 2, movement: 3, sight: 3, tech: 'machinery', canMoveAfterAttack: true,
-    uniqueTo: 'vietnam', replaces: 'crossbowman',
+    uniqueTo: 'vietnam', replaces: 'crossbowman', iconParts: ['🐘', '🏹'],
     desc: 'Vietnamese unique Medieval ranged unit. Has +1 Movement, can move after attacking, and has greater Sight and defensive Strength than the Crossbowman.',
     icon: '🏹',
   },
@@ -837,8 +842,8 @@ export const UNITS: UnitDef[] = [
   },
   {
     id: 'hulche', name: "Hul’che", class: 'ranged', promotionClass: 'ranged', domain: 'land', era: 'ancient', cost: 60, maintenance: 1,
-    strength: 15, rangedStrength: 28, range: 2, movement: 2, sight: 2, tech: 'archery', uniqueTo: 'maya', replaces: 'archer', woundedTargetRangedBonus: 5,
-    desc: 'Mayan Archer replacement. +5 Ranged Strength when attacking a wounded unit.', icon: '🏹',
+    strength: 15, rangedStrength: 28, range: 2, movement: 2, sight: 2, tech: 'archery', uniqueTo: 'maya', replaces: 'archer', upgradeTargets: ['crossbowman', 'voiChien'], woundedTargetRangedBonus: 5,
+    desc: 'Mayan Archer replacement. +5 Ranged Strength when attacking a wounded unit; upgrades to Crossbowman or Voi Chiến.', icon: '🏹',
   },
   {
     id: 'dromon', name: 'Dromon', class: 'navalRanged', domain: 'sea', era: 'classical', cost: 120, maintenance: 2,
@@ -854,6 +859,11 @@ export const UNITS: UnitDef[] = [
 ];
 
 export const UNIT_BY_ID: Record<string, UnitDef> = Object.fromEntries(UNITS.map((u) => [u.id, u]));
+
+/** Return the replaced unit class only in rulesets where this unique replaces it. */
+export function unitReplacementForRuleset(unit: UnitDef, ruleset: RulesetId): string | undefined {
+  return unit.standaloneRulesets?.includes(ruleset) ? undefined : unit.replaces;
+}
 
 /** Official direct upgrade links for unit types currently represented in this roster. */
 export const UNIT_UPGRADE_TO: Record<string, string> = {

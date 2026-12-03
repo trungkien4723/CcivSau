@@ -13,7 +13,7 @@ import {
 } from './panels';
 import {
   activateGreatPersonAction, activateGreatWorkAction, airPillageAction, attackCityAction, attackDefensibleDistrictAction, attackUnitAction, buildImprovementAction, buildMilitaryRoadAction, canLiberateCityAction, canRazeCityAction, condemnHereticAction, convertAdjacentBarbariansAction, disbandAction, endTurnAction, formMilitaryFormationAction, formMovementEscortAction, releaseMovementEscortAction, liberateCityAction, razeCityAction, retireGreatGeneralAction, retireGreatGeneralForPromotionAction, retireGreatGeneralForCombatStrengthAction, retireGreatAdmiralAction, retireGreatAdmiralForPromotionAction, retireGreatAdmiralToCityStateAction, evangelizeBeliefAction, foundReligionWithProphetAction, harvestFeatureAction, harvestResourceAction, healReligiousUnitsAction, launchInquisitionAction, plantWoodsAction, pillageImprovementAction, removeHeresyAction, repairImprovementAction, royalSocietyAction, rockBandConcertAction, rushDistrictAction, rushEngineeringDistrictAction, rushWonderAction, theologicalCombatAction, upgradeUnitAction, excavateAntiquitySiteAction,
-  establishTradeRouteAction, fortifyAction, foundCityAction, moveUnitAction, paradropUnitAction, promoteAction, rebaseAircraftAction, patrolAircraftAction,
+  establishTradeRouteAction, fortifyAction, sleepAction, wakeAction, foundCityAction, moveUnitAction, paradropUnitAction, promoteAction, rebaseAircraftAction, patrolAircraftAction,
   cityBombardAction, encampmentBombardAction, oppidumBombardAction, declareWarAction, purchaseCityTileAction,
   greetAction, openBordersAction, tradeAgreementAction,
   setCityProductionAction, buyFaithDistrictAction, buyGoldDistrictAction, setCivicAction, setResearchAction, spreadReligionAction, designateNationalParkAction,
@@ -61,8 +61,8 @@ import { victoryName } from '../game/victory';
 import { tradeRouteTargets, routeYields } from '../game/trade';
 import { climateChangePoints, deforestationCO2Multiplier, globalCO2 } from '../game/climate';
 import {
-  DISTRICT_ICON, YIELD_COLOR, YIELD_ICON, buildingIcon, improvementIcon, projectIcon,
-  resourceIcon, iconGlyph, unitIcon, wonderIcon, eraLabel, AGE_ICON, ERA_ICON,
+  districtDisplayIcon, YIELD_COLOR, YIELD_ICON, improvementIcon, projectIcon,
+  resourceIcon, iconGlyph, unitDisplayIcon, wonderDisplayIcon, eraLabel, AGE_ICON, ERA_ICON,
 } from './icons';
 
 export type PanelKind =
@@ -1083,18 +1083,6 @@ export class GameApp {
   // -------------------------------------------------------------------------
 
   refresh(): void {
-    const selectedUnit = this.selectedUnitId === null
-      ? undefined
-      : this.state.units.find((u) => u.id === this.selectedUnitId);
-    if (selectedUnit && selectedUnit.moves <= 0) {
-      this.selectedUnitId = null;
-      this.coastalRaidUnitId = null;
-      this.selectedCityId = null;
-      this.selectedTileKey = tileKey(selectedUnit.q, selectedUnit.r);
-      this.pendingMove = null;
-      this.tileChoice = null;
-      this.updateOverlays();
-    }
     this.renderer.selection.showGrid = this.showGrid;
     this.renderer.selection.showYields = this.showYields;
     this.renderer.selection.showBorders = this.showBorders;
@@ -1417,7 +1405,7 @@ export class GameApp {
             this.tileChoice = null;
             this.selectUnit(u.id);
           },
-        }, iconGlyph(unitIcon(u.type, ud?.class))));
+        }, iconGlyph(unitDisplayIcon(u.type, ud?.class))));
       }
       rows.push(el('button', {
         className: 'tile-action-btn',
@@ -1466,7 +1454,7 @@ export class GameApp {
           this.pendingMove = null;
           this.selectUnit(other.id);
         },
-      }, iconGlyph(unitIcon(other.type, od?.class))));
+      }, iconGlyph(unitDisplayIcon(other.type, od?.class))));
     }
     if (blocker) {
       rows.push(el('button', {
@@ -1573,9 +1561,10 @@ export class GameApp {
     const tileInfo = tile ? `${tile.terrain}${tile.hills ? ' hills' : ''}${tile.feature ? ` · ${FEATURES[tile.feature]?.name ?? tile.feature}` : ''}${tile.resource ? ` · ${RESOURCE_BY_ID[tile.resource]?.name ?? tile.resource}` : ''}` : '';
     const hpColor = unit.hp > 60 ? '#7fe08a' : unit.hp > 30 ? '#f0c94a' : '#ff6b5e';
     const header = el('div', { className: 'unit-head' },
-      el('div', { className: 'unit-portrait', style: { '--civ-color': civ.color } }, iconGlyph(unitIcon(unit.type, def.class))),
+      el('div', { className: 'unit-portrait', style: { '--civ-color': civ.color } }, iconGlyph(unitDisplayIcon(unit.type, def.class))),
       el('div', { className: 'unit-title' },
-        el('div', { className: 'unit-name' }, el('strong', { text: `${def.name}${formationKind(unit) ? ` · ${formationKind(unit)![0].toUpperCase()}${formationKind(unit)!.slice(1)}` : ''}` }), span('pill', unit.airPatrolling ? 'Patrolling' : unit.fortified ? 'Fortified' : `${Math.round(unit.hp)} HP`)),
+        el('div', { className: 'unit-name' }, el('strong', { text: `${def.name}${formationKind(unit) ? ` · ${formationKind(unit)![0].toUpperCase()}${formationKind(unit)!.slice(1)}` : ''}` }), span('pill', unit.airPatrolling ? 'Patrolling' : unit.fortified ? 'Fortified' : `${Math.round(unit.hp)} HP`),
+          ...(unit.hasAttacked ? [span('pill', 'Attack used this turn')] : [])),
         el('div', { className: 'small muted', text: `${unit.escortedBy !== undefined ? `Escorted by ${this.state.units.find((candidate) => candidate.id === unit.escortedBy)?.type === 'jong' ? 'Jong' : 'Keshig'} · ` : ''}${tileInfo} · ${def.desc}` }),
       ),
       el('div', { className: 'unit-hp' },
@@ -1713,13 +1702,14 @@ export class GameApp {
       }, { disabled: !!formationReason, title: formationReason ?? 'Combine a matching unit on this or an adjacent tile.' }));
     }
     for (const upgrade of view.upgrades ?? []) {
+      if (upgrade.reason) continue;
       const resourceCost = upgrade.resourceCost > 0 ? ` + ${upgrade.resourceCost} ${upgrade.resourceName}` : '';
       actions.append(button(`⬆ Upgrade to ${upgrade.targetName} · ${fmt(upgrade.goldCost)} Gold`, 'btn btn-sm btn-primary', () => {
         const result = upgradeUnitAction(this.state, unit.id, upgrade.targetId);
         if (!result.ok) toast(result.reason ?? 'Cannot upgrade this unit.', 'bad');
         this.updateOverlays();
         this.refresh();
-      }, { disabled: !!upgrade.reason, title: upgrade.reason ?? `Upgrade cost: ${fmt(upgrade.goldCost)} Gold${resourceCost}. XP and promotions are retained.` }));
+      }, { title: `Upgrade cost: ${fmt(upgrade.goldCost)} Gold${resourceCost}. XP and promotions are retained.` }));
     }
     if (unit.type === 'settler') {
       actions.append(button(`🚩 Found City`, 'btn btn-sm btn-primary', () => {
@@ -1742,6 +1732,9 @@ export class GameApp {
         this.updateOverlays();
         this.refresh();
       }, { disabled: !view.canFoundCity, title: view.cityReason ?? '' }));
+      if (!view.canFoundCity && view.cityReason) {
+        actions.append(el('div', { className: 'unit-action-note', text: view.cityReason }));
+      }
     }
     if (view.canRepairImprovement) {
       actions.append(button('🛠️ Repair', 'btn btn-sm btn-primary', () => {
@@ -2232,6 +2225,21 @@ export class GameApp {
       };
       actions.append(button('🛡️ Fortify', 'btn btn-sm', () => fortify(false)));
       if (unit.hp < 100) actions.append(button('❤️ Fortify Until Healed', 'btn btn-sm', () => fortify(true)));
+    }
+    if (unit.sleeping) {
+      actions.append(button('☀️ Wake', 'btn btn-sm', () => {
+        const result = wakeAction(this.state, unit.id);
+        if (!result.ok) toast(result.reason ?? 'Cannot wake unit.', 'bad');
+        this.updateOverlays();
+        this.refresh();
+      }));
+    } else if (unit.moves > 0 && unit.hp > 0) {
+      actions.append(button('🌙 Sleep', 'btn btn-sm', () => {
+        const result = sleepAction(this.state, unit.id);
+        if (!result.ok) toast(result.reason ?? 'Cannot put unit to sleep.', 'bad');
+        this.updateOverlays();
+        this.refresh();
+      }));
     }
     actions.append(
       button('⏭️ Skip', 'btn btn-sm btn-ghost', () => {
@@ -2860,14 +2868,14 @@ export class GameApp {
     }
     if (tile.district) {
       const d = DISTRICT_BY_ID[tile.district.type];
-      rows.push(el('div', { className: 'tile-line' }, span('tile-ico', DISTRICT_ICON[tile.district.type]), span('', `${d?.name ?? tile.district.type}${tile.district.complete ? '' : ' (under construction)'}`)));
+      rows.push(el('div', { className: 'tile-line' }, el('span', { className: 'tile-ico' }, iconGlyph(districtDisplayIcon(tile.district.type))), span('', `${d?.name ?? tile.district.type}${tile.district.complete ? '' : ' (under construction)'}`)));
       if (tile.district.complete && (tile.district.type === 'encampment' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'encampment')) {
         const districtHp = tile.district.hp ?? 200;
         const defensesHp = tile.district.outerDefenseHp ?? (city ? outerDefenseHp(city) : 0);
         rows.push(el('div', { className: 'tile-line' }, span('tile-ico', '🛡️'), span('', `Encampment HP ${districtHp}/200${defensesHp > 0 ? ` · Walls ${Math.round(defensesHp)} HP` : ''}${tile.district.pillaged ? ' · Conquered' : ''}`)));
       }
     }
-    if (tile.wonder) rows.push(el('div', { className: 'tile-line' }, span('tile-ico', wonderIcon(tile.wonder)), span('', WONDER_BY_ID[tile.wonder]?.name ?? tile.wonder)));
+    if (tile.wonder) rows.push(el('div', { className: 'tile-line' }, el('span', { className: 'tile-ico' }, iconGlyph(wonderDisplayIcon(tile.wonder))), span('', WONDER_BY_ID[tile.wonder]?.name ?? tile.wonder)));
     if (tile.naturalWonder) rows.push(el('div', { className: 'tile-line' }, span('tile-ico', '✨'), span('', 'Natural Wonder')));
     if (tile.antiquitySite && (tile.antiquitySite.kind === 'shipwreck'
       ? human.civics.includes('culturalHeritage')
@@ -2882,7 +2890,7 @@ export class GameApp {
       const enemyOwner = this.state.civs.find((civ) => civ.id === enemy.owner);
       const enemyLabel = enemy.owner < 0 ? 'Barbarian' : this.human.diplomacy[enemy.owner]?.war ? 'Enemy' : 'Foreign unit';
       rows.push(el('div', { className: 'tile-enemy' },
-        el('span', { className: 'tile-ico' }, iconGlyph(edef ? unitIcon(edef.id, edef.class) : '⚔️')),
+        el('span', { className: 'tile-ico' }, iconGlyph(edef ? unitDisplayIcon(edef.id, edef.class) : '⚔️')),
         span('', `${enemyLabel}${enemyOwner ? ` · ${civName(enemyOwner)}` : ''} ${edef?.name ?? 'Unit'} · ${Math.round(enemy.hp)} HP`),
       ));
     }

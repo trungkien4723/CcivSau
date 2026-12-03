@@ -866,7 +866,10 @@ export const COMANDANTE_GENERALS: GreatPersonDef[] = COMANDANTE_GENERAL_NAMES.ma
   ...(id === 'antonioNarino' ? { retireMods: { tradeRoutes: 1 }, retireTraderInNearestCity: true } : {}),
   ...(id === 'marianoMontilla' ? { retireNearbyDistrictDefenseBonus: 4 } : {}),
   ...(id === 'joseFelixRibas' ? { retireNearbyEnemyUnitDamage: 30 } : {}),
-  ...(id === 'antonioJoseDeSucre' ? { retireStrongestAvailableUnit: true } : {}),
+  ...(id === 'antonioJoseDeSucre' ? {
+    retireStrongestAvailableUnit: true,
+    retireRequiresNoMilitaryUnitOnTile: true,
+  } : {}),
   ...(id === 'franciscoDePaulaSantander' ? { retireRandomCivicInBase: true, retireGovernorTitleInExpansions: true } : {}),
   militaryAura: { range: 2, unitEras: [...ALL_UNIT_ERAS], combatStrength: 5 },
 }));

@@ -1,4 +1,4 @@
-import type { City, Civ, GameState, Tile, Unit, Yields } from '../game/types';
+import type { City, Civ, GameState, Tile, Unit, UnitClass, Yields } from '../game/types';
 import { tileKey } from '../game/types';
 import { HEX_DIRS, hexCornerIndexForEdge, hexCorners, hexToPixel, pixelToHex } from '../game/hex';
 import { tileMap, getTile, cityAt, unitsAt, isWater, tileNeighbors, unitVisibleToCiv } from '../game/map';
@@ -8,7 +8,7 @@ import { UNIT_BY_ID } from '../game/data/units';
 import { TECH_BY_ID } from '../game/data/techs';
 import {
   DISTRICT_ICON, FEATURE_ICON, TERRAIN_COLOR, TERRAIN_NAME, YIELD_COLOR, YIELD_ICON,
-  buildingIcon, improvementIcon, resourceIcon, SPEAR_ICON, SLINGER_ICON, CATAPULT_ICON, unitIcon, wonderIcon,
+  buildingIcon, improvementIcon, resourceIcon, SPEAR_ICON, SLINGER_ICON, CATAPULT_ICON, unitIcon, unitIconParts, wonderIcon,
 } from './icons';
 
 export interface Camera {
@@ -93,6 +93,7 @@ export class MapRenderer {
   private dirty = true;
   private minimapLayer: HTMLCanvasElement | undefined;
   private minimapDirty = true;
+  private minimapTransformCache?: { tiles: Tile[]; width: number; height: number; q: number; r: number; scale: number; x: number; y: number };
 
   constructor(canvas: HTMLCanvasElement, state: GameState, private minimap?: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -171,15 +172,30 @@ export class MapRenderer {
 
   private minimapTransform() {
     const { width, height } = this.minimap!;
-    const hexWidth = BASE_HEX * Math.sqrt(3);
-    const worldWidth = (this.state.width + 0.5) * hexWidth;
-    const worldHeight = (1.5 * (this.state.height - 1) + 2) * BASE_HEX;
-    const scale = Math.min((width - 8) / worldWidth, (height - 8) / worldHeight);
-    return {
+    const human = this.state.civs[this.state.humanCiv];
+    const start = human?.startPosition ?? this.state.units.find((unit) => unit.owner === human?.id && unit.type === 'settler') ??
+      this.state.cities.find((city) => city.owner === human?.id && city.isCapital);
+    const q = start?.q ?? 0;
+    const r = start?.r ?? 0;
+    const cached = this.minimapTransformCache;
+    if (cached?.tiles === this.state.tiles && cached.width === width && cached.height === height && cached.q === q && cached.r === r) {
+      return cached;
+    }
+    const startPoint = hexToPixel(q, r, BASE_HEX);
+    let maxX = 1, maxY = 1;
+    for (const tile of this.state.tiles) {
+      const point = hexToPixel(tile.q, tile.r, BASE_HEX);
+      maxX = Math.max(maxX, Math.abs(point.x - startPoint.x));
+      maxY = Math.max(maxY, Math.abs(point.y - startPoint.y));
+    }
+    const scale = Math.min((width / 2 - 4) / maxX, (height / 2 - 4) / maxY);
+    this.minimapTransformCache = {
+      tiles: this.state.tiles, width, height, q, r,
       scale,
-      x: (width - worldWidth * scale) / 2 + hexWidth * scale / 2,
-      y: (height - worldHeight * scale) / 2 + BASE_HEX * scale,
+      x: width / 2 - startPoint.x * scale,
+      y: height / 2 - startPoint.y * scale,
     };
+    return this.minimapTransformCache;
   }
 
   centerFromMinimap(clientX: number, clientY: number): void {
@@ -223,6 +239,13 @@ export class MapRenderer {
     ctx.strokeStyle = '#f9e9b2';
     ctx.lineWidth = 2;
     ctx.strokeRect(x + this.camera.x * scale - viewWidth / 2, y + this.camera.y * scale - viewHeight / 2, viewWidth, viewHeight);
+    ctx.beginPath();
+    ctx.arc(width / 2, height / 2, 2.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffe39a';
+    ctx.fill();
+    ctx.strokeStyle = '#17212a';
+    ctx.lineWidth = 1;
+    ctx.stroke();
   }
 
   fitToTiles(tiles: Tile[], padding = 80): void {
@@ -803,6 +826,33 @@ export class MapRenderer {
       ctx.fillStyle = 'rgba(7,13,20,0.2)';
       ctx.fill();
     }
+
+    // Terrain art is drawn before development markers. Re-draw the resource
+    // as a small corner badge so a district, Wonder, or improvement cannot
+    // hide the resource underneath it.
+    if (seen && tile.resource && isRevealedResource(this.state, human, tile.resource)) {
+      const kind = RESOURCE_BY_ID[tile.resource]?.kind;
+      const fill = kind === 'luxury' ? '#ffd750' : kind === 'strategic' ? '#b4c8dc'
+        : kind === 'bonus' ? '#b6e69f' : '#e6e2ce';
+      const badgeX = cx + size * 0.27;
+      const badgeY = cy - size * 0.27;
+      const radius = Math.max(5, Math.min(12, size * 0.14));
+      const icon = resourceIcon(tile.resource);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(badgeX, badgeY, radius, 0, Math.PI * 2);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(8,13,17,0.96)';
+      ctx.lineWidth = Math.max(1.5, radius * 0.18);
+      ctx.stroke();
+      ctx.font = `bold ${Math.max(7, radius * 1.12)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#17202a';
+      ctx.fillText(icon.length <= 2 ? icon : icon.slice(0, 2), badgeX, badgeY);
+      ctx.restore();
+    }
   }
 
   private drawStructureMarker(
@@ -988,6 +1038,22 @@ export class MapRenderer {
     ctx.restore();
   }
 
+  private drawUnitEmblem(ctx: CanvasRenderingContext2D, unitId: string, cls: UnitClass, x: number, y: number, radius: number): void {
+    const [primary, ...marks] = unitIconParts(unitId, cls);
+    this.drawUnitGlyph(ctx, primary ?? unitIcon(unitId, cls), x, y + 0.5, radius * 1.12);
+    for (const [index, mark] of marks.slice(0, 2).entries()) {
+      const mx = x + (index === 0 ? -1 : 1) * radius * 0.46;
+      const my = y - radius * 0.46;
+      const badgeRadius = Math.max(2.6, radius * 0.25);
+      ctx.beginPath(); ctx.arc(mx, my, badgeRadius, 0, Math.PI * 2);
+      ctx.fillStyle = '#17202a'; ctx.fill();
+      ctx.strokeStyle = '#f2dfb2'; ctx.lineWidth = Math.max(0.7, radius * 0.055); ctx.stroke();
+      ctx.fillStyle = '#fff4cf'; ctx.font = `${Math.max(5, radius * 0.42)}px serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      this.drawUnitGlyph(ctx, mark, mx, my + 0.2, Math.max(5, radius * 0.46));
+    }
+  }
+
   private drawYieldOverlay(ctx: CanvasRenderingContext2D, tile: Tile, cx: number, cy: number, size: number, human: Civ): void {
     const y = tileYields(this.state, tile, human);
     const keys = (['food', 'production', 'gold', 'science', 'culture', 'faith'] as const).filter((k) => y[k] > 0);
@@ -1141,7 +1207,7 @@ export class MapRenderer {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       if (exhausted) ctx.globalAlpha = 0.58;
-      this.drawUnitGlyph(ctx, unitIcon(unit.type, def.class), x, y + 0.5, r * 1.35);
+      this.drawUnitEmblem(ctx, unit.type, def.class, x, y, r);
       ctx.globalAlpha = 1;
       if (barbarian) {
         const badgeR = Math.max(3.5, r * 0.36);

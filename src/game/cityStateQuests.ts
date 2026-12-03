@@ -4,7 +4,7 @@ import { CITY_STATE_BY_ID } from './data/cityStates';
 import { CIVICS } from './data/civics';
 import { TECHS } from './data/techs';
 import { DISTRICTS, DISTRICT_BY_ID } from './data/districts';
-import { UNIT_BY_ID, unitUpgradeTargetId, UNITS } from './data/units';
+import { UNIT_BY_ID, unitReplacementForRuleset, unitUpgradeTargetId, UNITS } from './data/units';
 import { GREAT_PEOPLE } from './data/greatPeople';
 import { hasCivic, hasTech } from './map';
 import { hexDistance } from './hex';
@@ -22,10 +22,12 @@ type QuestCandidate = { type: CityStateQuestType; target?: string };
 function unitQuestIsObsolete(state: GameState, civ: Civ, unitId: string): boolean {
   const unit = UNIT_BY_ID[unitId];
   if (!unit) return true;
-  const nextId = unit.upgradeTargets?.[0] ?? unit.upgradesTo ?? unitUpgradeTargetId(unit.replaces ?? unit.id, rulesetIncludes(state, 'gatheringStorm'));
+  const ruleset = state.ruleset ?? 'gatheringStorm';
+  const nextId = unit.upgradeTargets?.[0] ?? unit.upgradesTo ??
+    unitUpgradeTargetId(unitReplacementForRuleset(unit, ruleset) ?? unit.id, rulesetIncludes(state, 'gatheringStorm'));
   const standardSuccessor = nextId ? UNIT_BY_ID[nextId] : undefined;
   const successor = (standardSuccessor && UNITS.find((candidate) =>
-    candidate.uniqueTo === civ.civ && candidate.replaces === standardSuccessor.id)) || standardSuccessor;
+    candidate.uniqueTo === civ.civ && unitReplacementForRuleset(candidate, ruleset) === standardSuccessor.id)) || standardSuccessor;
   return !!successor && (!successor.uniqueTo || successor.uniqueTo === civ.civ) &&
     (!successor.tech || hasTech(civ, successor.tech)) &&
     (!successor.civic || hasCivic(civ, successor.civic));
@@ -54,8 +56,9 @@ function candidateGroups(state: GameState, civ: Civ, cityStateId: number): Quest
   if (tech.length) groups.push(tech.map((item) => ({ type: 'triggerTechBoost', target: item.id })));
   if (civic.length) groups.push(civic.map((item) => ({ type: 'triggerCivicBoost', target: item.id })));
   const replacedUnits = new Set(UNITS
-    .filter((unit) => unit.uniqueTo === civ.civ && unit.replaces)
-    .map((unit) => unit.replaces!));
+    .filter((unit) => unit.uniqueTo === civ.civ)
+    .map((unit) => unitReplacementForRuleset(unit, state.ruleset ?? 'gatheringStorm'))
+    .filter((id): id is string => !!id));
   const militaryUnits = UNITS.filter((unit) =>
     rulesetIncludes(state, unit.requiresRuleset) &&
     ['melee', 'ranged', 'antiCavalry', 'cavalry', 'siege', 'navalMelee', 'navalRanged', 'navalRaider'].includes(unit.class) &&

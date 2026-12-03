@@ -13,6 +13,7 @@ import { effectiveEnvoyCount } from './governors';
 import { allianceAgreement } from './alliances';
 import { founderBeliefReligions } from './beliefAccess';
 import { gameHasExpansion } from './ruleset';
+import { addUserModModifiers } from './userMods';
 
 type NumericModKey = { [Key in keyof Mods]-?: Mods[Key] extends number | undefined ? Key : never }[keyof Mods];
 
@@ -304,6 +305,7 @@ export function civMods(state: GameState, civ: Civ): Mods {
     if (w) addMods(mods, w.mods);
   }
 
+  addUserModModifiers(mods, state.enabledModIds, civ.civ);
   return mods;
 }
 

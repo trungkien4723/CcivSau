@@ -1,7 +1,7 @@
 import { hasActiveGovernment, hasActivePolicy } from './government';
 import type { Civ, GameState, Unit } from './types';
 import { eraIndex } from './types';
-import { cityBuildings, cityHousedGreatWorkTourism, cityStats, civYields } from './yields';
+import { cityBuildings, cityHousedGreatWorkTourism, cityImprovementTourism, cityStats, civYields } from './yields';
 import { processCityProduction, processCityYieldExtras, processPendingHippodromeCavalry, processPendingMvembaApostles, processPendingScythianUnitCopies } from './cities';
 import { processPendingByzantineTagma, processResearch, processWorldEraTransition } from './research';
 import { processReligion, religiousTourism, religiousTourismForCity } from './religion';
@@ -157,7 +157,7 @@ export function processCivEconomy(state: GameState, civ: Civ): void {
       : [];
     const filmStudioOrdinaryTourism = filmStudioCities.reduce((sum, city) =>
       sum + cityStats(state, city).tourism + cityHousedGreatWorkTourism(state, civ, city) +
-        nationalParkTourismForCity(state, city), 0);
+        cityImprovementTourism(state, civ, city) + nationalParkTourismForCity(state, city), 0);
     const filmStudioReligiousTourism = filmStudioCities.reduce((sum, city) =>
       sum + religiousTourismForCity(state, civ, city), 0);
     const civTourismMultiplier = Math.max(0, 1 + (mods.tourismPct ?? 0) / 100);

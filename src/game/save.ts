@@ -19,10 +19,11 @@ import { GREAT_PERSON_BY_ID } from './data/greatPeople';
 import { restoreGreatWorks } from './greatWorks';
 import { RESOURCE_BY_ID } from './data/terrain';
 import { ALL_CONTENT_PACKS, contentPackIncludes, rulesetIncludes } from './ruleset';
+import { USER_MOD_IDS } from './userMods';
 import { grantCatherineCastleSpy, grantWuDefensiveTacticsSpy, migrateBlackQueenSpyPromotions } from './espionage';
 import { outerDefenseMaxHp } from './cityDefense';
 
-export const SAVE_VERSION = 92;
+export const SAVE_VERSION = 93;
 const SAVE_KEY = 'civsau-save-v1';
 const AUTOSAVE_KEY = 'civsau-autosave-v1';
 
@@ -35,10 +36,23 @@ export function deserializeGame(raw: string): GameState {
   if (!parsed.state) throw new Error('Invalid save file.');
   const state = parsed.state;
   state.luxuryResourceDeals ??= [];
+  state.goldPerTurnDeals ??= [];
+  state.strategicResourceAccessDeals ??= [];
   const saveVersion = parsed.version ?? 1;
   if (!Number.isInteger(saveVersion) || saveVersion < 1) throw new Error('Invalid save version.');
   if (saveVersion > SAVE_VERSION) throw new Error('This save was created by a newer version of CivSau.');
   if (!state.tiles || !state.civs || !state.units) throw new Error('Save file is missing game data.');
+  if (saveVersion < 93) {
+    // Older saves did not retain the original spawn point; the capital is the
+    // stable available approximation, and new games record the true start.
+    for (const civ of state.civs) {
+      if (civ.startPosition) continue;
+      const capital = state.cities.find((city) => city.owner === civ.id && city.isCapital);
+      const settler = state.units.find((unit) => unit.owner === civ.id && unit.type === 'settler');
+      const position = capital ?? settler;
+      if (position) civ.startPosition = { q: position.q, r: position.r };
+    }
+  }
   if (saveVersion < 82) {
     // Lake Baikal is a cosmetic name for an ordinary lake in Civ VI, not a
     // Natural Wonder. Older CivSau saves incorrectly represented it as one.
@@ -78,6 +92,8 @@ export function deserializeGame(raw: string): GameState {
   state.mapSize ??= inferMapSize(state.width, state.height);
   state.ruleset ??= 'gatheringStorm';
   state.enabledContentPacks = [...ALL_CONTENT_PACKS];
+  state.enabledModIds = Array.isArray(state.enabledModIds)
+    ? [...new Set(state.enabledModIds.filter((id) => USER_MOD_IDS.includes(id)))] : [];
   if (saveVersion < 85) {
     // Remove resources that were incorrectly generated in a ruleset or pack
     // where Civ VI does not include them. Remove only their resource improvement.

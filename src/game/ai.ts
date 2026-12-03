@@ -1,4 +1,4 @@
-import type { City, Civ, GameState, Tile, Unit, UnitDef } from './types';
+import type { City, Civ, GameState, Tile, TradeTableOffer, Unit, UnitDef } from './types';
 import { eraIndex, tileKey } from './types';
 import { UNIT_BY_ID, UNITS } from './data/units';
 import { BUILDING_BY_ID } from './data/buildings';
@@ -9,6 +9,7 @@ import { TECH_BY_ID } from './data/techs';
 import { CIVIC_BY_ID } from './data/civics';
 import { GREAT_PERSON_BY_ID } from './data/greatPeople';
 import { RESOURCE_BY_ID } from './data/terrain';
+import { hexDistance } from './hex';
 import {
   availableBuildingsForCity, availableDistrictsForCity, availableProjectsForCity, availableUnitsForCiv,
   bestSettleSpot, buyWithFaith, buyWithGold, canFoundCity, districtCountForCity, findDistrictTile, findWonderTile,
@@ -38,7 +39,7 @@ import {
   foundPantheon, foundReligionWithProphet, launchInquisition, removeHeresy,
 } from './religion';
 import { activateGreatPersonUnit, availableGreatPeople, canActivateGreatPersonUnit, canRecruit, greatPersonActivationTargets, greatGeneralPromotionTargets, greatGeneralCombatStrengthTargets, greatAdmiralCityStateTakeoverTargets, greatAdmiralPromotionTargets, retireGreatGeneralForPromotion, retireGreatGeneralForCombatStrength, retireGreatAdmiralForPromotion, retireGreatAdmiralToCityState, recruitGreatPerson } from './greatPeople';
-import { canDeclareGoldenAgeWar, canDeclareHolyWar, canDeclareLiberationWar, canDeclareTerritorialExpansionWar, declareFriendship, declareWar, denounce, greetCiv, makePeace, sendEnvoy, toggleOpenBorders, toggleTradeAgreement } from './diplomacy';
+import { canDeclareGoldenAgeWar, canDeclareHolyWar, canDeclareLiberationWar, canDeclareTerritorialExpansionWar, canMakePeace, declareFriendship, declareWar, denounce, ensureDiplomacy, greetCiv, makePeace, sendEnvoy } from './diplomacy';
 import { formMilitaryFormation, formationBlocker, greatGeneralFormationTargets, retireGreatGeneralToFormation, greatAdmiralFormationTargets, retireGreatAdmiralToFleet } from './formations';
 import { adoptBestGovernment } from './politics';
 import { tradeRouteCapacity } from './trade';
@@ -50,6 +51,9 @@ import { strategicResourceAccessCount } from './resources';
 import { gameHasExpansion } from './ruleset';
 import { agendaOpinion } from './agendas';
 import { createLuxuryResourceDeal, luxuryTradeOptions } from './luxuryDeals';
+import { ownedLuxuryCopies } from './luxuryDeals';
+import { tradeableResourceOptions, transferTradeResource } from './tradeTable';
+import { gameSpeedCostMultiplier } from './speed';
 import { assignGovernor, availableGovernorPromotions, promoteGovernor, recruitGovernor } from './governors';
 
 function isMilitary(unit: Unit): boolean {
@@ -1078,6 +1082,32 @@ function aiMilitaryEngineer(state: GameState, civ: Civ, unit: Unit): void {
   unit.moves = 0;
 }
 
+function resourceTradeNeed(state: GameState, civ: Civ): { resourceId: string; amount: number } | undefined {
+  for (const unit of availableUnitsForCiv(state, civ)) {
+    if (!unit.resource || RESOURCE_BY_ID[unit.resource]?.kind !== 'strategic') continue;
+    if (gameHasExpansion(state, 'gatheringStorm')) {
+      const stock = civ.strategicStockpile[unit.resource] ?? 0;
+      const target = Math.max(10, (unit.resourceCost ?? 1) * 2);
+      if (stock < target) return { resourceId: unit.resource, amount: Math.ceil(target - stock) };
+    } else if (strategicResourceAccessCount(state, civ, unit.resource) < 1) {
+      return { resourceId: unit.resource, amount: 1 };
+    }
+  }
+  const cities = state.cities.filter((city) => city.owner === civ.id);
+  const amenityDeficit = cities.some((city) => {
+    const stats = cityStats(state, city);
+    return stats.amenities < stats.amenitiesNeeded;
+  });
+  if (!amenityDeficit) return undefined;
+  const held = ownedLuxuryCopies(state, civ.id);
+  for (const deal of state.luxuryResourceDeals ?? []) {
+    if (deal.buyerId === civ.id && deal.turnsRemaining > 0) held.set(deal.resourceId, (held.get(deal.resourceId) ?? 0) + 1);
+  }
+  const missingLuxury = Object.values(RESOURCE_BY_ID).find((resource) => resource.kind === 'luxury' &&
+    !held.has(resource.id) && !state.luxuryResourceDeals?.some((deal) => deal.buyerId === civ.id && deal.resourceId === resource.id && deal.turnsRemaining > 0));
+  return missingLuxury ? { resourceId: missingLuxury.id, amount: 1 } : undefined;
+}
+
 function aiDiplomacy(state: GameState, civ: Civ): void {
   const majors = state.civs.filter((c) => !c.isCityState && c.alive && c.id !== civ.id);
   const myStrength = militaryStrength(state, civ);
@@ -1091,7 +1121,9 @@ function aiDiplomacy(state: GameState, civ: Civ): void {
   for (const other of majors) {
     const d = civ.diplomacy[other.id];
     if (!d?.met) continue;
-    if (!d.greeted && !d.war) greetCiv(state, civ.id, other.id);
+    // Leave first contact with a human for the player's greeting choice; AI–AI
+    // introductions can still complete automatically.
+    if (!d.greeted && !d.war && !other.isHuman) greetCiv(state, civ.id, other.id);
     if (d.war) {
       wars++;
       if (d.warTurns >= 6) {
@@ -1101,32 +1133,127 @@ function aiDiplomacy(state: GameState, civ: Civ): void {
         const roll = rng.next();
         state.rngState = rng.state;
         if (losing || roll < 0.08 || d.warTurns > 20) {
-          makePeace(state, civ.id, other.id);
-          wars--;
+          if (other.isHuman) {
+            if (canMakePeace(state, civ.id, other.id)) {
+              const humanView = ensureDiplomacy(other, civ.id);
+              if (!humanView.peaceOfferPending && (d.peaceOfferDeclinedUntilTurn ?? 0) <= state.turn) {
+                d.peaceOfferPending = true;
+                humanView.peaceOfferPending = true;
+                const returnCity = losing
+                  ? state.cities.find((city) => city.owner === civ.id && !city.isCapital && city.originalOwner === other.id &&
+                    state.cities.filter((owned) => owned.owner === civ.id).length > 1)
+                  : undefined;
+                const peaceOfferTerms = {
+                  fromCivId: civ.id,
+                  toCivId: other.id,
+                  goldFromOfferer: losing ? Math.min(civ.gold, d.warTurns * 10) : 0,
+                  goldFromRecipient: losing ? 0 : Math.min(other.gold, d.warTurns * 10),
+                  cityFromOffererId: returnCity?.id,
+                };
+                d.peaceOfferTerms = peaceOfferTerms;
+                humanView.peaceOfferTerms = peaceOfferTerms;
+                state.notifications.push({
+                  id: state.nextNotificationId++, turn: state.turn, civ: other.id,
+                  text: `${civ.leader} offers peace. Review the offer in Diplomacy; the war remains active until you accept.`,
+                  type: 'diplo',
+                });
+              }
+            }
+          } else {
+            makePeace(state, civ.id, other.id);
+            wars--;
+          }
         }
       }
       continue;
     }
     if (d.peaceTurns > 0) continue;
+
+    // Civ VI has no empire-wide per-turn cap on resource deals. Evaluate each
+    // met counterpart independently; resource inventory and deal checks below
+    // prevent selling committed copies or stock the civilization does not have.
+    if (d.greeted && d.attitude > -10) {
+      const aiNeed = resourceTradeNeed(state, civ);
+      const otherNeed = other.isHuman ? resourceTradeNeed(state, other) : undefined;
+      const buyer = aiNeed ? civ : otherNeed ? other : undefined;
+      const seller = buyer?.id === civ.id ? other : buyer ? civ : undefined;
+      const need = buyer ? (buyer.id === civ.id ? aiNeed : otherNeed) : undefined;
+      const available = seller ? tradeableResourceOptions(state, seller.id).find((entry) =>
+        entry.resourceId === need?.resourceId && entry.available >= (need?.amount ?? 0)) : undefined;
+      if (buyer && seller && need && available) {
+        const amount = Math.min(available.available, need.amount);
+        const gatheringStormStrategic = available.kind === 'strategic' && available.lumpSum;
+        const luxury = available.kind === 'luxury';
+        const lumpPrice = gatheringStormStrategic ? Math.min(buyer.gold, amount * 20) : 0;
+        const gptPrice = luxury || available.kind === 'strategic' && !available.lumpSum ? 3 : 0;
+        const offer: TradeTableOffer = {
+          resourceFromHuman: seller.isHuman ? { resourceId: available.resourceId, amount } : undefined,
+          resourceFromAI: buyer.isHuman ? { resourceId: available.resourceId, amount } : undefined,
+          goldFromAI: seller.isHuman && buyer.id === civ.id ? lumpPrice : 0,
+          goldFromHuman: buyer.isHuman && seller.id === civ.id ? lumpPrice : 0,
+          goldPerTurnFromAI: seller.isHuman && buyer.id === civ.id && !luxury ? gptPrice * amount : 0,
+          goldPerTurnFromHuman: buyer.isHuman && seller.id === civ.id && !luxury ? gptPrice * amount : 0,
+          resourcePriceFromHuman: seller.isHuman && luxury ? gptPrice : 0,
+          resourcePriceFromAI: seller.id === civ.id && luxury ? gptPrice : 0,
+        };
+        if (seller.isHuman) {
+          const humanView = ensureDiplomacy(seller, civ.id);
+          if (!d.tradeOfferPending && (d.tradeOfferDeclinedUntilTurn ?? 0) <= state.turn) {
+            d.tradeOfferPending = offer;
+            humanView.tradeOfferPending = offer;
+            state.notifications.push({ id: state.nextNotificationId++, turn: state.turn, civ: seller.id,
+              text: `${civ.leader} proposes trading for ${amount} ${available.name}. Review it in Diplomacy.`, type: 'diplo' });
+          }
+        } else if (buyer.gold >= lumpPrice) {
+          const transfer = transferTradeResource(state, seller, buyer, available.resourceId, amount, luxury ? gptPrice : 0);
+          if (transfer.ok) {
+            if (lumpPrice > 0) { buyer.gold -= lumpPrice; seller.gold += lumpPrice; }
+            if (!luxury && !gatheringStormStrategic && gptPrice > 0) {
+              const deals = state.goldPerTurnDeals ??= [];
+              deals.push({ id: deals.reduce((max, entry) => Math.max(max, entry.id), 0) + 1,
+                sellerId: seller.id, buyerId: buyer.id, amount: gptPrice * amount,
+                turnsRemaining: Math.max(1, Math.round(30 * gameSpeedCostMultiplier(state.gameSpeed))) });
+            }
+          }
+        }
+      }
+    }
+
+    // Approximate Civ VI's "troops near my borders" diplomatic warning. The
+    // warning is one-shot while the force remains nearby; dispersing it clears
+    // the trigger so a later incursion can prompt again.
+    const targetCities = state.cities.filter((city) => city.owner === civ.id);
+    const nearBorderUnits = militaryUnits(state, other).filter((unit) => {
+      const tile = getTile(state, unit.q, unit.r);
+      return tile?.owner !== civ.id && targetCities.some((city) => hexDistance(unit.q, unit.r, city.q, city.r) <= 2);
+    }).length;
+    const borderWarningKey = `troopsNearBorders:${other.id}`;
+    if (nearBorderUnits >= 3) {
+      if (!civ.flags[borderWarningKey]) {
+        civ.flags[borderWarningKey] = 1;
+        d.attitude -= 8;
+        if (other.isHuman) {
+          state.notifications.push({
+            id: state.nextNotificationId++, turn: state.turn, civ: other.id,
+            text: `${civ.leader} warns that your military units are too close to ${civ.leader}'s borders.`,
+            type: 'diplo',
+          });
+        }
+      }
+    } else {
+      delete civ.flags[borderWarningKey];
+    }
     const otherStrength = militaryStrength(state, other);
     const attitude = d.attitude + agendaOpinion(state, civ, other, agendaYieldCache);
     const rng = new RNG(state.rngState);
     const roll = rng.next();
     state.rngState = rng.state;
-    if (!d.tradeAgreement && attitude > (commercial ? -5 : 5) && toggleTradeAgreement(state, civ.id, other.id).ok) {
-      // Agreements make peaceful trade a visible default interaction. The
-      // economy remains symmetric, so the same pair is never toggled twice.
-    }
     if (!magnificenceLuxuryDealMade && civ.civ === 'france' && civ.leaderVariantId === 'catherineMagnificence' &&
         !other.isHuman && attitude >= 0) {
       const option = luxuryTradeOptions(state, other.id).find((entry) =>
         !(state.luxuryResourceDeals ?? []).some((deal) => deal.sellerId === other.id && deal.buyerId === civ.id &&
           deal.resourceId === entry.resourceId && deal.turnsRemaining > 0));
       if (option && createLuxuryResourceDeal(state, other.id, civ.id, option.resourceId).ok) magnificenceLuxuryDealMade = true;
-    }
-    if (!d.openBorders && civ.civics.includes('earlyEmpire') && other.civics.includes('earlyEmpire') &&
-        attitude > 8 && toggleOpenBorders(state, civ.id, other.id).ok) {
-      // Open borders follow mutual contact and positive relations.
     }
     if (!d.friendship && attitude >= (martial ? 32 : commercial ? 18 : 24) &&
         myStrength < otherStrength * (martial ? 1.25 : 1.8)) {

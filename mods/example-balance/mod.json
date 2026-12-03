@@ -1,0 +1,9 @@
+{
+  "id": "example-balance",
+  "name": "Example: Industrious Empires",
+  "version": "1.0.0",
+  "description": "Example only: all civilizations gain 5% Production.",
+  "modifiers": {
+    "productionPct": 5
+  }
+}

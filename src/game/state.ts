@@ -14,6 +14,7 @@ import { gameSpeedCostMultiplier, gameSpeedTurnLimit, normalizeGameSpeed } from 
 import { initializeBarbarianOutposts } from './ai';
 import { ALL_CONTENT_PACKS } from './ruleset';
 import { countClimateFeatures } from './climate';
+import { USER_MOD_IDS } from './userMods';
 
 function emptyGreatPeoplePoints(): Record<GreatPersonClass, number> {
   const out = {} as Record<GreatPersonClass, number>;
@@ -186,6 +187,7 @@ function startingUnits(state: GameState, civ: Civ, q: number, r: number, difficu
         hexDistance(tile.q, tile.r, land.q, land.r) <= 2))
       .sort((a, b) => hexDistance(a.q, a.r, q, r) - hexDistance(b.q, b.r, q, r))[0]
     : undefined;
+  civ.startPosition = { q: kupeOceanStart?.q ?? q, r: kupeOceanStart?.r ?? r };
   spawnUnit(state, civ.id, 'settler', kupeOceanStart?.q ?? q, kupeOceanStart?.r ?? r);
   const warriorCount = civ.isHuman ? 1 : diff.aiStartingWarriors;
   // Civ VI replaces the free starting Warrior for these two civilizations.
@@ -216,6 +218,7 @@ export function createGame(options: NewGameOptions = {}): GameState {
   // Individual civilization/content packs are always included. The selected
   // ruleset independently controls expansion mechanics.
   const enabledContentPacks = [...ALL_CONTENT_PACKS];
+  const enabledModIds = [...new Set(options.enabledModIds ?? [])].filter((id) => USER_MOD_IDS.includes(id));
   const cityStatePool = cityStatesForGame(ruleset, enabledContentPacks);
   const cityStateCount = Math.max(0, Math.min(cityStatePool.length, options.cityStateCount ?? 12));
   const mapType = options.mapType ?? 'continents';
@@ -290,6 +293,7 @@ export function createGame(options: NewGameOptions = {}): GameState {
     disasterIntensity: options.disasterIntensity ?? 2,
     ruleset,
     enabledContentPacks,
+    enabledModIds,
     difficulty,
     width,
     height,

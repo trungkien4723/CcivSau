@@ -1,17 +1,17 @@
-import type { AllianceType, City, Civ, DistrictType, GameState, ProductionItem, Tile, Unit } from './types';
+import type { AllianceType, City, Civ, DistrictType, GameState, PeaceDealTerms, ProductionItem, Tile, TradeResourceOffer, TradeTableOffer, Unit } from './types';
 import { tileKey } from './types';
 import { UNIT_BY_ID } from './data/units';
 import { GREAT_PERSON_BY_ID } from './data/greatPeople';
 import { computeVisibility, getCiv, getCity, getTile, tileDistance } from './map';
 import {
-  buyWithFaith, buyDistrictWithFaith, buyDistrictWithGold, buyWithGold, canFoundCity, cancelQueueItem, moveQueueItem, productionQueueBlockerReason,
+  buyWithFaith, buyDistrictWithFaith, buyDistrictWithGold, buyWithGold, canFoundCity, cancelQueueItem, moveQueueItem, productionQueueBlockerReason, captureCity,
   productionOptions, queueItem, purchaseCityTile, swapCityTileOwnership, canLiberateCity, liberateCity, canRazeCity, razeCity,
 } from './cities';
 import {
   attackTargets, canAttackCity, canAttackDefensibleDistrict, canAttackUnit, canTheologicalCombat, combatPrediction, encampmentBombardTargets, oppidumBombardTargets, resolveAirPillage, resolveCityBombard, resolveCityCombat, resolveDefensibleDistrictCombat, resolveEncampmentBombard, resolveOppidumBombard, resolveTheologicalCombat, resolveUnitCombat, type UnitAttackMode,
 } from './combat';
 import {
-  buildImprovement, canConvertAdjacentBarbarians, canHarvestFeature, canHarvestResource, canHealReligiousUnits, canRushDistrictWithBuilder, canRushEngineeringDistrict, canRushWonderWithBuilder, canUseRoyalSociety, useRoyalSociety, convertAdjacentBarbarians, canManuallyDisbandUnit, disbandUnit, establishRouteWithUnit, canFortifyUnit, fortifyUnit, foundCityWithUnit, healReligiousUnits,
+  buildImprovement, canConvertAdjacentBarbarians, canHarvestFeature, canHarvestResource, canHealReligiousUnits, canRushDistrictWithBuilder, canRushEngineeringDistrict, canRushWonderWithBuilder, canUseRoyalSociety, useRoyalSociety, convertAdjacentBarbarians, canManuallyDisbandUnit, disbandUnit, establishRouteWithUnit, canFortifyUnit, fortifyUnit, sleepUnit, wakeUnit, foundCityWithUnit, healReligiousUnits,
   harvestFeature, harvestResource, moveUnit, plantWoods, canPlantWoods, promoteUnit, repairPillagedImprovement, spreadReligionWithUnit, unitUpgradeInfos, upgradeUnit, validImprovementsForTile,
   buildMilitaryRoute, canBuildMilitaryRoad, canBuildRailroad, canCondemnHeretic, canPillage, canRepairPillagedTile, condemnHeretic, pillageImprovement, rushDistrictWithBuilder, rushEngineeringDistrict, rushWonderWithBuilder, paradropUnit, canParadropTo, formMovementEscort, releaseMovementEscort,
   canExcavateAntiquitySite, excavateAntiquitySite, rebaseAircraftUnit, patrolAircraftUnit,
@@ -28,7 +28,7 @@ import {
 } from './religion';
 import { activateGreatPersonUnit, canRecruit, recruitGreatPerson, availableGreatPeople, passGreatPerson, retireGreatGeneralForPromotion, retireGreatGeneralForCombatStrength, retireGreatAdmiralForPromotion, retireGreatAdmiralToCityState } from './greatPeople';
 import {
-  canDeclareFormalWar, canDeclareGoldenAgeWar, canDeclareHolyWar, canDeclareLiberationWar, canDeclareProtectorateWar, canDeclareTerritorialExpansionWar, canDeclareWar, canMakePeace, declareFriendship, declareWar, denounce, formAlliance, giftGold, greetCiv, makePeace, syncSuzerainWars,
+  canDeclareFormalWar, canDeclareGoldenAgeWar, canDeclareHolyWar, canDeclareLiberationWar, canDeclareProtectorateWar, canDeclareTerritorialExpansionWar, canDeclareWar, canMakePeace, declareFriendship, declareWar, denounce, formAlliance, giftGold, greetCiv, makePeace, rejectPeaceOffer, syncSuzerainWars,
   levyCityState, previewEnvoyAssignment, sendEnvoy, toggleOpenBorders, toggleTradeAgreement,
 } from './diplomacy';
 import { adoptGovernment, availableGovernments, policySlots, policySlotsBlocker, setPolicies, togglePolicy, unlockPolicyReconfiguration } from './politics';
@@ -37,7 +37,7 @@ import { endTurn } from './turn';
 import { autosave } from './save';
 import { RESOURCE_BY_ID } from './data/terrain';
 import { designateNationalPark as designatePark } from './nationalParks';
-import { citySpecialistSlots, tileCanBeWorkedByCiv } from './yields';
+import { citySpecialistSlots, civYields, tileCanBeWorkedByCiv } from './yields';
 import { assignGovernor, promoteGovernor, recruitGovernor } from './governors';
 import type { GovernorId } from './types';
 import { dedicationsAvailableInEra, goldenAgeDedicationApplies, requiredDedicationCount, skyAndStarsEurekas } from './dedications';
@@ -46,6 +46,11 @@ import { formMilitaryFormation, retireGreatGeneralToFormation, retireGreatAdmira
 import { applyDedicationSelectionRewards } from './dedicationRewards';
 import { gameHasExpansion } from './ruleset';
 import { createLuxuryResourceDeal } from './luxuryDeals';
+import { tradeResourceAvailable } from './tradeTable';
+import { transferTradeResource } from './tradeTable';
+import { strategicResourceStockpileCap } from './resources';
+import { gameSpeedCostMultiplier } from './speed';
+import { hasActiveAlliance } from './alliances';
 import { castNobelCompetitionVote } from './swedenCompetitions';
 
 export interface ActionResult {
@@ -273,6 +278,21 @@ export function fortifyAction(state: GameState, unitId: number, untilHealed = fa
   if (!canFortifyUnit(state, unit)) return { ok: false, reason: 'This unit cannot fortify here.' };
   if (untilHealed && unit.hp >= 100) return { ok: false, reason: 'This unit is already at full health.' };
   fortifyUnit(unit, untilHealed);
+  return { ok: true };
+}
+
+export function sleepAction(state: GameState, unitId: number): ActionResult {
+  const unit = ownUnit(state, unitId);
+  if (!unit) return { ok: false, reason: 'No such unit.' };
+  if (unit.moves <= 0 || unit.hp <= 0) return { ok: false, reason: 'This unit cannot sleep now.' };
+  sleepUnit(unit);
+  return { ok: true };
+}
+
+export function wakeAction(state: GameState, unitId: number): ActionResult {
+  const unit = ownUnit(state, unitId);
+  if (!unit?.sleeping) return { ok: false, reason: 'This unit is not sleeping.' };
+  wakeUnit(unit);
   return { ok: true };
 }
 
@@ -724,7 +744,86 @@ export function declareWarAction(state: GameState, targetId: number, type: 'surp
 
 export function makePeaceAction(state: GameState, targetId: number): ActionResult {
   if (!canMakePeace(state, state.humanCiv, targetId)) return { ok: false, reason: 'You are not at war.' };
-  return makePeace(state, state.humanCiv, targetId) ? { ok: true } : { ok: false, reason: 'Could not make peace.' };
+  if (getCiv(state, targetId)?.isCityState) {
+    return makePeace(state, state.humanCiv, targetId, state.humanCiv) ? { ok: true } : { ok: false, reason: 'Could not make peace.' };
+  }
+  const relation = humanCiv(state)?.diplomacy[targetId];
+  if (!relation?.peaceOfferPending) return { ok: false, reason: 'Peace requires an accepted deal. Propose terms or wait for a peace offer.' };
+  return executePeaceDeal(state, targetId, relation.peaceOfferTerms, state.humanCiv);
+}
+
+function peaceDealCityBlocker(state: GameState, cityId: number | undefined, ownerId: number): string | null {
+  if (cityId === undefined) return null;
+  const city = state.cities.find((candidate) => candidate.id === cityId);
+  if (!city || city.owner !== ownerId) return 'A city in the proposed deal is no longer owned by that civilization.';
+  if (city.isCapital || state.cities.filter((candidate) => candidate.owner === ownerId).length <= 1) {
+    return 'A capital or a civilization’s last city cannot be traded in this peace deal.';
+  }
+  return null;
+}
+
+function validatePeaceDeal(state: GameState, terms: PeaceDealTerms): string | null {
+  const from = getCiv(state, terms.fromCivId);
+  const to = getCiv(state, terms.toCivId);
+  if (!from || !to || from.id === to.id || from.isCityState || to.isCityState) return 'Peace deals require two major civilizations.';
+  if (!canMakePeace(state, from.id, to.id)) return 'These civilizations cannot currently make peace.';
+  for (const amount of [terms.goldFromOfferer ?? 0, terms.goldFromRecipient ?? 0]) {
+    if (!Number.isFinite(amount) || amount < 0 || !Number.isInteger(amount)) return 'Gold terms must be a non-negative whole number.';
+  }
+  if (from.gold < (terms.goldFromOfferer ?? 0) || to.gold < (terms.goldFromRecipient ?? 0)) return 'A civilization cannot afford the Gold in this deal.';
+  return peaceDealCityBlocker(state, terms.cityFromOffererId, from.id) ??
+    peaceDealCityBlocker(state, terms.cityFromRecipientId, to.id);
+}
+
+function executePeaceDeal(state: GameState, otherId: number, terms: PeaceDealTerms | undefined, acceptedByHumanId: number): ActionResult {
+  const humanId = state.humanCiv;
+  const effectiveTerms = terms ?? { fromCivId: otherId, toCivId: humanId };
+  const blocker = validatePeaceDeal(state, effectiveTerms);
+  if (blocker) return { ok: false, reason: blocker };
+  const from = getCiv(state, effectiveTerms.fromCivId)!;
+  const to = getCiv(state, effectiveTerms.toCivId)!;
+  from.gold -= effectiveTerms.goldFromOfferer ?? 0;
+  to.gold += effectiveTerms.goldFromOfferer ?? 0;
+  to.gold -= effectiveTerms.goldFromRecipient ?? 0;
+  from.gold += effectiveTerms.goldFromRecipient ?? 0;
+  const offeredCity = state.cities.find((city) => city.id === effectiveTerms.cityFromOffererId);
+  const recipientCity = state.cities.find((city) => city.id === effectiveTerms.cityFromRecipientId);
+  // Peace transfers use a dedicated non-military path: no capture damage,
+  // conquest rewards, occupation, Era Score or capture grievances are awarded.
+  if (offeredCity) captureCity(state, offeredCity, to.id, 'peaceDeal');
+  if (recipientCity) captureCity(state, recipientCity, from.id, 'peaceDeal');
+  return makePeace(state, from.id, to.id, acceptedByHumanId)
+    ? { ok: true }
+    : { ok: false, reason: 'The deal terms were applied, but peace could not be concluded.' };
+}
+
+/** Submit a human-authored peace deal. AI acceptance is intentionally an estimate, not claimed as Civ VI's hidden valuation formula. */
+export function proposePeaceDealAction(state: GameState, targetId: number, terms: PeaceDealTerms): ActionResult {
+  if (terms.fromCivId !== state.humanCiv || terms.toCivId !== targetId) return { ok: false, reason: 'Invalid peace deal parties.' };
+  const blocker = validatePeaceDeal(state, terms);
+  if (blocker) return { ok: false, reason: blocker };
+  const human = getCiv(state, state.humanCiv)!;
+  const ai = getCiv(state, targetId)!;
+  const relation = ai.diplomacy[human.id];
+  const cityValue = (cityId: number | undefined, ownerId: number): number => {
+    const city = cityId === undefined ? undefined : state.cities.find((city) => city.id === cityId && city.owner === ownerId);
+    if (!city) return 0;
+    const districts = state.tiles.filter((tile) => tile.cityId === city.id && tile.district).length;
+    return Math.round(city.pop * 90 + districts * 70 + (city.originalCapital ? 500 : 0));
+  };
+  const aiNetCost = (terms.goldFromRecipient ?? 0) + cityValue(terms.cityFromRecipientId, ai.id) -
+    (terms.goldFromOfferer ?? 0) - cityValue(terms.cityFromOffererId, human.id);
+  const militaryCount = (ownerId: number) => state.units.filter((unit) => unit.owner === ownerId && unit.hp > 0 &&
+    !['settler', 'builder', 'trader', 'missionary', 'naturalist', 'archaeologist', 'rockBand', 'spy'].includes(unit.type)).length;
+  const desperation = Math.max(0, relation.warTurns * 35 + (militaryCount(ai.id) - militaryCount(human.id)) * 18);
+  if (aiNetCost > 150 + desperation) return { ok: false, reason: `${ai.leader} rejects these peace terms. Adjust the Gold or city exchange and propose again.` };
+  return executePeaceDeal(state, targetId, terms, state.humanCiv);
+}
+
+export function rejectPeaceOfferAction(state: GameState, targetId: number): ActionResult {
+  return rejectPeaceOffer(state, state.humanCiv, targetId)
+    ? { ok: true }
+    : { ok: false, reason: 'There is no pending peace offer from this civilization.' };
 }
 
 export function declareFriendshipAction(state: GameState, targetId: number): ActionResult {
@@ -782,12 +881,158 @@ export function tradeAgreementAction(state: GameState, targetId: number): Action
 }
 
 export function luxuryResourceDealAction(
-  state: GameState, targetId: number, resourceId: string, direction: 'sell' | 'buy',
+  state: GameState, targetId: number, resourceId: string, direction: 'sell' | 'buy', goldPerTurn = 2,
 ): ActionResult {
   const sellerId = direction === 'sell' ? state.humanCiv : targetId;
   const buyerId = direction === 'sell' ? targetId : state.humanCiv;
-  const result = createLuxuryResourceDeal(state, sellerId, buyerId, resourceId);
+  const result = createLuxuryResourceDeal(state, sellerId, buyerId, resourceId, goldPerTurn);
   return { ok: result.ok, reason: result.reason };
+}
+
+/** Resolve a two-sided table proposal with immediate Gold, GPT, Luxury copies and Open Borders. */
+export function signTradeTableAction(state: GameState, targetId: number, offer: TradeTableOffer, acceptAiOffer = false): ActionResult {
+  const human = getCiv(state, state.humanCiv);
+  const ai = getCiv(state, targetId);
+  if (!human || !ai || !ai.alive || ai.isHuman || ai.isCityState) return { ok: false, reason: 'Choose a living major civilization.' };
+  const relation = human.diplomacy[ai.id];
+  const humanResources = offer.resourcesFromHuman ?? (offer.resourceFromHuman ? [offer.resourceFromHuman] : []);
+  const aiResources = offer.resourcesFromAI ?? (offer.resourceFromAI ? [offer.resourceFromAI] : []);
+  const humanResourceCopies = humanResources.reduce((sum, item) => sum + item.amount, 0);
+  const aiResourceCopies = aiResources.reduce((sum, item) => sum + item.amount, 0);
+  if (!relation?.met || !relation.greeted || !ai.diplomacy[human.id]?.greeted) return { ok: false, reason: 'Exchange greetings before negotiating a trade deal.' };
+  if (relation.war || ai.diplomacy[human.id]?.war) return { ok: false, reason: 'During war, negotiate a Peace Deal instead.' };
+  if (acceptAiOffer && (!relation.tradeOfferPending || JSON.stringify(relation.tradeOfferPending) !== JSON.stringify(offer))) {
+    return { ok: false, reason: 'This trade offer is no longer pending.' };
+  }
+  const values = [offer.goldFromHuman ?? 0, offer.goldFromAI ?? 0, offer.goldPerTurnFromHuman ?? 0,
+    offer.goldPerTurnFromAI ?? 0, offer.resourcePriceFromHuman ?? 0, offer.resourcePriceFromAI ?? 0];
+  if (values.some((value) => !Number.isInteger(value) || value < 0)) return { ok: false, reason: 'Trade amounts must be non-negative whole numbers.' };
+  const humanRecurringCost = (offer.goldPerTurnFromHuman ?? 0) +
+    (offer.resourcePriceFromAI ?? 0) * aiResourceCopies;
+  const aiRecurringCost = (offer.goldPerTurnFromAI ?? 0) +
+    (offer.resourcePriceFromHuman ?? 0) * humanResourceCopies;
+  const canPayRecurring = (civ: Civ, amount: number) => amount <= Math.max(0,
+    civYields(state, civ).goldIncome + civ.gold / Math.max(1, Math.round(30 * gameSpeedCostMultiplier(state.gameSpeed))));
+  if (!canPayRecurring(human, humanRecurringCost) || !canPayRecurring(ai, aiRecurringCost)) {
+    return { ok: false, reason: 'A civilization cannot sustain that Gold-per-turn payment.' };
+  }
+  if (!values.some((value) => value > 0) && !humanResources.length && !aiResources.length &&
+      !offer.humanGrantsOpenBorders && !offer.aiGrantsOpenBorders) return { ok: false, reason: 'Add at least one item to the trade table.' };
+  if (human.gold < (offer.goldFromHuman ?? 0) || ai.gold < (offer.goldFromAI ?? 0)) return { ok: false, reason: 'A civilization cannot afford the offered Gold.' };
+  const validResourceBundle = (seller: Civ, items: TradeResourceOffer[]) => {
+    const totals = new Map<string, number>();
+    for (const item of items) {
+      if (!Number.isInteger(item.amount) || item.amount <= 0) return false;
+      totals.set(item.resourceId, (totals.get(item.resourceId) ?? 0) + item.amount);
+    }
+    return [...totals].every(([resourceId, amount]) => tradeResourceAvailable(state, seller.id, resourceId, amount));
+  };
+  if (!validResourceBundle(human, humanResources)) return { ok: false, reason: 'You do not have enough available copies of every offered resource.' };
+  if (!validResourceBundle(ai, aiResources)) return { ok: false, reason: `${ai.leader} does not have enough available copies of every offered resource.` };
+  for (const [item, price, seller] of [
+    ...humanResources.map((item) => [item, offer.resourcePriceFromHuman ?? 0, human] as const),
+    ...aiResources.map((item) => [item, offer.resourcePriceFromAI ?? 0, ai] as const),
+  ] as const) {
+    if (!price) continue;
+    const kind = item && RESOURCE_BY_ID[item.resourceId]?.kind;
+    const isStockpileTrade = kind === 'strategic' && gameHasExpansion(state, 'gatheringStorm');
+    if (!item || kind !== 'luxury' && kind !== 'strategic' || isStockpileTrade) {
+      return { ok: false, reason: 'Recurring resource payments require a traded Luxury or a Base Game/Rise & Fall Strategic resource-access deal.' };
+    }
+    if (seller.id === human.id && !canPayRecurring(ai, price * item.amount) ||
+        seller.id === ai.id && !canPayRecurring(human, price * item.amount)) {
+      return { ok: false, reason: 'A civilization cannot sustain the resource payment.' };
+    }
+  }
+  for (const [items, buyer] of [[humanResources, ai], [aiResources, human]] as const) {
+    const totals = new Map<string, number>();
+    for (const item of items) totals.set(item.resourceId, (totals.get(item.resourceId) ?? 0) + item.amount);
+    for (const [resourceId, amount] of totals) {
+      if (RESOURCE_BY_ID[resourceId]?.kind === 'strategic' && gameHasExpansion(state, 'gatheringStorm') &&
+          strategicResourceStockpileCap(state, buyer) - (buyer.strategicStockpile[resourceId] ?? 0) < amount) {
+        return { ok: false, reason: `${buyer.leader} does not have enough strategic-resource stockpile capacity.` };
+      }
+    }
+  }
+  if ((humanResources.length || aiResources.length) && (ai.diplomacy[human.id]?.attitude ?? 0) < -10) {
+    return { ok: false, reason: `${ai.leader} refuses resource deals while relations are poor.` };
+  }
+  const canUseOpenBorders = human.civics.includes('earlyEmpire') && ai.civics.includes('earlyEmpire');
+  if ((offer.humanGrantsOpenBorders || offer.aiGrantsOpenBorders) && !canUseOpenBorders) {
+    return { ok: false, reason: 'Open Borders require Early Empire for both civilizations.' };
+  }
+  if (offer.humanGrantsOpenBorders && relation.openBorders || offer.aiGrantsOpenBorders && ai.diplomacy[human.id]?.openBorders) {
+    return { ok: false, reason: 'That Open Borders direction is already active.' };
+  }
+  if (offer.humanGrantsOpenBorders && hasActiveAlliance(relation) || offer.aiGrantsOpenBorders && hasActiveAlliance(ai.diplomacy[human.id])) {
+    return { ok: false, reason: 'Alliance Open Borders are already active.' };
+  }
+  if (offer.aiGrantsOpenBorders && (human.diplomacy[ai.id]?.attitude ?? 0) < 0) return { ok: false, reason: `${ai.leader} refuses to grant access while relations are poor.` };
+  const duration = Math.max(1, Math.round(30 * gameSpeedCostMultiplier(state.gameSpeed)));
+  const resourceValue = (resourceId: string, amount: number): number =>
+    amount * (RESOURCE_BY_ID[resourceId]?.kind === 'luxury' ? 90 : RESOURCE_BY_ID[resourceId]?.kind === 'strategic' ? 45 : 0);
+  const aiReceives = (offer.goldFromHuman ?? 0) + ((offer.goldPerTurnFromHuman ?? 0) + (offer.resourcePriceFromAI ?? 0) * aiResourceCopies) * duration +
+    humanResources.reduce((sum, item) => sum + resourceValue(item.resourceId, item.amount), 0) + (offer.humanGrantsOpenBorders ? 45 : 0);
+  const aiPays = (offer.goldFromAI ?? 0) + ((offer.goldPerTurnFromAI ?? 0) + (offer.resourcePriceFromHuman ?? 0) * humanResourceCopies) * duration +
+    aiResources.reduce((sum, item) => sum + resourceValue(item.resourceId, item.amount), 0) + (offer.aiGrantsOpenBorders ? 45 : 0);
+  const attitudeAllowance = Math.max(-250, Math.min(250, (ai.diplomacy[human.id]?.attitude ?? 0) * 8));
+  if (!acceptAiOffer && aiReceives - aiPays + attitudeAllowance < 0) return { ok: false, reason: `${ai.leader} rejects the trade. Add value to your side of the table and try again.` };
+  human.gold -= offer.goldFromHuman ?? 0;
+  ai.gold += offer.goldFromHuman ?? 0;
+  ai.gold -= offer.goldFromAI ?? 0;
+  human.gold += offer.goldFromAI ?? 0;
+  const addGpt = (sellerId: number, buyerId: number, amount: number) => {
+    if (amount <= 0) return;
+    const deals = state.goldPerTurnDeals ??= [];
+    deals.push({ id: deals.reduce((max, entry) => Math.max(max, entry.id), 0) + 1, sellerId, buyerId, amount, turnsRemaining: duration });
+  };
+  addGpt(ai.id, human.id, offer.goldPerTurnFromHuman ?? 0);
+  addGpt(human.id, ai.id, offer.goldPerTurnFromAI ?? 0);
+  const transferResource = (seller: Civ, buyer: Civ, item: NonNullable<TradeTableOffer['resourceFromHuman']>, price: number): ActionResult => {
+    const result = transferTradeResource(state, seller, buyer, item.resourceId, item.amount, price);
+    if (!result.ok) return { ok: false, reason: result.reason };
+    if (RESOURCE_BY_ID[item.resourceId]?.kind === 'strategic') addGpt(seller.id, buyer.id, price * item.amount);
+    return { ok: true };
+  };
+  for (const item of humanResources) {
+    const result = transferResource(human, ai, item, offer.resourcePriceFromHuman ?? 0);
+    if (!result.ok) return result;
+  }
+  for (const item of aiResources) {
+    const result = transferResource(ai, human, item, offer.resourcePriceFromAI ?? 0);
+    if (!result.ok) return result;
+  }
+  if (offer.humanGrantsOpenBorders) {
+    const result = toggleOpenBorders(state, human.id, ai.id, true);
+    if (!result.ok) return { ok: false, reason: result.reason };
+  }
+  if (offer.aiGrantsOpenBorders) {
+    const result = toggleOpenBorders(state, human.id, ai.id);
+    if (!result.ok) return { ok: false, reason: result.reason };
+  }
+  relation.attitude += 3;
+  ai.diplomacy[human.id]!.attitude += 3;
+  delete relation.tradeOfferPending;
+  delete ai.diplomacy[human.id]!.tradeOfferPending;
+  delete relation.tradeOfferDeclinedUntilTurn;
+  return { ok: true };
+}
+
+export function acceptTradeOfferAction(state: GameState, targetId: number): ActionResult {
+  const offer = humanCiv(state)?.diplomacy[targetId]?.tradeOfferPending;
+  if (!offer) return { ok: false, reason: 'There is no pending trade offer from this civilization.' };
+  return signTradeTableAction(state, targetId, offer, true);
+}
+
+export function rejectTradeOfferAction(state: GameState, targetId: number): ActionResult {
+  const human = humanCiv(state);
+  const other = getCiv(state, targetId);
+  const relation = human?.diplomacy[targetId];
+  if (!human || !other || !relation?.tradeOfferPending) return { ok: false, reason: 'There is no pending trade offer from this civilization.' };
+  delete relation.tradeOfferPending;
+  delete other.diplomacy[human.id]?.tradeOfferPending;
+  other.diplomacy[human.id]!.tradeOfferDeclinedUntilTurn = state.turn + Math.max(5, Math.round(10 * gameSpeedCostMultiplier(state.gameSpeed)));
+  return { ok: true };
 }
 
 export function giftGoldAction(state: GameState, targetId: number, amount: number): ActionResult {
@@ -836,7 +1081,10 @@ export function unitActionView(state: GameState, unitId: number): ActionView {
   const tile = getTile(state, unit.q, unit.r);
   const check = canFoundCity(state, unit.owner, unit.q, unit.r);
   const targets = attackTargets(state, unit);
-  const upgrades = unitUpgradeInfos(state, unit);
+  // The panel is an action picker, so expose only upgrades the player can
+  // actually perform now. Ineligible targets (locked tech/civic, movement,
+  // territory, Gold or resource requirements) stay out of the UI entirely.
+  const upgrades = unitUpgradeInfos(state, unit).filter((upgrade) => !upgrade.reason);
   return {
     canFoundCity: unit.type === 'settler' && check.ok,
     cityReason: check.reason,

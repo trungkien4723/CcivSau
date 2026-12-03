@@ -11,7 +11,7 @@ import { outerDefenseHp, outerDefenseMaxHp } from './cityDefense';
 import { canAffordUnitResource, hasUnitUpgradeResourceAccess, spendUnitResource, strategicResourceAccessCount, unitStrategicResourceCost } from './resources';
 import { CIV_BY_ID } from './data/civs';
 import { cityCoastalLowlandCount, floodBarrierProductionCost, recordFeatureRemovalForClimate, recaptureCarbon, restoreFloodedCityTiles } from './climate';
-import { UNIT_BY_ID, unitUpgradeTargetId, UNITS } from './data/units';
+import { UNIT_BY_ID, unitReplacementForRuleset, unitUpgradeTargetId, UNITS } from './data/units';
 import { BUILDING_BY_ID, BUILDINGS } from './data/buildings';
 import { DISTRICT_BY_ID, DISTRICT_BUILD_ORDER, DISTRICTS, SPECIALTY_DISTRICT_TYPES } from './data/districts';
 import { WONDER_BY_ID, WONDERS } from './data/wonders';
@@ -32,7 +32,7 @@ import { spreadReligion } from './religion';
 import { addEraScore, combinedTreeProgress, completeTech, processResearch, techTreeProgress } from './research';
 import { checkFullyDevelopedEncampmentMoment, checkLargestCivilizationMoment } from './moments';
 import { allianceAgreement, clearAllianceAgreements } from './alliances';
-import { adjustGrievances, restoreLiberatedCityState, syncSuzerainWars } from './diplomacy';
+import { adjustGrievances, ensureDiplomacy, restoreLiberatedCityState, syncSuzerainWars } from './diplomacy';
 import { hasGovernorPromotion } from './governors';
 import { grantChinaWonderBoosts, grantEraCivicBoost, grantEraTechBoosts, grantRandomFreeCivics, grantRandomFreeTechs, grantVillageBoost, scanBoosts, triggerBoost, triggerForeignContinentAerodromeBoost } from './boosts';
 import {
@@ -233,7 +233,37 @@ export function foundCity(state: GameState, unit: Unit): City | null {
     updateRoadTerritoryTier(tile, civ.civ === 'persia');
     tile.cityId = city.id;
   }
+  const nearbyRivalCities = state.cities.filter((other) => {
+    const rival = getCiv(state, other.owner);
+    return rival?.alive && !rival.isCityState && rival.id !== civ.id &&
+      hexDistance(other.q, other.r, city.q, city.r) <= 5;
+  });
   state.cities.push(city);
+  // A nearby settlement causes the rival leader to object. This project does
+  // not yet model the native promise/accept/refuse dialogue, so record the
+  // diplomatic disapproval and surface the warning directly.
+  const warnedRivals = new Set<number>();
+  for (const nearbyCity of nearbyRivalCities) {
+    const rival = getCiv(state, nearbyCity.owner);
+    if (!rival?.alive || warnedRivals.has(rival.id)) continue;
+    const relation = ensureDiplomacy(rival, civ.id);
+    if (!relation.met || relation.war) continue;
+    warnedRivals.add(rival.id);
+    relation.attitude -= 12;
+    if (rival.isHuman) {
+      state.notifications.push({
+        id: state.nextNotificationId++, turn: state.turn, civ: rival.id,
+        text: `${civ.leader} has settled ${name} too close to your borders.`,
+        type: 'diplo', q: city.q, r: city.r,
+      });
+    } else if (civ.isHuman) {
+      state.notifications.push({
+        id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+        text: `${rival.leader} warns that ${name} is too close to their borders.`,
+        type: 'diplo', q: city.q, r: city.r,
+      });
+    }
+  }
   if (civ.isHuman) city.production = [];
   claimInitialCityTiles(state, city);
   if (civ.civ === 'maya' && !isCapital && currentCapitalTile &&
@@ -1043,7 +1073,7 @@ export function productionBlockerReason(state: GameState, city: City, item: Prod
     if (!rulesetIncludes(state, def.requiresRuleset)) return `Requires the ${rulesetLabel(def.requiresRuleset!)} ruleset.`;
     if (def.faithCost) return `${def.name}s can only be purchased with Faith.`;
     if (def.uniqueTo && def.uniqueTo !== civ.civ) return 'Unique to another civilization.';
-    if (uniqueReplacements(civ, 'unit').has(def.id)) return 'This unit is replaced by your civilization’s unique unit.';
+    if (uniqueReplacements(civ, 'unit', state.ruleset).has(def.id)) return 'This unit is replaced by your civilization’s unique unit.';
     const formationSize = item.formationSize ?? 1;
     if (formationSize !== 1 && formationSize !== 2 && formationSize !== 3) return 'Invalid formation size.';
     if (formationSize > 1) {
@@ -1359,11 +1389,13 @@ export function hasResource(state: GameState, civ: Civ, resource: string): boole
   return (civ.strategicStockpile[resource] ?? 0) > 0;
 }
 
-export function uniqueReplacements(civ: Civ, kind: 'unit' | 'building'): Set<string> {
+export function uniqueReplacements(civ: Civ, kind: 'unit' | 'building', ruleset: GameState['ruleset'] = 'gatheringStorm'): Set<string> {
   const set = new Set<string>();
   if (kind === 'unit') {
-    for (const u of UNITS) if (u.uniqueTo === civ.civ && u.replaces &&
-      !u.unavailableToLeaderVariants?.includes(civ.leaderVariantId ?? '')) set.add(u.replaces);
+    for (const u of UNITS) {
+      const replacement = unitReplacementForRuleset(u, ruleset ?? 'gatheringStorm');
+      if (u.uniqueTo === civ.civ && replacement && !u.unavailableToLeaderVariants?.includes(civ.leaderVariantId ?? '')) set.add(replacement);
+    }
   } else {
     for (const b of BUILDINGS) if (b.uniqueTo === civ.civ && b.replaces) set.add(b.replaces);
   }
@@ -1382,9 +1414,11 @@ function unitRequirementsMet(state: GameState, civ: Civ, def: UnitDef, allowExpl
 
 function directUnitUpgrade(state: GameState, civ: Civ, def: UnitDef): UnitDef | undefined {
   const baseTargetId = def.upgradeTargets?.[0] ?? def.upgradesTo ??
-    unitUpgradeTargetId(def.replaces ?? def.id, gameHasExpansion(state, 'gatheringStorm'));
+    unitUpgradeTargetId(unitReplacementForRuleset(def, state.ruleset ?? 'gatheringStorm') ?? def.id,
+      gameHasExpansion(state, 'gatheringStorm'));
   if (!baseTargetId) return undefined;
-  return UNITS.find((candidate) => candidate.uniqueTo === civ.civ && candidate.replaces === baseTargetId &&
+  return UNITS.find((candidate) => candidate.uniqueTo === civ.civ &&
+    unitReplacementForRuleset(candidate, state.ruleset ?? 'gatheringStorm') === baseTargetId &&
     !candidate.unavailableToLeaderVariants?.includes(civ.leaderVariantId ?? '')) ?? UNIT_BY_ID[baseTargetId];
 }
 
@@ -1542,7 +1576,7 @@ function option(state: GameState, city: City, kind: ProductionItem['kind'], id: 
 }
 
 export function availableUnitsForCiv(state: GameState, civ: Civ): UnitDef[] {
-  const replaced = uniqueReplacements(civ, 'unit');
+  const replaced = uniqueReplacements(civ, 'unit', state.ruleset);
   return UNITS.filter((u) => {
     if (u.uniqueTo && u.uniqueTo !== civ.civ) return false;
     if (replaced.has(u.id)) return false;
@@ -3491,7 +3525,7 @@ export function buyWithFaith(state: GameState, city: City, id: string, apostlePr
   return { ok: true };
 }
 
-export function captureCity(state: GameState, city: City, newOwner: number, transfer: 'military' | 'loyalty' | 'liberation' = 'military'): void {
+export function captureCity(state: GameState, city: City, newOwner: number, transfer: 'military' | 'loyalty' | 'liberation' | 'peaceDeal' = 'military'): void {
   const oldOwner = city.owner;
   const capturedCapital = city.isCapital;
   const capturedWonderCity = transfer === 'military' && state.tiles.some((tile) => !!tile.wonder &&
@@ -3703,7 +3737,7 @@ export function captureCity(state: GameState, city: City, newOwner: number, tran
   // Historic Moments for conquest are conditional: an ordinary captured city
   // awards no Era Score. Eliminating a major civilization takes precedence
   // over the original-capital moment for that same capture.
-  if (transfer !== 'liberation') {
+  if (transfer === 'military') {
     const oldCivHasCities = state.cities.some((candidate) => candidate.owner === oldOwner);
     if (oldCiv && !oldCiv.isCityState && !oldCivHasCities) {
       addEraScore(state, newCiv, 5, 'Took the last city of a civilization');
