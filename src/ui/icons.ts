@@ -2,6 +2,7 @@ import type { DistrictType, Feature, Terrain, UnitClass, YieldKey } from '../gam
 import { UNIT_BY_ID } from '../game/data/units';
 import { BUILDINGS } from '../game/data/buildings';
 import { WONDERS } from '../game/data/wonders';
+import { NATURAL_WONDERS } from '../game/data/terrain';
 import { el } from './dom';
 
 export const YIELD_ICON: Record<YieldKey, string> = {
@@ -122,7 +123,7 @@ export type IconGlyph = string | { primary: string; secondary?: string; tertiary
 // When content shares a pictogram, give each entry a stable corner mark. This
 // keeps the emblem readable while making every unit/building/wonder distinct.
 const DISTINCT_MARKS = [...'⚔✦☾★♜☼⚓⚙✚⌄✹☭♞➶☀⚒♛♟♢♧♡♤♨♬♭♮♾☯☸⚑⚐⚕⚖⚗⚙⚜⚛⚡❖❂❈❉❋❄❇❊❂❁❀❦❧♙♘♗♖♕♔'];
-const iconCollisionMarks = new Map<string, string>();
+const iconCollisionMarks = new Map<string, [string, string | undefined]>();
 let iconCollisionsIndexed = false;
 function indexIconCollisions(): void {
   if (iconCollisionsIndexed) return;
@@ -131,23 +132,28 @@ function indexIconCollisions(): void {
   for (const [id, unit] of Object.entries(UNIT_BY_ID)) iconCatalogBase.set(`unit:${id}`, UNIT_ICON_BY_ID[id] ?? (unit.icon ?? '⚔️'));
   for (const building of BUILDINGS) iconCatalogBase.set(`building:${building.id}`, BUILDING_ICON[building.id] ?? '🏢');
   for (const wonder of WONDERS) iconCatalogBase.set(`wonder:${wonder.id}`, WONDER_ICON[wonder.id] ?? '🏛️');
+  for (const wonder of NATURAL_WONDERS) iconCatalogBase.set(`naturalWonder:${wonder.id}`, wonder.icon);
   const entriesByBase = new Map<string, string[]>();
   for (const [key, base] of iconCatalogBase) entriesByBase.set(base, [...(entriesByBase.get(base) ?? []), key]);
   for (const keys of entriesByBase.values()) {
     if (keys.length < 2) continue;
     keys.sort();
-    keys.forEach((key, index) => iconCollisionMarks.set(key, DISTINCT_MARKS[index % DISTINCT_MARKS.length]));
+    keys.forEach((key, index) => iconCollisionMarks.set(key, [
+      DISTINCT_MARKS[index % DISTINCT_MARKS.length],
+      index >= DISTINCT_MARKS.length ? DISTINCT_MARKS[Math.floor(index / DISTINCT_MARKS.length) % DISTINCT_MARKS.length] : undefined,
+    ]));
   }
 }
 
 function distinctCatalogIcon(key: string, parts: string[], label: string): IconGlyph {
   indexIconCollisions();
-  const mark = iconCollisionMarks.get(key);
-  if (!mark) return parts.length > 1 ? { primary: parts[0], secondary: parts[1], tertiary: parts[2], label } : parts[0];
+  const marks = iconCollisionMarks.get(key);
+  if (!marks) return parts.length > 1 ? { primary: parts[0], secondary: parts[1], tertiary: parts[2], label } : parts[0];
   // Preserve configured two-symbol emblems (e.g. Voi Chiến) and use the third
   // corner for uniqueness. Existing three-part emblems use a stable unique mark.
-  const uniqueParts = parts.length >= 3 ? [parts[0], parts[1], mark] : [...parts, mark];
-  return { primary: uniqueParts[0], secondary: uniqueParts[1], tertiary: uniqueParts[2], label };
+  return parts.length >= 2
+    ? { primary: parts[0]!, secondary: parts[1]!, tertiary: marks[0], label }
+    : { primary: parts[0]!, secondary: marks[0], tertiary: marks[1], label };
 }
 
 export function iconGlyph(glyph: IconGlyph): string | HTMLElement {
@@ -402,6 +408,11 @@ const WONDER_ICON_MARK: Record<string, string> = {
 export function wonderDisplayIcon(id: string): IconGlyph {
   const mark = WONDER_ICON_MARK[id];
   return distinctCatalogIcon(`wonder:${id}`, [wonderIcon(id), ...(mark ? [mark] : [])], id);
+}
+
+export function naturalWonderDisplayIcon(id: string): IconGlyph {
+  const wonder = NATURAL_WONDERS.find((candidate) => candidate.id === id);
+  return distinctCatalogIcon(`naturalWonder:${id}`, [wonder?.icon ?? '✨'], id);
 }
 
 export function projectIcon(id: string): string {

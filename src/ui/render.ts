@@ -8,7 +8,7 @@ import { UNIT_BY_ID } from '../game/data/units';
 import { TECH_BY_ID } from '../game/data/techs';
 import {
   DISTRICT_ICON, FEATURE_ICON, TERRAIN_COLOR, TERRAIN_NAME, YIELD_COLOR, YIELD_ICON,
-  buildingIcon, improvementIcon, resourceIcon, SPEAR_ICON, SLINGER_ICON, CATAPULT_ICON, unitIcon, unitIconParts, wonderIcon,
+  buildingIcon, improvementIcon, resourceIcon, SPEAR_ICON, SLINGER_ICON, CATAPULT_ICON, unitIcon, unitIconParts, wonderIcon, naturalWonderDisplayIcon,
 } from './icons';
 
 export interface Camera {
@@ -783,11 +783,27 @@ export class MapRenderer {
 
     if (tile.naturalWonder) {
       const nw = NATURAL_WONDER_BY_ID[tile.naturalWonder];
+      const emblem = naturalWonderDisplayIcon(tile.naturalWonder);
       ctx.save();
       ctx.shadowColor = 'rgba(255,230,130,0.9)';
       ctx.shadowBlur = size * 0.35;
       ctx.font = `${iconSize * 1.35}px serif`;
-      ctx.fillText(nw?.icon ?? '✨', cx, cy - size * 0.05);
+      ctx.fillText(typeof emblem === 'string' ? emblem : emblem.primary, cx, cy - size * 0.05);
+      if (typeof emblem !== 'string' && emblem.secondary) {
+        ctx.shadowBlur = 0;
+        ctx.font = `700 ${Math.max(8, size * 0.25)}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#fff4cf';
+        ctx.strokeStyle = '#30251b';
+        ctx.lineWidth = Math.max(2, size * 0.07);
+        ctx.strokeText(emblem.secondary, cx + size * 0.3, cy - size * 0.26);
+        ctx.fillText(emblem.secondary, cx + size * 0.3, cy - size * 0.26);
+        if (emblem.tertiary) {
+          ctx.strokeText(emblem.tertiary, cx + size * 0.3, cy + size * 0.05);
+          ctx.fillText(emblem.tertiary, cx + size * 0.3, cy + size * 0.05);
+        }
+      }
       ctx.restore();
       if (size > 24) {
         ctx.font = `600 ${Math.max(8, size * 0.19)}px Inter, system-ui, sans-serif`;
