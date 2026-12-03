@@ -15,7 +15,7 @@ import { aztecLuxuryAttackBonus, civMods, getSuzerain, hasSuzerainBonus, governm
 import { cityBuildings, cityStats, districtAdjacencyYields, tileYields } from './yields';
 import { triggerBoost, scanBoosts, grantVillageBoost, triggerForeignContinentAerodromeBoost } from './boosts';
 import {
-  canEnterTile, canShareMilitaryReligiousTile, cityAt, embarkedDefenseStrength, findPath, getCiv, getCity, getTile, hasCivic, hasTech, isAtWar, isWater, nearestFreeTile, riverBetween, unitOccupiesTile,
+  canEnterTile, canShareMilitaryReligiousTile, cityAt, embarkedDefenseStrength, findPath, getCiv, getCity, getTile, hasCivic, hasTech, isAtWar, isWater, nearestFreeTile, riverBetween, unitOccupiesTile, unitVisibleToCiv,
   isInEnemyZoneOfControl, isImpassable, embarkConsumesAllMovement, maoriToaAdjacencyPenalty, movementCostForTurnStep, reachableTiles, tileDistance, tileMovementCost, tileNeighbors, unitsAt, usesQhapaqNanPortal,
 } from './map';
 import { foundCity, canFoundCity, applyHarvestProduction, completeProductionItem, cultureBombAroundTile, harvestProductionOrderMultiplier, hasDistrict, hasResource, productionBlockerReason, productionCost, unitUnlocked } from './cities';
@@ -2011,6 +2011,7 @@ function adjacentBarbarianUnits(state: GameState, unit: Unit): Unit[] {
   if (!tile) return [];
   return state.units.filter((other) => {
     if (other.owner !== -1) return false;
+    if (!unitVisibleToCiv(state, other, unit.owner)) return false;
     const otherTile = getTile(state, other.q, other.r);
     return !!otherTile && tileDistance(tile, otherTile) === 1;
   });
