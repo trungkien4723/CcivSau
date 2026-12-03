@@ -2570,8 +2570,9 @@ export function cityStats(state: GameState, city: City): CityStats {
   commercialHubGold *= yieldMult;
   y.food *= loyaltyYieldMult;
   if (activeProject?.activeProductionYield) {
+    const districtProjectBonusPct = activeProject.district ? (mods.districtProjectYieldPct ?? 0) : 0;
     const projectYieldPct = (activeProject.activeProductionYieldPct ?? 15) *
-      (1 + (mods.districtProjectYieldPct ?? 0) / 100);
+      (1 + districtProjectBonusPct / 100);
     y[activeProject.activeProductionYield] += y.production * projectYieldPct / 100;
   }
 
