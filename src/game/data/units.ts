@@ -308,8 +308,8 @@ export const UNITS: UnitDef[] = [
   {
     id: 'khevsur', name: 'Khevsur', class: 'melee', domain: 'land', era: 'medieval', cost: 160, maintenance: 3,
     strength: 48, movement: 2, sight: 2, tech: 'militaryTactics', resource: 'iron', resourceCost: 10,
-    uniqueTo: 'georgia', replaces: 'manAtArms', upgradesTo: 'musketman', ignoresHillsMovement: true,
-    desc: 'Georgian Medieval melee unit replacing the Man-at-Arms. Has 48 Combat Strength, gains +7 Combat Strength on Hills, and ignores Hill movement costs.', icon: '⚔️',
+    uniqueTo: 'georgia', replaces: 'manAtArms', upgradeTargets: ['musketman', 'conquistador', 'janissary'], ignoresHillsMovement: true,
+    desc: 'Georgian Medieval melee unit replacing the Man-at-Arms. Has 48 Combat Strength, gains +7 Combat Strength on Hills, ignores Hill movement costs, and can upgrade to Musketman, Conquistador, or Janissary.', icon: '⚔️',
   },
   {
     id: 'catapult', name: 'Catapult', class: 'siege', domain: 'land', era: 'classical', cost: 100, maintenance: 1,
@@ -758,8 +758,8 @@ export const UNITS: UnitDef[] = [
     id: 'berserker', name: 'Berserker', class: 'melee', domain: 'land', era: 'medieval', cost: 160, maintenance: 3,
     strength: 48, movement: 2, enemyTerritoryMovementBonus: 2, strengthWhenAttacking: 10,
     strengthPenaltyWhenDefendingAgainstClass: { melee: -5 }, sight: 2, tech: 'militaryTactics',
-    resource: 'iron', resourceCost: 10, uniqueTo: 'norway', replaces: 'manAtArms', upgradesTo: 'musketman',
-    desc: 'Norwegian unique Man-at-Arms replacement. Gains +2 Movement when starting its turn in enemy territory, +10 Combat Strength when attacking, and -5 when defending against melee attacks.',
+    resource: 'iron', resourceCost: 10, uniqueTo: 'norway', replaces: 'manAtArms', upgradeTargets: ['musketman', 'conquistador', 'janissary'],
+    desc: 'Norwegian unique Man-at-Arms replacement. Gains +2 Movement when starting its turn in enemy territory, +10 Combat Strength when attacking, and -5 when defending against melee attacks. Upgrades to Musketman, Conquistador, or Janissary.',
     icon: '🪓',
   },
   {
