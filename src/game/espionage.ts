@@ -129,7 +129,7 @@ function resolveCounterspyInterception(state: GameState, attacker: Civ, spy: Spy
     // briefing. This uses a provisional 20% placeholder; relative Spy ranks
     // and Seduction modify the first-pass capture roll. Native
     // executable odds and capture/recovery outcomes remain an audit item.
-    const defenseLevel = defender.level + Number(defender.promotions.includes('seduction')) * 2;
+    const defenseLevel = spyOperationalLevel(defendingCiv, defender) + Number(defender.promotions.includes('seduction')) * 2;
     const attackLevel = spyOperationalLevel(attacker, spy);
     const captureChance = Math.max(5, Math.min(80, 20 + (defenseLevel - attackLevel) * 10));
     const rng = new RNG(state.rngState);
