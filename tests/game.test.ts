@@ -51,7 +51,7 @@ describe('Base Game civilization roster', () => {
     expect(CIVS.map((civ) => civ.id)).toEqual(expect.arrayContaining(roster));
   });
 
-  it.each(CIVS.map((civ) => civ.id))('starts a Base Game as %s with DLC packs disabled', (humanCiv) => {
+  it.each(CIVS.map((civ) => civ.id))('starts a Base Game as %s with all civilization content included', (humanCiv) => {
     expect(CIVS.some((civ) => civ.id === humanCiv)).toBe(true);
     const state = createGame({
       seed: 12345,

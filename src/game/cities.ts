@@ -464,7 +464,10 @@ export function cultureBombAroundTile(state: GameState, ownerId: number, sourceT
     const city = state.cities.find((candidate) => candidate.id === cityId);
     if (!city) continue;
     const totalPressure = Object.values(city.pressure).reduce((sum, pressure) => sum + pressure, 0);
-    spreadReligion(state, majorityReligionId, city, totalPressure + 1);
+    // Jadwiga's Culture Bomb is a direct city-conversion ability, separate
+    // from religious pressure spread. Treat it as overriding Citadel of God;
+    // the native interaction remains unverified in a reference executable.
+    spreadReligion(state, majorityReligionId, city, totalPressure + 1, true);
   }
   return candidates.length;
 }

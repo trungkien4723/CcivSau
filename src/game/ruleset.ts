@@ -4,16 +4,6 @@ export type ExpansionId = 'riseAndFall' | 'gatheringStorm';
 export const ALL_CONTENT_PACKS: ContentPackId[] = [
   'vikings', 'mayaGranColombia', 'babylon', 'khmerIndonesia', 'byzantiumGaul', 'australia', 'vietnamKublai',
 ];
-export const CONTENT_PACK_OPTIONS: { id: ContentPackId; name: string }[] = [
-  { id: 'vikings', name: 'Vikings Scenario Pack' },
-  { id: 'mayaGranColombia', name: 'Maya & Gran Colombia Pack' },
-  { id: 'babylon', name: 'Babylon Pack' },
-  { id: 'khmerIndonesia', name: 'Khmer & Indonesia Pack' },
-  { id: 'byzantiumGaul', name: 'Byzantium & Gaul Pack' },
-  { id: 'australia', name: 'Australia & Scenario Pack' },
-  { id: 'vietnamKublai', name: 'Vietnam & Kublai Khan Pack' },
-];
-
 const RULESET_RANK: Record<RulesetId, number> = {
   base: 0,
   riseAndFall: 1,
@@ -40,9 +30,9 @@ export function rulesetIncludes(state: Pick<GameState, 'ruleset'>, required: Rul
   return RULESET_RANK[selected] >= RULESET_RANK[required];
 }
 
-/** Only content explicitly tagged to a selected optional pack is included. */
-export function contentPackIncludes(state: Pick<GameState, 'enabledContentPacks'>, required: ContentPackId | undefined): boolean {
-  return !required || ALL_CONTENT_PACKS.includes(required) && !!state.enabledContentPacks?.includes(required);
+/** All represented individual-pack content is included in every ruleset. */
+export function contentPackIncludes(_state: Pick<GameState, 'enabledContentPacks'>, required: ContentPackId | undefined): boolean {
+  return !required || ALL_CONTENT_PACKS.includes(required);
 }
 
 /** Resolves an improvement's unlock technology for the active ruleset. */

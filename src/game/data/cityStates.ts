@@ -297,17 +297,17 @@ export function cityStatesForGame(ruleset: import('../types').RulesetId, packs: 
 
 export function cityStatesForMatch(
   ruleset: import('../types').RulesetId,
-  packs: readonly import('../types').ContentPackId[] = ALL_CONTENT_PACKS,
+  _packs: readonly import('../types').ContentPackId[] = ALL_CONTENT_PACKS,
   activeCivs?: ReadonlySet<string>,
 ): CityStateDef[] {
   const rank = { base: 0, riseAndFall: 1, gatheringStorm: 2 } as const;
   const available = [...CITY_STATES, ...BASE_REPLACEMENT_CITY_STATES, ...RISE_AND_FALL_REPLACEMENT_CITY_STATES, ...PACK_REPLACEMENT_CITY_STATES].filter((cityState) =>
     (!cityState.requiresRuleset || rank[ruleset] >= rank[cityState.requiresRuleset]) &&
-    (!cityState.requiresContentPack || packs.includes(cityState.requiresContentPack) ||
+    (!cityState.requiresContentPack || ALL_CONTENT_PACKS.includes(cityState.requiresContentPack) ||
       cityState.id === 'venice' && !!activeCivs?.has('netherlands')) &&
     (!cityState.requiresCiv || !activeCivs || activeCivs.has(cityState.requiresCiv)));
   const replaced = new Set(available.filter((cityState) =>
-    !cityState.replacesCityStateWithPack || packs.includes(cityState.replacesCityStateWithPack))
+    !cityState.replacesCityStateWithPack || ALL_CONTENT_PACKS.includes(cityState.replacesCityStateWithPack))
     .map((cityState) => cityState.replacesCityState).filter((id): id is string => !!id));
   if (available.some((cityState) => cityState.id === 'venice') && activeCivs?.has('netherlands')) {
     replaced.add('amsterdam');

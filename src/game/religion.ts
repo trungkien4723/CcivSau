@@ -561,9 +561,9 @@ export function foundReligionWithProphet(
 }
 
 /** Adds religious pressure to a city and updates its majority religion. */
-export function spreadReligion(state: GameState, religionId: number, city: City, amount: number): void {
+export function spreadReligion(state: GameState, religionId: number, city: City, amount: number, bypassCitadel = false): void {
   const rel = religionById(state, religionId);
-  if (!rel || !city || citadelRejectsReligion(state, city, religionId)) return;
+  if (!rel || !city || (!bypassCitadel && citadelRejectsReligion(state, city, religionId))) return;
   const key = String(religionId);
   city.pressure[key] = (city.pressure[key] ?? 0) + amount;
   updateCityMajority(state, city);

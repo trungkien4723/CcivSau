@@ -213,8 +213,9 @@ export function createGame(options: NewGameOptions = {}): GameState {
   const difficulty = options.difficulty ?? 'prince';
   const gameSpeed = normalizeGameSpeed(options.gameSpeed ?? 'standard');
   const ruleset = options.ruleset ?? 'base';
-  const enabledContentPacks = (options.enabledContentPacks ?? []).filter((pack, index, packs) =>
-    ALL_CONTENT_PACKS.includes(pack) && packs.indexOf(pack) === index);
+  // Individual civilization/content packs are always included. The selected
+  // ruleset independently controls expansion mechanics.
+  const enabledContentPacks = [...ALL_CONTENT_PACKS];
   const cityStatePool = cityStatesForGame(ruleset, enabledContentPacks);
   const cityStateCount = Math.max(0, Math.min(cityStatePool.length, options.cityStateCount ?? 12));
   const mapType = options.mapType ?? 'continents';

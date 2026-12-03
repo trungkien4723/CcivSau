@@ -1275,7 +1275,6 @@ function effectiveStrength(state: GameState, unit: Unit, attacking: boolean, isD
     const rival = getCiv(state, combatTarget.owner ?? -1);
     if (combatTarget.owner === -2 || rival && (rival.age === 'golden' || rival.age === 'heroic')) strength += 10;
   }
-  if (def.unusedMovementCombatBonus) strength += Math.max(0, unit.moves) * def.unusedMovementCombatBonus;
   if (def.combatBonusVsUnits && targetKind === 'unit') strength += def.combatBonusVsUnits;
   if (rangedAttack && targetKind === 'unit' && def.woundedTargetRangedBonus && combatTarget) {
     const targetUnit = combatTarget.id !== undefined

@@ -77,9 +77,7 @@ export function deserializeGame(raw: string): GameState {
   }
   state.mapSize ??= inferMapSize(state.width, state.height);
   state.ruleset ??= 'gatheringStorm';
-  state.enabledContentPacks = state.enabledContentPacks
-    ? [...new Set(state.enabledContentPacks.filter((pack) => ALL_CONTENT_PACKS.includes(pack)))]
-    : [...ALL_CONTENT_PACKS];
+  state.enabledContentPacks = [...ALL_CONTENT_PACKS];
   if (saveVersion < 85) {
     // Remove resources that were incorrectly generated in a ruleset or pack
     // where Civ VI does not include them. Remove only their resource improvement.

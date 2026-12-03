@@ -1098,7 +1098,11 @@ export function previewEnvoyAssignment(state: GameState, civId: number, cityStat
   const suzerainId = getSuzerain(state, cityStateId);
   const suzerain = suzerainId === null ? undefined : getCiv(state, suzerainId);
   const containmentBonus = suzerain && suzerain.government !== civ.government && hasActivePolicy(civ, 'containment') ? count : 0;
-  const city = state.cities.find((candidate) => candidate.owner === cityStateId);
+  const cityStateCities = state.cities.filter((candidate) => candidate.owner === cityStateId);
+  // City-State religion is represented per city in this project. Resolve the
+  // City-State's displayed/faction religion from its capital when present;
+  // fall back to its first surviving city for legacy or capital-less states.
+  const city = cityStateCities.find((candidate) => candidate.isCapital) ?? cityStateCities[0];
   const envoyMultiplier = envoyAssignmentMultiplier(state, civId, cityStateId);
   const majorityReligion = civ.civ === 'georgia' ? civilizationMajorityReligion(state, civ.id) : null;
   const georgiaMultiplier = majorityReligion !== null && city?.religion === majorityReligion ? 2 : 1;

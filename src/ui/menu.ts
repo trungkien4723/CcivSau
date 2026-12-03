@@ -4,7 +4,7 @@ import { CIVS, civAbilityForRuleset } from '../game/data/civs';
 import { cityStatesForGame, DIFFICULTIES } from '../game/data/cityStates';
 import { createGame } from '../game/state';
 import { normalizeGameSpeed } from '../game/speed';
-import { ALL_CONTENT_PACKS, CONTENT_PACK_OPTIONS } from '../game/ruleset';
+import { ALL_CONTENT_PACKS } from '../game/ruleset';
 import { hasSave, loadGame, loadAutosave, uploadSave } from '../game/save';
 import { button, el, modal, toast } from './dom';
 import { ERA_ICON } from './icons';
@@ -26,7 +26,6 @@ interface StoredSettings {
   victoryTypes: SelectableVictoryType[];
   ruleset: RulesetId;
   enabledContentPacks: ContentPackId[];
-  contentPackSelectionVersion: 1;
 }
 
 const SETTINGS_KEY = 'civsau-settings-v1';
@@ -43,8 +42,7 @@ const DEFAULT_SETTINGS: StoredSettings = {
   disasterIntensity: 2,
   victoryTypes: VICTORY_TYPES.filter((type) => type !== 'diplomatic'),
   ruleset: 'base',
-  enabledContentPacks: [],
-  contentPackSelectionVersion: 1,
+  enabledContentPacks: [...ALL_CONTENT_PACKS],
 };
 
 function loadSettings(): StoredSettings {
@@ -62,18 +60,14 @@ function loadSettings(): StoredSettings {
       ? Number(parsed.disasterIntensity) as DisasterIntensity : DEFAULT_SETTINGS.disasterIntensity;
     const rulesets: RulesetId[] = ['base', 'riseAndFall', 'gatheringStorm'];
     const ruleset = rulesets.includes(parsed.ruleset as RulesetId) ? parsed.ruleset as RulesetId : DEFAULT_SETTINGS.ruleset;
-    // Older builds always enabled every represented pack without offering a
-    // setting. Treat those saved defaults as off; preserve explicit choices
-    // only after the pack selector has been introduced.
-    const packSelectionIsExplicit = parsed.contentPackSelectionVersion === 1;
-    const enabledContentPacks = packSelectionIsExplicit && Array.isArray(parsed.enabledContentPacks)
-      ? [...new Set(parsed.enabledContentPacks.filter((pack): pack is ContentPackId => ALL_CONTENT_PACKS.includes(pack as ContentPackId)))]
-      : [];
+    // Civilization and individual-pack content are always available. Only the
+    // selected ruleset controls which expansion rules are active.
+    const enabledContentPacks = [...ALL_CONTENT_PACKS];
     const cityStateCount = Math.min(Number.isFinite(parsed.cityStateCount) ? Math.max(0, Number(parsed.cityStateCount)) : DEFAULT_SETTINGS.cityStateCount,
       cityStateLimits(mapSize).max, cityStatesForGame(ruleset, enabledContentPacks).length);
     return {
       ...DEFAULT_SETTINGS, ...parsed, mapSize, disasterIntensity, ruleset, enabledContentPacks,
-      contentPackSelectionVersion: 1, cityStateCount,
+      cityStateCount,
       victoryTypes: ruleset === 'gatheringStorm' ? victoryTypes : victoryTypes.filter((type) => type !== 'diplomatic'),
       gameSpeed: normalizeGameSpeed(parsed.gameSpeed),
     };
@@ -184,7 +178,7 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
   const head = el('div', { className: 'setup-head' },
     el('div', {},
       el('h1', { className: 'setup-title', text: 'New Game' }),
-    el('p', { className: 'muted', text: 'All 50 civilization identities and their unique content are always available. Optional packs add only their tagged content.' }),
+    el('p', { className: 'muted', text: 'All 50 civilizations and their individual DLC content are included. Use Ruleset to choose Base Game, Rise & Fall, or Gathering Storm mechanics.' }),
     ),
     button('← Back', 'btn btn-ghost', () => showMainMenu(parent.parentElement as HTMLElement ?? document.body, opts)),
   );
@@ -314,23 +308,6 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
     refreshCityStateCount();
     refreshVictoryOptions();
   });
-  const contentPackOptions = el('div', { className: 'victory-options' });
-  for (const pack of CONTENT_PACK_OPTIONS) {
-    const input = el('input', {
-      attrs: { type: 'checkbox', checked: settings.enabledContentPacks.includes(pack.id) },
-      onchange: (event) => {
-        settings.enabledContentPacks = (event.target as HTMLInputElement).checked
-          ? [...new Set([...settings.enabledContentPacks, pack.id])]
-          : settings.enabledContentPacks.filter((id) => id !== pack.id);
-        refreshCityStateCount();
-      },
-    });
-    contentPackOptions.append(el('label', { className: 'checkbox-field' }, input, el('span', { text: pack.name })));
-  }
-  controls.append(
-    el('div', { className: 'field' }, el('span', { text: 'Optional DLC content packs' }), contentPackOptions),
-    el('p', { className: 'small muted', text: 'Packs are off by default and filter only content tagged to them. Civilizations, leaders, and their unique content remain selectable.' }),
-  );
   addSelect('Map type', settings.mapType, [
     { value: 'continents', label: 'Continents' },
     { value: 'pangaea', label: 'Pangaea' },
