@@ -448,8 +448,8 @@ export const UNITS: UnitDef[] = [
   {
     id: 'jong', name: 'Jong', class: 'navalRanged', domain: 'sea', era: 'medieval', cost: 300, maintenance: 5,
     strength: 45, rangedStrength: 55, range: 2, movement: 5, sight: 2, civic: 'mercantilism',
-    uniqueTo: 'indonesia', replaces: 'frigate', upgradesTo: 'battleship',
-    desc: 'Indonesian unique naval ranged unit replacing the Frigate. Formations with a Jong inherit its Movement and gain +5 Combat Strength.',
+    uniqueTo: 'indonesia', replaces: 'frigate', upgradeTargets: ['battleship', 'minasGeraes'],
+    desc: 'Indonesian unique naval ranged unit replacing the Frigate. Formations with a Jong inherit its Movement and gain +5 Combat Strength. Upgrades to Battleship or Minas Geraes.',
     icon: '🚢',
   },
   {
@@ -470,9 +470,9 @@ export const UNITS: UnitDef[] = [
   {
     id: 'seaDog', name: 'Sea Dog', class: 'navalRaider', domain: 'sea', era: 'renaissance', cost: 280, maintenance: 4,
     strength: 40, rangedStrength: 55, range: 2, movement: 4, sight: 2, civic: 'mercantilism',
-    uniqueTo: 'england', replaces: 'privateer', upgradesTo: 'submarine',
+    uniqueTo: 'england', replaces: 'privateer', upgradeTargets: ['submarine', 'uBoat'],
     hiddenFromNonAdjacent: true, revealsUnitClass: 'navalRaider',
-    desc: 'English unique Naval Raider replacing the Privateer. Can capture defeated enemy ships, remains hidden from non-Naval Raiders unless adjacent, and reveals Naval Raiders within sight.',
+    desc: 'English unique Naval Raider replacing the Privateer. Can capture defeated enemy ships, remains hidden from non-Naval Raiders unless adjacent, reveals Naval Raiders within sight, and upgrades to Submarine or U-Boat.',
     icon: '🏴‍☠️',
   },
   {
@@ -691,10 +691,10 @@ export const UNITS: UnitDef[] = [
   },
   {
     id: 'redcoat', name: 'Redcoat', class: 'melee', domain: 'land', era: 'industrial', cost: 360, maintenance: 5,
-    strength: 70, movement: 2, sight: 2, tech: 'militaryScience', resource: 'niter', resourceCost: 10, resourceRequiredRuleset: 'gatheringStorm', uniqueTo: 'england', replaces: 'lineInfantry',
+    strength: 70, movement: 2, sight: 2, tech: 'militaryScience', resource: 'niter', resourceCost: 10, resourceRequiredRuleset: 'gatheringStorm', uniqueTo: 'england', replaces: 'lineInfantry', upgradeTargets: ['infantry', 'digger'],
     unavailableToLeaderVariants: ['eleanorAquitaine', 'elizabethI', 'victoriaAgeOfSteam'],
     ignoresDisembarkMovementPenalty: true,
-    desc: 'English unique Line Infantry. +10 Combat Strength on continents other than your Capital’s; no disembark movement cost.',
+    desc: 'English unique Line Infantry. +10 Combat Strength on continents other than your Capital’s; no disembark movement cost. Upgrades to Infantry or Digger.',
     icon: '🔫',
   },
   {
