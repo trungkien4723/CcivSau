@@ -9,7 +9,7 @@ export const CIVS: CivDef[] = [
     alternateLeaders: [{
       id: 'juliusCaesar', leader: 'Julius Caesar', leaderTitle: 'Dictator of Rome',
       abilityName: 'Veni, Vidi, Vici',
-      abilityDesc: 'Gain Gold the first time you conquer each city and whenever you earn Gold from a Barbarian Outpost: 300 Gold, 500 after Metal Casting, or 700 after Steel (Standard Speed). When targeting Barbarians, units gain +5 Combat Strength and always earn normal XP.',
+      abilityDesc: 'Gain 200 Gold the first time you conquer each city and 100 bonus Gold whenever you earn Gold from a Barbarian Outpost; both rewards become 500 Gold after researching Steel (Standard Speed). When targeting Barbarians, units gain +5 Combat Strength and do not lose combat experience.',
       agenda: 'Gallic Wars: likes civilizations that clear Barbarian Outposts; dislikes those that ignore them.',
     }],
     mods: {},
@@ -105,7 +105,7 @@ export const CIVS: CivDef[] = [
   {
     id: 'america', name: 'America', adjective: 'American', leader: 'Teddy Roosevelt', leaderTitle: 'Rough Rider',
     color: '#2f5d9e', color2: '#d9e2ec',
-    abilityName: 'Founding Fathers', abilityDesc: 'All Diplomatic policy slots become Wildcard slots. Gain +1 Diplomatic Favor per turn for each Wildcard policy slot.',
+    abilityName: 'Founding Fathers', abilityDesc: 'Base Game: Government Legacy bonuses accumulate in half the usual number of turns. Rise & Fall: all Diplomatic policy slots become Wildcard slots. Gathering Storm also grants +1 Diplomatic Favor per turn for each Wildcard policy slot.',
     leaderAbilityName: 'Roosevelt Corollary', leaderAbilityDesc: 'Units gain +5 Combat Strength on their home continent. Envoys sent to City-States with which America has an active Trade Route count as two Envoys. Gain the Rough Rider unique unit with Ballistics.',
     alternateLeaders: [{
       id: 'teddyBullMoose', leader: 'Teddy Roosevelt', leaderTitle: 'Bull Moose',
@@ -166,7 +166,7 @@ export const CIVS: CivDef[] = [
       agenda: 'Angevin Empire: builds populous cities; likes civilizations with high-population cities nearby and dislikes those with low-population cities nearby.',
     }],
     mods: {},
-    uniqueUnit: 'gardeImperiale', uniqueImprovement: 'chateau', startBiasRivers: true,
+    uniqueUnit: 'gardeImperiale', uniqueImprovement: 'chateau', startBiasTier3Rivers: true,
     agenda: 'Black Queen: seeks as many Spies and as much Diplomatic Visibility as possible; dislikes civilizations that neglect espionage.',
     cityNames: ['Paris', 'Orléans', 'Lyon', 'Marseille', 'Bordeaux', 'Toulouse', 'Nantes', 'Lille', 'Strasbourg', 'Nice', 'Rouen', 'Reims'],
   },
@@ -208,7 +208,7 @@ export const CIVS: CivDef[] = [
   {
     id: 'india', name: 'India', adjective: 'Indian', leader: 'Gandhi', leaderTitle: 'Mahatma',
     color: '#e07a1f', color2: '#2e8b57',
-    abilityName: 'Dharma', abilityDesc: 'Receive Follower Belief bonuses in a city from each Religion with at least 1 Follower. In Gathering Storm, cities also gain +1 Amenity per such Religion, Missionaries have +2 Spread Religion charges, and Trade Routes exert +100% religious pressure. Varus and Stepwells are unique to India.',
+    abilityName: 'Dharma', abilityDesc: 'Receive Follower Belief bonuses in a city from each Religion with at least 1 Follower. In Gathering Storm, cities also gain +1 Amenity per such Religion, Missionaries have +2 Spread Religion charges, and Trade Routes exert +100% religious pressure. Varu and Stepwells are unique to India.',
     leaderAbilityName: 'Satyagraha', leaderAbilityDesc: '+5 Faith for each met civilization (including India) that has founded a Religion and is not currently at war. Opposing civilizations receive double War Weariness from fighting Gandhi.',
     alternateLeaders: [{
       id: 'chandragupta', leader: 'Chandragupta', leaderTitle: 'Emperor',
@@ -497,7 +497,7 @@ export const CIVS: CivDef[] = [
   },
   {
     id: 'indonesia', name: 'Indonesia', adjective: 'Indonesian', leader: 'Gitarja', leaderTitle: 'Queen', color: '#b72e34', color2: '#f3f1e8',
-    abilityName: 'Great Nusantara', abilityDesc: 'Coast and Lake tiles provide minor adjacency to Holy Sites, Campuses, Industrial Zones, and Theater Squares. Entertainment Complexes adjacent to Coast provide +1 Amenity.',
+    abilityName: 'Great Nusantara', abilityDesc: 'Coast and Lake tiles provide minor adjacency to Holy Sites, Campuses, Industrial Zones, and Theater Squares. Entertainment Complexes adjacent to Coast or Lake provide +1 Amenity.',
     leaderAbilityName: 'Exalted Goddess of the Three Worlds', leaderAbilityDesc: 'Naval units can be purchased with Faith. Religious units pay no Movement to embark or disembark. City Centers adjacent to Coast or Lake provide +2 Faith.',
     mods: {}, uniqueUnit: 'jong', uniqueImprovement: 'kampung', startBias: ['coast'], agenda: 'Archipelagic State: likes civilizations that avoid settling or conquering cities on small landmasses; dislikes those with many cities on small islands.',
     cityNames: ['Jakarta', 'Surabaya', 'Medan', 'Bandung', 'Semarang', 'Makassar', 'Palembang', 'Yogyakarta', 'Malang', 'Manado', 'Denpasar', 'Ambon'],
@@ -562,7 +562,8 @@ export const CIVS: CivDef[] = [
     id: 'ethiopia', name: 'Ethiopia', adjective: 'Ethiopian', leader: 'Menelik II', leaderTitle: 'Emperor', color: '#438442', color2: '#e0c43e',
     abilityName: 'Aksumite Legacy', abilityDesc: 'International Trade Routes provide +0.5 Faith per resource at the origin. Improved resources provide +1 Faith for each copy owned by the city. Archaeological Museums and Archaeologists can be purchased with Faith.',
     leaderAbilityName: 'Council of Ministers', leaderAbilityDesc: 'Cities founded on Hills gain Science and Culture equal to 15% of their Faith. Units gain +4 Combat Strength on Hills.',
-    mods: {}, uniqueUnit: 'oromoCavalry', uniqueImprovement: 'rockHewnChurch', startBiasHills: true, agenda: 'Ethiopian Highlands',
+    mods: {}, uniqueUnit: 'oromoCavalry', uniqueImprovement: 'rockHewnChurch',
+    startBiasTier3HillTerrains: ['grassland', 'plains', 'desert', 'tundra'], agenda: 'Ethiopian Highlands',
     cityNames: ['Addis Ababa', 'Aksum', 'Gondar', 'Lalibela', 'Harar', 'Mekelle', 'Dire Dawa', 'Adama', 'Bahir Dar', 'Jimma', 'Dessie', 'Sodo'],
   },
   {

@@ -193,7 +193,7 @@ export const UNITS: UnitDef[] = [
   {
     id: 'warakaq', name: 'Warak’aq', class: 'scout', promotionClass: 'recon', domain: 'land', era: 'medieval', cost: 165, maintenance: 2,
     strength: 20, rangedStrength: 40, range: 1, movement: 3, sight: 2, tech: 'machinery',
-    uniqueTo: 'inca', replaces: 'skirmisher', upgradeTargets: ['ranger', 'highlander'], extraAttackIfMovementAllows: true,
+    uniqueTo: 'inca', replaces: 'skirmisher', extraAttackIfMovementAllows: true,
     desc: 'Incan Skirmisher replacement. Ranged Strength 40 and one extra attack per turn when Movement allows.', icon: '🏹',
   },
   {
@@ -225,15 +225,13 @@ export const UNITS: UnitDef[] = [
   {
     id: 'archer', name: 'Archer', class: 'ranged', promotionClass: 'ranged', domain: 'land', era: 'ancient', cost: 60, maintenance: 1,
     strength: 15, rangedStrength: 25, range: 2, movement: 2, sight: 2, tech: 'archery',
-    upgradeTargets: ['crossbowman', 'voiChien'],
     desc: 'Ranged unit that attacks from 2 tiles away.',
     icon: '🏹',
   },
   {
     id: 'pitatiArcher', name: 'Pítati Archer', class: 'ranged', promotionClass: 'ranged', domain: 'land', era: 'ancient', cost: 70, maintenance: 1,
     strength: 17, rangedStrength: 30, range: 2, movement: 3, sight: 2, tech: 'archery', uniqueTo: 'nubia', replaces: 'archer',
-    upgradeTargets: ['crossbowman', 'voiChien'],
-    desc: 'Nubian unique Ancient ranged unit replacing the Archer. Stronger and faster than the Archer; upgrades to Crossbowman or Voi Chiến.',
+    desc: 'Nubian unique Ancient ranged unit replacing the Archer. Stronger and faster than the Archer; upgrades to Crossbowman.',
     icon: '🏹',
   },
   {
@@ -248,21 +246,21 @@ export const UNITS: UnitDef[] = [
   {
     id: 'impi', name: 'Impi', class: 'antiCavalry', domain: 'land', era: 'medieval', cost: 125, maintenance: 1,
     strength: 45, movement: 2, sight: 2, tech: 'militaryTactics', uniqueTo: 'zulu', replaces: 'pikeman',
-    upgradeTargets: ['pikeAndShot', 'carolean'], combatXpBonusPct: 25, flankingBonusPct: 100,
-    desc: 'Zulu unique Medieval anti-cavalry unit replacing the Pikeman. Costs less, has lower maintenance, earns 25% more combat XP, and doubles its flanking bonus. Upgrades to Pike and Shot or Carolean.',
+    upgradesTo: 'pikeAndShot', combatXpBonusPct: 25, flankingBonusPct: 100,
+    desc: 'Zulu unique Medieval anti-cavalry unit replacing the Pikeman. Costs less, has lower maintenance, earns 25% more combat XP, doubles its flanking bonus, and upgrades to Pike and Shot.',
     icon: '🛡️',
   },
   {
     id: 'warCart', name: 'War-Cart', class: 'cavalry', cavalryRole: 'heavy', domain: 'land', era: 'ancient', cost: 55, maintenance: 0,
     strength: 30, movement: 3, sight: 2, openTerrainMovementBonus: 1, uniqueTo: 'sumeria',
-    upgradeTargets: ['knight', 'mamluk', 'mandekaluCavalry', 'tagma'], ignoresAntiCavalryBonus: true,
-    desc: 'Sumerian unique Ancient Heavy Cavalry unit. Requires no strategic resource and no technology. Anti-Cavalry units receive no Combat Strength bonus against it. Gains +1 Movement when starting its turn on open terrain. Upgrades to Knight, Mamluk, Mandekalu Cavalry, or Tagma.',
+    upgradesTo: 'knight', ignoresAntiCavalryBonus: true,
+    desc: 'Sumerian unique Ancient Heavy Cavalry unit. Requires no strategic resource and no technology. Anti-Cavalry units receive no Combat Strength bonus against it. Gains +1 Movement when starting its turn on open terrain.',
     icon: '🛞',
   },
   {
     id: 'heavyChariot', name: 'Heavy Chariot', class: 'cavalry', cavalryRole: 'heavy', domain: 'land', era: 'ancient', cost: 65, maintenance: 1,
-    strength: 28, movement: 2, sight: 2, tech: 'wheel', upgradeTargets: ['knight', 'mamluk', 'tagma'],
-    desc: 'Heavy cavalry. Upgrades to Knight, Mamluk, or Tagma.',
+    strength: 28, movement: 2, sight: 2, tech: 'wheel',
+    desc: 'Heavy cavalry.',
     icon: '🛞',
   },
   {
@@ -308,8 +306,8 @@ export const UNITS: UnitDef[] = [
   {
     id: 'khevsur', name: 'Khevsur', class: 'melee', domain: 'land', era: 'medieval', cost: 160, maintenance: 3,
     strength: 48, movement: 2, sight: 2, tech: 'militaryTactics', resource: 'iron', resourceCost: 10,
-    uniqueTo: 'georgia', replaces: 'manAtArms', upgradeTargets: ['musketman', 'conquistador', 'janissary'], ignoresHillsMovement: true,
-    desc: 'Georgian Medieval melee unit replacing the Man-at-Arms. Has 48 Combat Strength, gains +7 Combat Strength on Hills, ignores Hill movement costs, and can upgrade to Musketman, Conquistador, or Janissary.', icon: '⚔️',
+    uniqueTo: 'georgia', replaces: 'manAtArms', ignoresHillsMovement: true,
+    desc: 'Georgian Medieval melee unit replacing the Man-at-Arms. Has 48 Combat Strength, gains +7 Combat Strength on Hills, and ignores Hill movement costs.', icon: '⚔️',
   },
   {
     id: 'catapult', name: 'Catapult', class: 'siege', domain: 'land', era: 'classical', cost: 100, maintenance: 1,
@@ -428,8 +426,8 @@ export const UNITS: UnitDef[] = [
     id: 'janissary', name: 'Janissary', class: 'melee', domain: 'land', era: 'renaissance', cost: 120, maintenance: 4,
     strength: 60, movement: 2, sight: 2, tech: 'gunpowder', resource: 'niter', resourceCost: 10, prereqPopulation: 2,
     uniqueTo: 'ottomans', unavailableToLeaderVariants: ['suleimanMagnificent'], replaces: 'musketman',
-    upgradeTargets: ['lineInfantry', 'gardeImperiale', 'redcoat'], freePromotionCount: 1,
-    desc: 'Ottoman unique Musketman replacement. Costs half as much Production and Niter, and begins with a free promotion. Training it in a city founded by the Ottomans costs 1 Population. Upgrades to Line Infantry, Garde Impériale or Redcoat.',
+    freePromotionCount: 1,
+    desc: 'Ottoman unique Musketman replacement. Costs half as much Production and Niter, and begins with a free promotion. Training it in a city founded by the Ottomans costs 1 Population.',
     icon: '🗡️',
   },
   {
@@ -448,8 +446,8 @@ export const UNITS: UnitDef[] = [
   {
     id: 'jong', name: 'Jong', class: 'navalRanged', domain: 'sea', era: 'medieval', cost: 300, maintenance: 5,
     strength: 45, rangedStrength: 55, range: 2, movement: 5, sight: 2, civic: 'mercantilism',
-    uniqueTo: 'indonesia', replaces: 'frigate', upgradeTargets: ['battleship', 'minasGeraes'],
-    desc: 'Indonesian unique naval ranged unit replacing the Frigate. Formations with a Jong inherit its Movement and gain +5 Combat Strength. Upgrades to Battleship or Minas Geraes.',
+    uniqueTo: 'indonesia', replaces: 'frigate',
+    desc: 'Indonesian unique naval ranged unit replacing the Frigate. Formations with a Jong inherit its Movement and gain +5 Combat Strength.',
     icon: '🚢',
   },
   {
@@ -462,17 +460,17 @@ export const UNITS: UnitDef[] = [
   {
     id: 'barbaryCorsair', name: 'Barbary Corsair', class: 'navalRaider', domain: 'sea', era: 'medieval', cost: 240, maintenance: 3,
     strength: 40, rangedStrength: 50, range: 2, movement: 4, sight: 2, civic: 'medievalFaires',
-    uniqueTo: 'ottomans', replaces: 'privateer', upgradeTargets: ['submarine', 'uBoat'],
+    uniqueTo: 'ottomans', replaces: 'privateer',
     hiddenFromNonAdjacent: true, revealsUnitClass: 'navalRaider', coastalRaidsCostNoMovement: true,
-    desc: 'Ottoman unique Medieval Naval Raider replacing the Privateer. Coastal raids do not consume Movement. Hidden from non-Naval Raiders unless adjacent and reveals Naval Raiders within sight. Upgrades to Submarine or U-Boat.',
+    desc: 'Ottoman unique Medieval Naval Raider replacing the Privateer. Coastal raids do not consume Movement. Hidden from non-Naval Raiders unless adjacent and reveals Naval Raiders within sight.',
     icon: '🏴‍☠️',
   },
   {
     id: 'seaDog', name: 'Sea Dog', class: 'navalRaider', domain: 'sea', era: 'renaissance', cost: 280, maintenance: 4,
     strength: 40, rangedStrength: 55, range: 2, movement: 4, sight: 2, civic: 'mercantilism',
-    uniqueTo: 'england', replaces: 'privateer', upgradeTargets: ['submarine', 'uBoat'],
+    uniqueTo: 'england', replaces: 'privateer',
     hiddenFromNonAdjacent: true, revealsUnitClass: 'navalRaider',
-    desc: 'English unique Naval Raider replacing the Privateer. Can capture defeated enemy ships, remains hidden from non-Naval Raiders unless adjacent, reveals Naval Raiders within sight, and upgrades to Submarine or U-Boat.',
+    desc: 'English unique Naval Raider replacing the Privateer. Can capture defeated enemy ships, remains hidden from non-Naval Raiders unless adjacent, and reveals Naval Raiders within sight.',
     icon: '🏴‍☠️',
   },
   {
@@ -540,9 +538,11 @@ export const UNITS: UnitDef[] = [
     icon: '🚢',
   },
   {
-    id: 'battleship', name: 'Battleship', class: 'navalRanged', domain: 'sea', era: 'modern', cost: 450, maintenance: 3,
-    strength: 70, rangedStrength: 90, antiAirStrength: 90, antiAirRange: 1, range: 3, movement: 5, sight: 3, tech: 'steel', resource: 'coal', resourceCost: 1,
-    resourceMaintenance: { resource: 'coal', amount: 1 }, desc: 'Heavy naval ranged unit. Requires and consumes Coal.',
+    id: 'battleship', name: 'Battleship', class: 'navalRanged', domain: 'sea', era: 'modern', cost: 430, maintenance: 6,
+    strength: 60, rangedStrength: 70, antiAirStrength: 90, antiAirRange: 1, range: 3, movement: 5, sight: 2, tech: 'steel',
+    techByRuleset: { gatheringStorm: 'refining' }, resource: 'coal', resourceCost: 1,
+    resourceRequiredRuleset: 'gatheringStorm',
+    resourceMaintenance: { resource: 'coal', amount: 1 }, desc: 'Heavy naval ranged unit. In Gathering Storm, requires and consumes Coal.',
     icon: '🚢',
   },
   {
@@ -660,8 +660,8 @@ export const UNITS: UnitDef[] = [
   {
     id: 'maryannu', name: 'Maryannu Chariot Archer', class: 'ranged', promotionClass: 'ranged', cavalryRole: 'ranged', domain: 'land', era: 'ancient', cost: 90, maintenance: 1,
     strength: 25, rangedStrength: 35, range: 2, movement: 2, openTerrainMovementBonus: 2, sight: 2, tech: 'wheel',
-    uniqueTo: 'egypt', replaces: 'heavyChariot', standaloneRulesets: ['gatheringStorm'], upgradeTargets: ['crossbowman', 'voiChien'],
-    desc: 'Egyptian unique Ancient Ranged unit replacing the Heavy Chariot. Has 25 Melee and 35 Ranged Strength, Range 2, and 4 Movement when starting in open terrain; upgrades to Crossbowman or Voi Chiến.',
+    uniqueTo: 'egypt', replaces: 'heavyChariot', standaloneRulesets: ['gatheringStorm'], upgradesTo: 'crossbowman',
+    desc: 'Egyptian unique Ancient Ranged unit replacing the Heavy Chariot. Has 25 Melee and 35 Ranged Strength, Range 2, and 4 Movement when starting in open terrain.',
     icon: '🏹',
   },
   {
@@ -673,7 +673,7 @@ export const UNITS: UnitDef[] = [
   {
     id: 'crouchingTiger', name: 'Crouching Tiger', class: 'ranged', promotionClass: 'ranged', domain: 'land', era: 'medieval', cost: 140, maintenance: 3,
     strength: 30, rangedStrength: 50, range: 1, movement: 2, sight: 2, tech: 'machinery', uniqueTo: 'china', replaces: 'crossbowman',
-    desc: 'Chinese unique Crossbowman replacement. 30 Melee, 50 Ranged Strength, Range 1, 2 Movement; unlocked at Machinery and upgrades to Field Cannon/Hwacha.',
+    desc: 'Chinese unique Crossbowman replacement. 30 Melee, 50 Ranged Strength, Range 1, and 2 Movement; unlocked at Machinery.',
     icon: '🏹',
   },
   {
@@ -686,15 +686,15 @@ export const UNITS: UnitDef[] = [
     id: 'roughRider', name: 'Rough Rider', class: 'cavalry', cavalryRole: 'heavy', domain: 'land', era: 'industrial', cost: 385, maintenance: 2,
     strength: 67, movement: 5, sight: 3, tech: 'ballistics', uniqueTo: 'america', replaces: 'cuirassier',
     unavailableToLeaderVariants: ['teddyBullMoose', 'abrahamLincoln'],
-    desc: 'American unique Cuirassier. +10 Combat Strength on Hills; kills on the Capital’s continent grant Culture.',
+    desc: 'American unique Cuirassier for Rough Rider Teddy. +10 Combat Strength when fighting on Hills. Kills on the Capital’s continent grant Culture equal to 50% of the defeated unit’s base Combat Strength (scaled by game speed).',
     icon: '🐎',
   },
   {
     id: 'redcoat', name: 'Redcoat', class: 'melee', domain: 'land', era: 'industrial', cost: 360, maintenance: 5,
-    strength: 70, movement: 2, sight: 2, tech: 'militaryScience', resource: 'niter', resourceCost: 10, resourceRequiredRuleset: 'gatheringStorm', uniqueTo: 'england', replaces: 'lineInfantry', upgradeTargets: ['infantry', 'digger'],
+    strength: 70, movement: 2, sight: 2, tech: 'militaryScience', resource: 'niter', resourceCost: 10, resourceRequiredRuleset: 'gatheringStorm', uniqueTo: 'england', replaces: 'lineInfantry',
     unavailableToLeaderVariants: ['eleanorAquitaine', 'elizabethI', 'victoriaAgeOfSteam'],
     ignoresDisembarkMovementPenalty: true,
-    desc: 'English unique Line Infantry. +10 Combat Strength on continents other than your Capital’s; no disembark movement cost. Upgrades to Infantry or Digger.',
+    desc: 'English unique Line Infantry. +10 Combat Strength on continents other than your Capital’s; no disembark movement cost.',
     icon: '🔫',
   },
   {
@@ -720,9 +720,8 @@ export const UNITS: UnitDef[] = [
     id: 'varu', name: 'Varu', class: 'cavalry', cavalryRole: 'heavy', domain: 'land', era: 'classical', cost: 120, maintenance: 3,
     maintenanceByRuleset: { gatheringStorm: 2 },
     strength: 40, movement: 2, sight: 3, tech: 'horsebackRiding', uniqueTo: 'india', replaces: 'horseman',
-    upgradeTargets: ['cuirassier', 'wingedHussar', 'roughRider'],
     ignoresUnitZoneOfControl: true,
-    desc: 'Indian unique Classical heavy cavalry. Ignores enemy Zone of Control. Adjacent enemy units lose 5 Combat Strength; this penalty stacks in Base Game and Rise & Fall, but not Gathering Storm. Upgrades to Cuirassier, Winged Hussar, or Rough Rider.',
+    desc: 'Indian unique Classical heavy cavalry. Ignores enemy Zone of Control. Adjacent enemy units lose 5 Combat Strength; this penalty stacks in Base Game and Rise & Fall, but not Gathering Storm.',
     icon: '🐘',
   },
   {
@@ -734,15 +733,17 @@ export const UNITS: UnitDef[] = [
   {
     id: 'keshig', name: 'Keshig', class: 'cavalry', cavalryRole: 'ranged', domain: 'land', era: 'medieval', cost: 160, maintenance: 3,
     strength: 35, rangedStrength: 45, range: 2, movement: 4, sight: 2, tech: 'stirrups', resource: 'horses', resourceCost: 10,
-    uniqueTo: 'mongolia', replaces: 'knight', upgradeTargets: ['fieldCannon', 'hwacha'], obsoleteTech: 'advancedBallistics',
-    desc: 'Mongolian unique Knight replacement. Ranged Cavalry that can escort civilian and Support units at its Movement speed; upgrades to Field Cannon or Hwacha.',
+    uniqueTo: 'mongolia', replaces: 'knight', upgradesTo: 'fieldCannon', obsoleteTech: 'advancedBallistics',
+    desc: 'Mongolian unique Knight replacement. Ranged Cavalry that can escort civilian and Support units at its Movement speed.',
     icon: '🏹',
   },
   {
     id: 'minasGeraes', name: 'Minas Geraes', class: 'navalRanged', domain: 'sea', era: 'industrial', cost: 430, maintenance: 6,
     strength: 70, rangedStrength: 80, antiAirStrength: 95, antiAirRange: 1, range: 3, movement: 5, sight: 3, civic: 'nationalism',
+    resource: 'coal', resourceCost: 1, resourceRequiredRuleset: 'gatheringStorm',
+    resourceMaintenance: { resource: 'coal', amount: 1 },
     uniqueTo: 'brazil', replaces: 'battleship',
-    desc: 'Brazilian Industrial-era Battleship replacement. 70 Melee, 80 Ranged and 95 Anti-Air Strength; 430 Production, unlocked at Nationalism. Automatically intercepts air attacks within 1 tile.',
+    desc: 'Brazilian Industrial-era Battleship replacement. 70 Melee, 80 Ranged and 95 Anti-Air Strength; 430 Production, unlocked at Nationalism. Gathering Storm requires and consumes 1 Coal. Automatically intercepts air attacks within 1 tile.',
     icon: '🚢',
   },
   {
@@ -758,15 +759,15 @@ export const UNITS: UnitDef[] = [
     id: 'berserker', name: 'Berserker', class: 'melee', domain: 'land', era: 'medieval', cost: 160, maintenance: 3,
     strength: 48, movement: 2, enemyTerritoryMovementBonus: 2, strengthWhenAttacking: 10,
     strengthPenaltyWhenDefendingAgainstClass: { melee: -5 }, sight: 2, tech: 'militaryTactics',
-    resource: 'iron', resourceCost: 10, uniqueTo: 'norway', replaces: 'manAtArms', upgradeTargets: ['musketman', 'conquistador', 'janissary'],
+    resource: 'iron', resourceCost: 10, uniqueTo: 'norway', replaces: 'manAtArms',
     desc: 'Norwegian unique Man-at-Arms replacement. Gains +2 Movement when starting its turn in enemy territory, +10 Combat Strength when attacking, and -5 when defending against melee attacks. Upgrades to Musketman, Conquistador, or Janissary.',
     icon: '🪓',
   },
   {
     id: 'sakaHorseArcher', name: 'Saka Horse Archer', class: 'cavalry', promotionClass: 'ranged', cavalryRole: 'light', domain: 'land', era: 'classical', cost: 100, maintenance: 2,
     strength: 20, rangedStrength: 25, range: 1, movement: 4, sight: 2, tech: 'horsebackRiding',
-    uniqueTo: 'scythia', replaces: 'horseman', upgradeTargets: ['crossbowman', 'voiChien'],
-    desc: 'Scythian unique ranged cavalry. Upgrades to Crossbowman or Voi Chiến.',
+    uniqueTo: 'scythia', upgradesTo: 'crossbowman',
+    desc: 'Scythian unique ranged cavalry.',
     icon: '🏹',
   },
   {
@@ -791,8 +792,8 @@ export const UNITS: UnitDef[] = [
   {
     id: 'deZevenProvincien', name: 'De Zeven Provinciën', class: 'navalRanged', domain: 'sea', era: 'renaissance', cost: 280, maintenance: 5,
     strength: 50, rangedStrength: 60, range: 2, movement: 4, sight: 2, tech: 'squareRigging', resource: 'niter', resourceCost: 10, uniqueTo: 'netherlands', replaces: 'frigate',
-    upgradeTargets: ['battleship', 'minasGeraes'], districtAttackBonus: 7,
-    desc: 'Dutch Frigate replacement. +7 Combat Strength when attacking defensible Districts. Upgrades to Battleship or Minas Geraes.', icon: '🚢',
+    districtAttackBonus: 7,
+    desc: 'Dutch Frigate replacement. +7 Combat Strength when attacking defensible Districts.', icon: '🚢',
   },
   {
     id: 'highlander', name: 'Highlander', class: 'scout', promotionClass: 'recon', domain: 'land', era: 'industrial', cost: 380, maintenance: 5,
@@ -842,8 +843,8 @@ export const UNITS: UnitDef[] = [
   },
   {
     id: 'hulche', name: "Hul’che", class: 'ranged', promotionClass: 'ranged', domain: 'land', era: 'ancient', cost: 60, maintenance: 1,
-    strength: 15, rangedStrength: 28, range: 2, movement: 2, sight: 2, tech: 'archery', uniqueTo: 'maya', replaces: 'archer', upgradeTargets: ['crossbowman', 'voiChien'], woundedTargetRangedBonus: 5,
-    desc: 'Mayan Archer replacement. +5 Ranged Strength when attacking a wounded unit; upgrades to Crossbowman or Voi Chiến.', icon: '🏹',
+    strength: 15, rangedStrength: 28, range: 2, movement: 2, sight: 2, tech: 'archery', uniqueTo: 'maya', replaces: 'archer', woundedTargetRangedBonus: 5,
+    desc: 'Mayan Archer replacement. +5 Ranged Strength when attacking a wounded unit.', icon: '🏹',
   },
   {
     id: 'dromon', name: 'Dromon', class: 'navalRanged', domain: 'sea', era: 'classical', cost: 120, maintenance: 2,
@@ -910,11 +911,81 @@ export const UNIT_UPGRADE_TO: Record<string, string> = {
   biplane: 'fighter',
   fighter: 'jetFighter',
   bomber: 'jetBomber',
+  // Gathering Storm's UnitUpgrades rows contain one direct target per unit.
+  // These unique-unit rows override the generic chain where a unit skips a
+  // standard class or uses a nonstandard successor.
+  maryannu: 'crossbowman',
+  hoplite: 'pikeman',
+  sakaHorseArcher: 'crossbowman',
+  warCart: 'knight',
+  redcoat: 'infantry',
+  seaDog: 'submarine',
+  conquistador: 'lineInfantry',
+  roughRider: 'tank',
+  legion: 'manAtArms',
+  samurai: 'musketman',
+  berserker: 'musketman',
+  vikingLongship: 'caravel',
+  cossack: 'helicopter',
+  varu: 'cuirassier',
+  mamluk: 'cuirassier',
+  ngaoMbeba: 'manAtArms',
+  gardeImperiale: 'infantry',
+  uBoat: 'nuclearSubmarine',
+  p51: 'jetFighter',
+  minasGeraes: 'missileCruiser',
+  crouchingTiger: 'fieldCannon',
+  eagleWarrior: 'swordsman',
+  domrey: 'bombard',
+  jong: 'battleship',
+  wingedHussar: 'tank',
+  pitatiArcher: 'crossbowman',
+  hypaspist: 'manAtArms',
+  hetairoi: 'knight',
+  immortal: 'manAtArms',
+  digger: 'mechanizedInfantry',
+  impi: 'pikeAndShot',
+  hwacha: 'machineGun',
+  highlander: 'specOps',
+  deZevenProvincien: 'battleship',
+  keshig: 'fieldCannon',
+  khevsur: 'musketman',
+  malonRaider: 'cavalry',
+  okihtcitaw: 'skirmisher',
+  blackArmy: 'cavalry',
+  huszar: 'helicopter',
+  warakaq: 'ranger',
+  mandekaluCavalry: 'cuirassier',
+  toa: 'manAtArms',
+  barbaryCorsair: 'submarine',
+  bireme: 'caravel',
+  janissary: 'lineInfantry',
+  carolean: 'atCrew',
+  hulche: 'crossbowman',
+  llanero: 'helicopter',
+  dromon: 'frigate',
+  tagma: 'cuirassier',
+  gaesatae: 'manAtArms',
+  voiChien: 'fieldCannon',
+  oromoCavalry: 'cavalry',
+  sabumKibittum: 'swordsman',
+  nau: 'ironclad',
 };
 
-/** Battering Ram's direct upgrade changed when Gathering Storm added Siege Towers. */
-export function unitUpgradeTargetId(unitId: string, gatheringStorm: boolean): string | undefined {
-  if (unitId === 'batteringRam' && gatheringStorm) return 'siegeTower';
+/** Direct unit-upgrade data, with original Base Game edges kept separate from expansion updates. */
+const BASE_UNIT_UPGRADE_OVERRIDES: Record<string, string> = {
+  scout: 'ranger',
+  horseman: 'cavalry',
+  pikeman: 'atCrew',
+  knight: 'tank',
+  varu: 'tank',
+  mamluk: 'tank',
+  tagma: 'tank',
+};
+
+export function unitUpgradeTargetId(unitId: string, ruleset: RulesetId = 'gatheringStorm'): string | undefined {
+  if (ruleset === 'base') return BASE_UNIT_UPGRADE_OVERRIDES[unitId] ?? UNIT_UPGRADE_TO[unitId];
+  if (unitId === 'batteringRam' && ruleset === 'gatheringStorm') return 'siegeTower';
   return UNIT_UPGRADE_TO[unitId];
 }
 

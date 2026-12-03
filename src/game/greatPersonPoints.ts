@@ -11,10 +11,7 @@ export function addGreatPersonPoints(state: GameState, civ: Civ, cls: GreatPerso
   if (cls === 'prophet' && civ.civ === 'kongo' && civ.leader === 'Mvemba a Nzinga') return;
   if (!cityYieldAlreadyModified && hasActivePolicy(civ, 'collectivism')) amount *= 0.5;
   if (amount <= 0) return;
-  if (civ.civ === 'maori' && cls === 'writer') {
-    civ.faith += amount;
-    return;
-  }
+  if (civ.civ === 'maori' && cls === 'writer') return;
   const claimed = (personClass: GreatPersonClass) => state.civs.reduce((count, player) =>
     count + player.greatPeopleRecruited.filter((entry) => entry.startsWith(`${personClass}:`)).length, 0);
   const prophetUnavailable = cls === 'prophet' && (

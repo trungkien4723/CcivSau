@@ -84,7 +84,7 @@ function strongestForeignLoyaltyInfluence(state: GameState, target: City): Civ |
 
 function mapucheToquiInfluencers(state: GameState, target: City): Civ[] {
   return state.civs.filter((civ) => civ.alive && !civ.isCityState && civ.civ === 'mapuche' &&
-    state.cities.some((governorCity) => governorCity.id !== target.id && governorCity.owner === civ.id &&
+    state.cities.some((governorCity) => governorCity.owner === civ.id &&
       governorForCity(state, governorCity.id)?.civ.id === civ.id &&
       hasEstablishedGovernor(state, governorCity.id) &&
       hexDistance(governorCity.q, governorCity.r, target.q, target.r) <= 9));

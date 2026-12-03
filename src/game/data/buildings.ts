@@ -41,7 +41,7 @@ export const BUILDINGS: BuildingDef[] = [
     requiresBuilding: 'walls', walls: 100, desc: '+100 Outer Defense HP, +3 City Combat Strength.',
   },
   {
-    id: 'renaissanceWalls', name: 'Renaissance Walls', cost: 225, maintenance: 0, tech: 'siegeTactics', district: 'cityCenter',
+    id: 'renaissanceWalls', name: 'Renaissance Walls', cost: 300, maintenance: 0, tech: 'siegeTactics', district: 'cityCenter',
     requiresBuilding: 'medievalWalls', walls: 100, desc: '+100 Outer Defense HP, +3 City Combat Strength.',
   },
   {
@@ -244,9 +244,9 @@ export const BUILDINGS: BuildingDef[] = [
   {
     id: 'basilikoiPaides', name: 'Basilikoi Paides', cost: 90, maintenance: 1, tech: 'bronzeWorking', district: 'encampment',
     yields: { production: 1 }, housing: 1, citizenSlots: 1, greatPeople: { general: 1 },
-    mutuallyExclusiveWith: ['stable'], combatXpBonus: { melee: 25, ranged: 25, antiCavalry: 25, siege: 25 }, combatXpBonusUnitTypes: { hetairoi: 25 },
+    mutuallyExclusiveWith: ['stable'], combatXpBonus: { melee: 25, ranged: 25 }, combatXpBonusUnitTypes: { hetairoi: 25 },
     uniqueTo: 'macedon', replaces: 'barracks',
-    desc: 'Macedonian Barracks replacement. +1 Production, +1 Housing, +1 Great General point. Melee, ranged, anti-cavalry and siege land units, plus Hetairoi, trained here gain +25% Combat Experience. Gain Science equal to 25% of a non-civilian unit’s Production cost when trained here. In Gathering Storm, increases Strategic Resource Stockpile capacity by 10 (Standard Speed).',
+    desc: 'Macedonian Barracks replacement. +1 Production, +1 Housing, +1 Great General point. Melee and ranged land units, plus Hetairoi, trained here gain +25% Combat Experience. Gain Science equal to 25% of a non-civilian unit’s Production cost when trained here. In Gathering Storm, increases Strategic Resource Stockpile capacity by 10 (Standard Speed).',
   },
   {
     id: 'armory', name: 'Armory', cost: 180, maintenance: 2, tech: 'militaryEngineering', district: 'encampment',
@@ -317,7 +317,7 @@ export const BUILDINGS: BuildingDef[] = [
   {
     id: 'marae', name: 'Marae', cost: 150, maintenance: 0, civic: 'dramaPoetry', district: 'theaterSquare',
     uniqueTo: 'maori', replaces: 'amphitheater', citizenSlots: 1, tourismFromRockConcerts: 250,
-    desc: 'Māori Amphitheater replacement. Each city tile with a passable Feature or Natural Wonder grants +1 Culture and Faith; after Flight it also grants +1 Tourism. Rock Band concerts gain +250 Tourism here. No Great Work slots.'
+    desc: 'Māori Amphitheater replacement. Each city tile with a passable Feature or Natural Wonder grants +1 Culture and Faith. After Flight, each city tile with a Feature or Natural Wonder grants +1 Tourism, including Ice. Rock Band concerts gain +250 Tourism here. No Great Work slots.'
   },
   {
     id: 'artMuseum', name: 'Art Museum', cost: 180, maintenance: 2, civic: 'humanism', district: 'theaterSquare',

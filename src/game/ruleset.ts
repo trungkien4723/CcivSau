@@ -1,4 +1,4 @@
-import type { ContentPackId, GameState, ImprovementDef, RulesetId } from './types';
+import type { ContentPackId, GameState, ImprovementDef, RulesetId, UnitDef } from './types';
 
 export type ExpansionId = 'riseAndFall' | 'gatheringStorm';
 export const ALL_CONTENT_PACKS: ContentPackId[] = [
@@ -43,4 +43,14 @@ export function improvementRequiredTech(state: Pick<GameState, 'ruleset'>, impro
 /** Resolves an improvement's unlock civic for the active ruleset. */
 export function improvementRequiredCivic(state: Pick<GameState, 'ruleset'>, improvement: ImprovementDef): string | undefined {
   return improvement.civicByRuleset?.[state.ruleset ?? 'gatheringStorm'] ?? improvement.civic;
+}
+
+/** Resolves a unit's unlock technology for the active ruleset. */
+export function unitRequiredTech(state: Pick<GameState, 'ruleset'>, unit: UnitDef): string | undefined {
+  return unit.techByRuleset?.[state.ruleset ?? 'gatheringStorm'] ?? unit.tech;
+}
+
+/** Resolves a unit's unlock civic for the active ruleset. */
+export function unitRequiredCivic(state: Pick<GameState, 'ruleset'>, unit: UnitDef): string | undefined {
+  return unit.civicByRuleset?.[state.ruleset ?? 'gatheringStorm'] ?? unit.civic;
 }

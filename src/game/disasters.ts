@@ -310,7 +310,8 @@ export function processRiverFloods(state: GameState): void {
 function hurricaneDamage(state: GameState, tile: Tile, hurricane: ActiveHurricane, rng: RNG): void {
   const severity = hurricane.category;
   const owner = state.civs.find((civ) => civ.id === tile.owner);
-  const japaneseTerritory = owner?.civ === 'japan';
+  // Divine Wind belongs to Hojo Tokimune and is replaced by Bakuhan for Tokugawa.
+  const japaneseTerritory = owner?.civ === 'japan' && owner.leader === 'Hojo Tokimune';
   const lowland = !!tile.coastalLowland;
   const destructionChance = severity === 4 ? 25 : 50;
   const improvementPillageChance = severity === 4 ? (lowland ? 100 : 50) : 100;
@@ -340,7 +341,7 @@ function hurricaneDamage(state: GameState, tile: Tile, hurricane: ActiveHurrican
     // Divine Wind protects Japanese units from Hurricane damage wherever they
     // are; the source trait does not grant matching immunity to improvements
     // or districts.
-    if (!unitCiv || !def || unitCiv.civ === 'japan') continue;
+    if (!unitCiv || !def || unitCiv.civ === 'japan' && unitCiv.leader === 'Hojo Tokimune') continue;
     if (severity === 4 && def.domain !== 'sea') continue;
     if (severity === 5 && CIVILIAN_CLASSES.has(def.class)) {
       if (rng.chance(0.2)) state.units = state.units.filter((entry) => entry.id !== unit.id);

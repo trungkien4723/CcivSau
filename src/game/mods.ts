@@ -130,11 +130,9 @@ export function civMods(state: GameState, civ: Civ): Mods {
     mods.warWearinessReductionPct = (mods.warWearinessReductionPct ?? 0) + 100;
   }
   if (civ.civ === 'norway' && civ.leaderVariantId === 'haraldVarangian') {
-    // The −2 Gold maintenance clause is Base Game only. Rise & Fall / GS
-    // replaces it with the levied-unit kill-yield clause.
-    if (!gameHasExpansion(state, 'riseAndFall')) {
-      mods.maintenance = (mods.maintenance ?? 0) - 2;
-    }
+    // The 2023 leader update applies the maintenance reduction in every
+    // ruleset; Rise & Fall / GS add levied-unit kill yields on top.
+    mods.maintenance = (mods.maintenance ?? 0) - 2;
     // The August 2023 leader update added a Barbarian combat bonus for
     // Varangian Harald (separate from Konge's naval raiding kit).
     mods.vsBarbarians = (mods.vsBarbarians ?? 0) + 5;

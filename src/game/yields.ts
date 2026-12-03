@@ -1261,7 +1261,7 @@ function indonesiaEntertainmentAmenities(state: GameState, city: City): number {
   if (getCiv(state, city.owner)?.civ !== 'indonesia') return 0;
   return state.tiles.filter((tile) => tile.cityId === city.id && tile.district?.complete && !tile.district.pillaged &&
     (tile.district.type === 'entertainmentComplex' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'entertainmentComplex') &&
-    tileNeighbors(state, tile).some((neighbor) => neighbor.terrain === 'coast')).length;
+    tileNeighbors(state, tile).some((neighbor) => neighbor.terrain === 'coast' || neighbor.terrain === 'lake')).length;
 }
 
 function mayaAdjacentLuxuryAmenities(state: GameState, city: City): number {
@@ -1309,6 +1309,12 @@ function baseCityAmenities(state: GameState, city: City): number {
       if (isSpecialtyDistrict(tile.district.type)) specialtyDistricts++;
       if (!tile.district.pillaged) {
         amenities += DISTRICT_BY_ID[tile.district.type]?.amenities ?? 0;
+        if (civ?.civ === 'khmer' &&
+            (tile.district.type === 'aqueduct' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'aqueduct')) {
+          // Keep the luxury-allocation baseline aligned with final city stats;
+          // Grand Barays grants its Aqueduct Amenity before luxuries are assigned.
+          amenities += 1;
+        }
         if (civ?.leaderVariantId === 'abrahamLincoln' &&
             (tile.district.type === 'industrialZone' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'industrialZone')) amenities += 2;
         amenities += tile.district.greatPersonAmenitiesBonus ?? 0;
@@ -2035,11 +2041,15 @@ export function cityStats(state: GameState, city: City): CityStats {
       (tile.terrain === 'coast' || tile.terrain === 'lake')).length / 2);
   }
   if (civ?.civ === 'maori' && buildings.includes('marae')) {
-    const culturallyProductiveTiles = state.tiles.filter((tile) => tile.cityId === city.id && tile.owner === city.owner &&
-      (tile.naturalWonder || (!!tile.feature && !['ice', 'mountain'].includes(tile.feature))));
-    y.culture += culturallyProductiveTiles.length;
-    y.faith += culturallyProductiveTiles.length;
-    if (hasTech(civ, 'flight')) tourism += culturallyProductiveTiles.length;
+    const cityTiles = state.tiles.filter((tile) => tile.cityId === city.id && tile.owner === city.owner);
+    const passableFeatureTiles = cityTiles.filter((tile) =>
+      tile.naturalWonder || (!!tile.feature && !['ice', 'mountain'].includes(tile.feature)));
+    y.culture += passableFeatureTiles.length;
+    y.faith += passableFeatureTiles.length;
+    // Flight's Tourism modifier also counts impassable feature tiles such as Ice.
+    if (hasTech(civ, 'flight')) {
+      tourism += cityTiles.filter((tile) => tile.naturalWonder || !!tile.feature).length;
+    }
   }
   if (hasActivePolicy(civ, 'medinaQuarter') && specialtyDistricts >= 3) housing += 2;
   if (hasActivePolicy(civ, 'militaryResearch')) {
@@ -2684,12 +2694,9 @@ export function cityStats(state: GameState, city: City): CityStats {
     if (cls === 'scientist') v *= 1 + (mods.greatScientistPct ?? 0) / 100;
     if (cls === 'prophet') v *= 1 + (mods.greatProphetPct ?? 0) / 100;
     if (civ?.civ === 'kongo' && ['artist', 'musician', 'merchant'].includes(cls)) v *= 1.5;
-    // Mana converts every Great Writer point into Faith instead of silently
-    // discarding it. Keep the converted amount outside Faith-yield modifiers.
-    if (civ?.civ === 'maori' && cls === 'writer') {
-      y.faith += v;
-      v = 0;
-    }
+    // Mana prevents Māori from earning Great Writers; those points do not
+    // convert into another yield.
+    if (civ?.civ === 'maori' && cls === 'writer') v = 0;
     greatPeople[cls] = v;
   }
   tourism += state.tiles.filter((tile) => tile.cityId === city.id && tile.owner === city.owner &&

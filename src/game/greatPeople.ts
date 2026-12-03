@@ -150,7 +150,9 @@ export function grantArabiaLastProphetIfEligible(state: GameState): void {
   const prophetEntries = state.civs.flatMap((civ) => civ.greatPeopleRecruited.filter((entry) => entry.startsWith('prophet:')));
   if (prophetEntries.length !== capacity - 1) return;
   const arabia = state.civs.find((civ) => civ.civ === 'arabia');
-  if (!arabia || !arabia.alive || arabia.religion !== null ||
+  // The Last Prophet remains reserved even if Arabia has been eliminated;
+  // keep the pending grant until Arabia is liberated and can receive it.
+  if (!arabia || arabia.religion !== null ||
       arabia.greatPeopleRecruited.some((entry) => entry.startsWith('prophet:'))) return;
   const prophet = currentGreatPersonOffer(state, 'prophet');
   if (!prophet) return;

@@ -1,4 +1,4 @@
-import type { City, Civ, GameState, Tile, TradeTableOffer, Unit, UnitDef } from './types';
+import type { City, Civ, DistrictType, GameState, Tile, TradeTableOffer, Unit, UnitDef } from './types';
 import { eraIndex, tileKey } from './types';
 import { UNIT_BY_ID, UNITS } from './data/units';
 import { BUILDING_BY_ID } from './data/buildings';
@@ -240,12 +240,20 @@ function settlerCommitmentCount(state: GameState, civ: Civ): number {
 function queuePreferredDistrict(state: GameState, civ: Civ, city: City, harborAllowed: boolean): boolean {
   if (districtCountForCity(state, city) >= maxDistricts(state, city)) return false;
   const avail = availableDistrictsForCity(state, city);
+  const babylonDistrictKinds = civ.civ === 'babylon'
+    ? new Set(state.tiles.filter((tile) => tile.owner === civ.id && tile.district?.complete)
+      .map((tile) => DISTRICT_BY_ID[tile.district!.type]?.replaces ?? tile.district!.type))
+    : undefined;
   const priority: Record<string, number> = {
     campus: 100, commercialHub: 92, harbor: 86, royalDockyard: 86, holySite: civ.religion ? 72 : 155, lavra: civ.religion ? 72 : 155, theaterSquare: 62,
     industrialZone: 58, hansa: 58, encampment: 48, thanh: 48, aqueduct: 52, entertainmentComplex: 36, streetCarnival: 36,
     neighborhood: 30, mbanza: 30, spaceport: 200,
   };
-  const sorted = avail.slice().sort((a, b) => (priority[b] ?? 0) - (priority[a] ?? 0));
+  const sorted = avail.slice().sort((a, b) => {
+    const babylonPriority = (type: DistrictType) => babylonDistrictKinds &&
+      !babylonDistrictKinds.has(DISTRICT_BY_ID[type]?.replaces ?? type) ? 200 : 0;
+    return (babylonPriority(b) + (priority[b] ?? 0)) - (babylonPriority(a) + (priority[a] ?? 0));
+  });
   for (const type of sorted) {
     if (type === 'aqueduct' || type === 'neighborhood' || type === 'mbanza') continue;
     if (type === 'harbor' && !harborAllowed) continue;

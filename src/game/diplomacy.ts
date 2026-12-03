@@ -2,7 +2,7 @@ import { baseGovernmentLegacyPct, hasActivePolicy, hasActiveGovernment, hasGover
 import type { AllianceType, Civ, Diplomacy, GameState } from './types';
 import { activeAllianceAgreements, allianceAgreement, allianceAgreements, clearAllianceAgreements, hasActiveAlliance, setAllianceAgreement } from './alliances';
 import { eraIndex } from './types';
-import { computeVisibility, getCiv, hasCivic, shareAllianceVisibility } from './map';
+import { computeVisibility, getCiv, getTile, hasCivic, shareAllianceVisibility } from './map';
 import { hexDistance } from './hex';
 import { addEraScore } from './research';
 import { CIV_BY_ID } from './data/civs';
@@ -854,6 +854,16 @@ export function declareWar(state: GameState, attackerId: number, defenderId: num
   da.warStartedWithAlliance = db.warStartedWithAlliance = warStartedWithAlliance;
   da.warDeclaredBy = attackerId;
   db.warDeclaredBy = attackerId;
+  // Big Stick Policy remembers wars started against City-States generally,
+  // or against a major civilization whose capital was on that continent.
+  // Keep this history on the aggressor so making peace does not erase it.
+  if (defender.isCityState) {
+    attacker.flags['bigStickDeclaredWarAgainstCityState'] = 1;
+  } else {
+    const defenderCapital = state.cities.find((city) => city.owner === defenderId && city.isCapital);
+    const defenderContinent = defenderCapital ? getTile(state, defenderCapital.q, defenderCapital.r)?.continent : undefined;
+    if (defenderContinent !== undefined) attacker.flags[`bigStickDeclaredWarOnContinent:${defenderContinent}`] = 1;
+  }
   if (defender.civ === 'vietnam') {
     defender.flags[`vietnamAgendaDeclaredBy:${attackerId}`] = 1;
   }

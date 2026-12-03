@@ -438,10 +438,14 @@ export interface UnitDef {
   /** City Population consumed when this unit is completed. */
   populationCost?: number;
   tech?: string;
+  /** Technology override for rulesets with different unit unlock trees. */
+  techByRuleset?: Partial<Record<RulesetId, string>>;
   /** Technology or Civic that makes this unit unavailable for new production. */
   obsoleteTech?: string;
   obsoleteCivic?: string;
   civic?: string;
+  /** Civic override for rulesets with different unit unlock trees. */
+  civicByRuleset?: Partial<Record<RulesetId, string>>;
   resource?: string;
   resourceCost?: number;
   /** Some unique units require this resource only in the named cumulative ruleset. */
@@ -500,8 +504,6 @@ export interface UnitDef {
   standaloneRulesets?: RulesetId[];
   /** Explicit upgrade destination for units outside the normal replacement chain. */
   upgradesTo?: string;
-  /** Explicit selectable upgrade destinations when a unit has multiple branches. */
-  upgradeTargets?: string[];
   charges?: number;
   desc?: string;
   abilities?: string[];
@@ -1113,6 +1115,8 @@ export interface CivDef {
   startBiasTier3Terrains?: Terrain[];
   /** Lower-priority Hills preferences from source Tier 3 start biases. */
   startBiasTier3HillTerrains?: Terrain[];
+  /** Whether the civilization has a source Tier 3 River start bias. */
+  startBiasTier3Rivers?: boolean;
   startBiasRivers?: boolean;
   startBiasMountains?: boolean;
   /** Specific resources with a lower-priority start preference. */

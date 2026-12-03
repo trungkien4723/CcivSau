@@ -23,8 +23,9 @@ function unitQuestIsObsolete(state: GameState, civ: Civ, unitId: string): boolea
   const unit = UNIT_BY_ID[unitId];
   if (!unit) return true;
   const ruleset = state.ruleset ?? 'gatheringStorm';
-  const nextId = unit.upgradeTargets?.[0] ?? unit.upgradesTo ??
-    unitUpgradeTargetId(unitReplacementForRuleset(unit, ruleset) ?? unit.id, rulesetIncludes(state, 'gatheringStorm'));
+  const baseId = unitReplacementForRuleset(unit, ruleset) ?? unit.id;
+  const nextId = unit.upgradesTo ?? unitUpgradeTargetId(unit.id, ruleset) ??
+    unitUpgradeTargetId(baseId, ruleset);
   const standardSuccessor = nextId ? UNIT_BY_ID[nextId] : undefined;
   const successor = (standardSuccessor && UNITS.find((candidate) =>
     candidate.uniqueTo === civ.civ && unitReplacementForRuleset(candidate, ruleset) === standardSuccessor.id)) || standardSuccessor;

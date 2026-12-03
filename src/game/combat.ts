@@ -532,9 +532,9 @@ function wingedHussarRetreatTile(state: GameState, attacker: Unit, defender: Uni
 }
 
 function siegeCanFireAfterMove(unit: Unit, def: NonNullable<typeof UNIT_BY_ID[string]>): boolean {
-  // Hwacha follows the same base Movement threshold as Siege units, but it
-  // cannot use Expert Crew because it is a Ranged unit, not Siege.
-  if (def.cannotMoveAndAttack && unit.movedThisTurn && unit.maxMoves <= def.movement) return false;
+  // Units explicitly marked as unable to move and attack (currently the
+  // Hwacha) keep that restriction even if another effect increases Movement.
+  if (def.cannotMoveAndAttack && unit.movedThisTurn) return false;
   if (def.canMoveAndAttack) return true;
   if (def.class !== 'siege' || !unit.movedThisTurn || unit.promotions.includes('expertCrew')) return true;
   return unit.maxMoves > def.movement;
@@ -1291,7 +1291,7 @@ function effectiveStrength(state: GameState, unit: Unit, attacking: boolean, isD
     const unitTile = getTile(state, unit.q, unit.r);
     if (unitTile && state.tiles.some((friendly) => friendly.owner === unit.owner && tileDistance(friendly, unitTile) <= 4)) strength += 5;
   }
-  if (civ?.civ === 'gaul' && ['melee', 'antiCavalry', 'ranged', 'scout'].includes(def.class)) {
+  if (civ?.civ === 'gaul' && ['melee', 'antiCavalry', 'ranged'].includes(def.class)) {
     const unitTile = getTile(state, unit.q, unit.r);
     if (unitTile) strength += tileNeighbors(state, unitTile).reduce((bonus, neighbor) =>
       bonus + state.units.filter((other) => {
@@ -1758,9 +1758,13 @@ function shareEnkiduCombatExperience(state: GameState, source: Unit, enemyOwner:
     // Levied units are controlled by their suzerain and count as that civ's
     // units for Adventures with Enkidu's shared combat experience.
     if (!ally || ally.isCityState || !ally.alive) return [];
-    const enkiduAlliance = owner.civ === 'sumeria'
-      ? activeAllianceAgreements(owner.diplomacy[ally.id]).length > 0
-      : ally.civ === 'sumeria' && activeAllianceAgreements(ally.diplomacy[owner.id]).length > 0;
+    const enkiduAlliance = gameHasExpansion(state, 'riseAndFall')
+      ? owner.civ === 'sumeria'
+        ? activeAllianceAgreements(owner.diplomacy[ally.id]).length > 0
+        : ally.civ === 'sumeria' && activeAllianceAgreements(ally.diplomacy[owner.id]).length > 0
+      : owner.civ === 'sumeria'
+        ? !!owner.diplomacy[ally.id]?.friendship
+        : ally.civ === 'sumeria' && !!ally.diplomacy[owner.id]?.friendship;
     if (!enkiduAlliance || !ally.diplomacy[enemyOwner]?.war) return [];
     const def = UNIT_BY_ID[unit.type];
     if (!def || !['melee', 'ranged', 'antiCavalry', 'cavalry', 'siege', 'scout', 'navalMelee',

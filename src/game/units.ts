@@ -633,7 +633,7 @@ export function clearBarbarianCamp(state: GameState, unit: Unit, tile: Tile): vo
   if (!civ) return;
   const campGold = civ.isCityState ? 50 : (DIFFICULTY_BY_ID[state.difficulty]?.barbarianCampGold ?? 50);
   const juliusCampGold = civ.leaderVariantId === 'juliusCaesar'
-    ? Math.round((hasTech(civ, 'steel') ? 700 : hasTech(civ, 'metalCasting') ? 500 : 300) * gameSpeedCostMultiplier(state.gameSpeed))
+    ? Math.round((hasTech(civ, 'steel') ? 500 : 100) * gameSpeedCostMultiplier(state.gameSpeed))
     : 0;
   civ.gold += campGold + juliusCampGold;
   let initiationFaith = 0;
@@ -971,7 +971,7 @@ export function improvementValidForTile(state: GameState, civ: Civ, tile: Tile, 
       !tileNeighbors(state, tile).some((neighbor) => !isWater(neighbor)) ||
       tileNeighbors(state, tile).some((neighbor) => neighbor.improvement === 'feitoria') ||
       !hasEligibleFeitoriaResource)) return false;
-  if (imp.id === 'nubianPyramid' && ((tile.terrain !== 'desert' && tile.feature !== 'floodplains') ||
+  if (imp.id === 'nubianPyramid' && (tile.terrain !== 'desert' ||
       (tile.feature !== undefined && tile.feature !== 'floodplains') || tile.resource !== undefined)) return false;
   // Golf Courses can use Woods or Rainforest only after Mercantilism; no
   // other feature (including Marsh) is a valid Golf Course location.
@@ -1044,7 +1044,6 @@ export function improvementValidForTile(state: GameState, civ: Civ, tile: Tile, 
   }
   if (imp.terrain && !imp.terrain.includes(tile.terrain) &&
       !(imp.id === 'farm' && civ.civ === 'canada' && tile.terrain === 'tundra') &&
-      !(imp.id === 'nubianPyramid' && tile.feature === 'floodplains') &&
       !(imp.id === 'seasideResort' && gsVolcanicSoil) && !(imp.id === 'terraceFarm' && gsVolcanicSoil) &&
       !(imp.id === 'moai' && gsVolcanicSoil)) return false;
   // Outback Stations may use Hills only in Desert; the terrain list alone
@@ -1148,7 +1147,10 @@ function enkiduPillageRecipients(state: GameState, source: Unit, enemyOwner: num
   if (!owner || owner.isCityState || !enemy || enemy.isCityState || !owner.diplomacy[enemyOwner]?.war) return [];
   return state.civs.flatMap((ally) => {
     if (ally.id === owner.id || !ally.alive || ally.isCityState || ally.civ !== 'sumeria' && owner.civ !== 'sumeria') return [];
-    if (!hasActiveAlliance(owner.diplomacy[ally.id]) || !ally.diplomacy[enemyOwner]?.war) return [];
+    const partnered = gameHasExpansion(state, 'riseAndFall')
+      ? hasActiveAlliance(owner.diplomacy[ally.id])
+      : !!owner.diplomacy[ally.id]?.friendship;
+    if (!partnered || !ally.diplomacy[enemyOwner]?.war) return [];
     const nearestDistance = state.units.reduce((nearest, unit) => {
       // Pillage rewards go to the closest allied unit, regardless of whether
       // it is a combat, civilian, or support unit. Combat XP has its own
@@ -1477,7 +1479,8 @@ export function pillageImprovement(state: GameState, unit: Unit, targetQ = unit.
   unit.movedThisTurn = true;
   const speed = gameSpeedCostMultiplier(state.gameSpeed);
   const rewards = { ...(improvement.pillageYield ?? {}) };
-  if (civ.civ === 'norway' && civ.leader === 'Harald Hardrada' && !civ.leaderVariantId) {
+  if (civ.civ === 'norway' && civ.leader === 'Harald Hardrada' && !civ.leaderVariantId &&
+      gameHasExpansion(state, 'gatheringStorm')) {
     // Gathering Storm: Science is 30% of Mine pillage Gold; Culture is 60%
     // of the normal Faith reward from the eligible improvements.
     if (tile.improvement === 'mine') rewards.science = (rewards.science ?? 0) + Math.round((rewards.gold ?? 0) * 0.3);
@@ -1758,7 +1761,9 @@ export function harvestFeature(state: GameState, unit: Unit): { ok: boolean; rea
 
 export function canPlantWoods(state: GameState, unit: Unit): boolean {
   const context = builderHarvestCity(state, unit);
-  if (!context || !hasCivic(context.civ, 'conservation')) return false;
+  if (!context || !(context.civ.civ === 'vietnam'
+    ? hasCivic(context.civ, 'medievalFaires')
+    : hasCivic(context.civ, 'conservation'))) return false;
   const { tile } = context;
   return !tile.feature && !tile.resource && !tile.improvement && !tile.district && !tile.wonder && !tile.naturalWonder &&
     tile.nationalParkId === undefined && ['grassland', 'plains', 'tundra'].includes(tile.terrain);
@@ -1770,7 +1775,11 @@ export function plantWoods(state: GameState, unit: Unit): { ok: boolean; reason?
     if ((unit.charges ?? 0) <= 0) return { ok: false, reason: 'No charges left.' };
     if (unit.moves <= 0) return { ok: false, reason: 'This Builder has no movement remaining.' };
     const civ = getCiv(state, unit.owner);
-    if (civ && !hasCivic(civ, 'conservation')) return { ok: false, reason: 'Requires Conservation.' };
+    if (civ && !(civ.civ === 'vietnam'
+      ? hasCivic(civ, 'medievalFaires')
+      : hasCivic(civ, 'conservation'))) {
+      return { ok: false, reason: civ.civ === 'vietnam' ? 'Requires Medieval Faires.' : 'Requires Conservation.' };
+    }
     return { ok: false, reason: 'Woods can only be planted on a featureless, resource-free Grassland, Plains or Tundra tile in your territory.' };
   }
   const { civ, tile } = builderHarvestCity(state, unit)!;
@@ -2294,23 +2303,20 @@ export interface UnitUpgradeInfo {
 }
 
 function unitUpgradeTargets(state: GameState, unit: Unit, current: UnitDef): UnitDef[] {
-  if (current.upgradeTargets?.length) {
-    return current.upgradeTargets.map((id) => UNIT_BY_ID[id]).filter((def): def is UnitDef => !!def);
-  }
   const baseId = unitReplacementForRuleset(current, state.ruleset ?? 'gatheringStorm') ?? current.id;
-  const targetId = current.upgradesTo ?? unitUpgradeTargetId(baseId, gameHasExpansion(state, 'gatheringStorm'));
+  const targetId = current.upgradesTo ?? unitUpgradeTargetId(current.id, state.ruleset ?? 'gatheringStorm') ??
+    unitUpgradeTargetId(baseId, state.ruleset ?? 'gatheringStorm');
   const baseTarget = targetId ? UNIT_BY_ID[targetId] : undefined;
   if (!baseTarget) return [];
   const civ = getCiv(state, unit.owner);
-  const replacements = UNITS.filter((candidate) => unitReplacementForRuleset(candidate, state.ruleset ?? 'gatheringStorm') === baseTarget.id &&
+  const civReplacement = UNITS.find((candidate) => candidate.uniqueTo === civ?.civ &&
+    unitReplacementForRuleset(candidate, state.ruleset ?? 'gatheringStorm') === baseTarget.id &&
+    rulesetIncludes(state, candidate.requiresRuleset) &&
     !candidate.unavailableToLeaderVariants?.includes(civ?.leaderVariantId ?? ''));
-  const civReplacement = replacements.find((candidate) => candidate.uniqueTo === civ?.civ);
-  // Civilopedia lists every unit that replaces this upgrade class (for
-  // example, a Legion can upgrade to Man-at-Arms, Samurai, Berserker or
-  // Khevsur). Keep the player's own replacement first, then expose the other
-  // documented upgrade choices instead of silently dropping foreign uniques.
-  const primary = civReplacement ?? baseTarget;
-  return [primary, ...replacements.filter((candidate) => candidate.id !== primary.id)];
+  // Civilopedia's “Upgrades To” links enumerate the global unit graph, including
+  // other civilizations' replacements. The game database has one direct
+  // UnitUpgrades target; only this player's replacement can substitute for it.
+  return [civReplacement ?? baseTarget];
 }
 
 function unitBaseProductionCost(state: GameState, unit: UnitDef): number {
@@ -2381,6 +2387,15 @@ export function upgradeUnit(state: GameState, unit: Unit, targetId?: string): { 
   if (info.target.resource) {
     spendUnitResource(state, civ, info.target, getTile(state, unit.q, unit.r)?.cityId,
       unit.formationSize ?? 1, info.resourceCost);
+  }
+  // Type-bound unique-unit effects stop applying when the unit changes type.
+  // XP bonuses are copied onto the unit at training time, so remove the source
+  // type's intrinsic bonus while preserving any independent training bonuses.
+  const sourceTypeXpBonus = UNIT_BY_ID[unit.type]?.combatXpBonusPct ?? 0;
+  if (sourceTypeXpBonus > 0 && unit.combatXpBonusPct !== undefined) {
+    const remainingXpBonus = unit.combatXpBonusPct - sourceTypeXpBonus;
+    if (remainingXpBonus > 0) unit.combatXpBonusPct = remainingXpBonus;
+    else delete unit.combatXpBonusPct;
   }
   unit.type = info.target.id;
   unit.moves = 0;

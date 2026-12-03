@@ -508,7 +508,8 @@ export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: 
   if (civ.civ === 'rome') {
     const pathKeys = new Set((routePath ?? [{ q: fromCity.q, r: fromCity.r }, { q: toCity.q, r: toCity.r }])
       .map(({ q, r }) => `${q},${r}`));
-    y.gold += state.cities.filter((city) => city.tradingPostOwners?.includes(civ.id) && pathKeys.has(`${city.q},${city.r}`)).length;
+    y.gold += state.cities.filter((city) => city.owner === civ.id && city.tradingPostOwners?.includes(civ.id) &&
+      pathKeys.has(`${city.q},${city.r}`)).length;
   }
   if (state.civs.some((cityState) => cityState.isCityState && (cityState.civ === 'bandarBrunei' || cityState.civ === 'jakarta')
     && hasSuzerainBonus(state, civ.id, cityState.id))) {

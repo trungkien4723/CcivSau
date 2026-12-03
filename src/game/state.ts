@@ -254,6 +254,7 @@ export function createGame(options: NewGameOptions = {}): GameState {
   const majorStartBiasTier3Terrains = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasTier3Terrains ?? []);
   const majorStartBiasTier3HillTerrains = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasTier3HillTerrains ?? []);
   const majorStartBiasRivers = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasRivers ?? false);
+  const majorStartBiasTier3Rivers = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasTier3Rivers ?? false);
   const majorStartBiasMountains = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasMountains ?? false);
   const majorStartBiasResources = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasResources ?? []);
   const majorStartBiasFeatures = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasFeatures ?? []);
@@ -277,6 +278,7 @@ export function createGame(options: NewGameOptions = {}): GameState {
     startBiasTier3Terrains: majorStartBiasTier3Terrains,
     startBiasTier3HillTerrains: majorStartBiasTier3HillTerrains,
     startBiasRivers: majorStartBiasRivers,
+    startBiasTier3Rivers: majorStartBiasTier3Rivers,
     startBiasMountains: majorStartBiasMountains,
     startBiasResources: majorStartBiasResources,
     startBiasFeatures: majorStartBiasFeatures,

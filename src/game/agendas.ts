@@ -2,7 +2,7 @@ import type { Civ, GameState, Tile, Unit } from './types';
 import { GREAT_PERSON_CLASSES } from './types';
 import { UNIT_BY_ID } from './data/units';
 import { DISTRICT_BY_ID } from './data/districts';
-import { cityBuildings, civYields } from './yields';
+import { cityBuildings, cityStats, civYields } from './yields';
 import { getSuzerain } from './mods';
 import { getTile, tileNeighbors } from './map';
 import { hexDistance } from './hex';
@@ -224,12 +224,17 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
       const capital = ours.find((city) => city.isCapital);
       const homeContinent = capital ? getTile(state, capital.q, capital.r)?.continent : undefined;
       const hasHomeCity = homeContinent !== undefined && theirs.some((city) => getTile(state, city.q, city.r)?.continent === homeContinent);
-      const startedBadWar = state.civs.some((other) => {
+      const declaredBadWarInHistory = (target.flags['bigStickDeclaredWarAgainstCityState'] ?? 0) > 0 ||
+        (homeContinent !== undefined && (target.flags[`bigStickDeclaredWarOnContinent:${homeContinent}`] ?? 0) > 0);
+      const currentlyAtBadWar = state.civs.some((other) => {
+        if (other.id === target.id) return false;
+        if (other.isCityState && target.diplomacy[other.id]?.warDeclaredBy === target.id) return true;
         const otherCapital = state.cities.find((city) => city.owner === other.id && city.isCapital);
         const sameContinent = homeContinent !== undefined && !!otherCapital &&
           getTile(state, otherCapital.q, otherCapital.r)?.continent === homeContinent;
         return sameContinent && target.diplomacy[other.id]?.warDeclaredBy === target.id;
       });
+      const startedBadWar = declaredBadWarInHistory || currentlyAtBadWar;
       return result(hasHomeCity && !startedBadWar, startedBadWar);
     }
     case 'england': {
@@ -268,9 +273,17 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
       };
       return result(espionageScore(target) > espionageScore(actor), espionageScore(target) < espionageScore(actor));
     }
-    case 'germany': return actor.leaderVariantId === 'ludwigII'
-      ? result(theirDistricts.average < ourDistricts.average, theirDistricts.average > ourDistricts.average)
-      : result(suzerainCount(state, target) === 0, suzerainCount(state, target) > 0);
+    case 'germany': {
+      if (actor.leaderVariantId === 'ludwigII') {
+        return result(theirDistricts.average < ourDistricts.average, theirDistricts.average > ourDistricts.average);
+      }
+      const associatedWithCityStates = Object.entries(target.envoysSent).some(([cityStateId, count]) =>
+        count > 0 && state.civs.some((cityState) => cityState.id === Number(cityStateId) && cityState.isCityState && cityState.alive));
+      const isSuzerain = suzerainCount(state, target) > 0;
+      const conqueredCityState = (target.flags['cityStatesConquered'] ?? 0) > 0;
+      return result(!associatedWithCityStates && !isSuzerain && !conqueredCityState,
+        isSuzerain || conqueredCityState);
+    }
     case 'hungary': {
       const levied = (civ: Civ) => unitCount(state, civ, (unit) => unit.leviedFrom !== undefined);
       return result(levied(target) > 0, levied(target) === 0 && levied(actor) > 0);
@@ -340,8 +353,9 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
         state.cities.some((city) => city.owner === followerCiv.id && city.religion === actor.religion) &&
         !!target.diplomacy[followerCiv.id]?.war);
       const targetReligion = cityMajorityReligion(state, target);
+      const followsOurReligion = actor.religion !== null && targetReligion === actor.religion;
       const followsDifferentReligion = actor.religion !== null && targetReligion !== null && targetReligion !== actor.religion;
-      return result(hasOurWorshipBuilding, followsDifferentReligion || attacksOurFollowers);
+      return result(hasOurWorshipBuilding || followsOurReligion, followsDifferentReligion || attacksOurFollowers);
     }
     case 'norway': {
       if (actor.leaderVariantId === 'haraldVarangian') {
@@ -536,7 +550,20 @@ export function agendaOpinion(state: GameState, actor: Civ, target: Civ, yieldCa
         return result(target.age === 'golden', target.age === 'dark');
       }
       const avgLoyalty = theirs.length ? theirs.reduce((sum, city) => sum + (city.loyalty ?? 100), 0) / theirs.length : 100;
-      return result(avgLoyalty >= 80, avgLoyalty < 55);
+      const averageAmenitySurplus = (cities: typeof ours) => cities.length
+        ? cities.reduce((sum, city) => {
+          const stats = cityStats(state, city);
+          return sum + stats.amenities - stats.amenitiesNeeded;
+        }, 0) / cities.length
+        : 0;
+      const capturedCities = (civ: Civ) => ownedCities(state, civ)
+        .filter((city) => city.originalOwner !== civ.id).length;
+      const targetCapturedCities = capturedCities(target);
+      const actorCapturedCities = capturedCities(actor);
+      return result(avgLoyalty >= 80 && averageAmenitySurplus(theirs) >= 0 &&
+        targetCapturedCities >= actorCapturedCities,
+      avgLoyalty < 55 || averageAmenitySurplus(theirs) < -1 ||
+        actorCapturedCities > 0 && targetCapturedCities < actorCapturedCities * 0.6);
     }
     case 'phoenicia': return result(
       theirs.length > 0 && theirCoasts < theirs.length * 0.4,

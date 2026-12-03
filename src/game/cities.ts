@@ -23,7 +23,7 @@ import { formationProductionBlocker } from './formations';
 import { IMPROVEMENT_BY_ID, RESOURCE_BY_ID } from './data/terrain';
 import { DIFFICULTY_BY_ID } from './data/cityStates';
 import { GOVERNMENT_BY_ID } from './data/governments';
-import { contentPackIncludes, gameHasExpansion, rulesetIncludes, rulesetLabel } from './ruleset';
+import { contentPackIncludes, gameHasExpansion, rulesetIncludes, rulesetLabel, unitRequiredCivic, unitRequiredTech } from './ruleset';
 import { createSpy, spyCapacity } from './espionage';
 import { civMods, cityStateProductionBonus, hasSuzerainBonus } from './mods';
 import { netLuxuryCopies } from './luxuryDeals';
@@ -34,6 +34,7 @@ import { checkFullyDevelopedEncampmentMoment, checkLargestCivilizationMoment } f
 import { allianceAgreement, clearAllianceAgreements } from './alliances';
 import { adjustGrievances, ensureDiplomacy, restoreLiberatedCityState, syncSuzerainWars } from './diplomacy';
 import { hasGovernorPromotion } from './governors';
+import { tileAppeal } from './appeal';
 import { grantChinaWonderBoosts, grantEraCivicBoost, grantEraTechBoosts, grantRandomFreeCivics, grantRandomFreeTechs, grantVillageBoost, scanBoosts, triggerBoost, triggerForeignContinentAerodromeBoost } from './boosts';
 import {
   cityAt, getCiv, getCity, getTile, hasCivic, hasTech, isImpassable, isTileInEnemyZoneOfControl, isWater,
@@ -1146,8 +1147,7 @@ export function productionBlockerReason(state: GameState, city: City, item: Prod
         : 'This district has already been built in this city.';
     }
     if (item.id === 'governmentPlaza' && (state.tiles.some((tile) => tile.owner === city.owner && tile.district?.type === item.id) || state.cities.some((other) => other.owner === city.owner && other.production.some((order) => order.kind === 'district' && order.id === item.id)))) return 'Only one Government Plaza can be built in your civilization.';
-    if (['entertainmentComplex', 'streetCarnival'].includes(item.id) && (districtExistsIncludingPillaged(state, city, 'waterPark') || city.production.some((order) => order.kind === 'district' && ['waterPark', 'copacabana'].includes(order.id)))) return 'A city cannot have both an Entertainment Complex and a Water Park.';
-    if (['waterPark', 'copacabana'].includes(item.id) && (districtExistsIncludingPillaged(state, city, 'entertainmentComplex') || city.production.some((order) => order.kind === 'district' && ['entertainmentComplex', 'streetCarnival'].includes(order.id)))) return 'A city cannot have both a Water Park and an Entertainment Complex.';
+    if (districtTypesAreMutuallyExclusive(state, city, item.id as DistrictType)) return 'A city cannot have both an Entertainment Complex and a Water Park.';
     if (item.id === 'diplomaticQuarter' && state.cities.some((other) => other.owner === city.owner && other.id !== city.id &&
       (districtExistsIncludingPillaged(state, other, 'diplomaticQuarter') || other.production.some((order) => order.kind === 'district' && order.id === item.id)))) {
       return 'Only one Diplomatic Quarter can be built in your civilization.';
@@ -1326,6 +1326,25 @@ function districtExistsIncludingPillaged(state: GameState, city: City, type: Dis
   return hasDistrict(state, city, type) || pillagedDistrictMatches(state, city, type);
 }
 
+function baseDistrictType(type: DistrictType): DistrictType {
+  return (DISTRICT_BY_ID[type]?.replaces as DistrictType | undefined) ?? type;
+}
+
+function cityHasQueuedDistrictBase(city: City, type: DistrictType): boolean {
+  return city.production.some((order) => order.kind === 'district' && baseDistrictType(order.id as DistrictType) === type);
+}
+
+function districtTypesAreMutuallyExclusive(state: GameState, city: City, type: DistrictType): boolean {
+  const baseType = baseDistrictType(type);
+  if (baseType === 'entertainmentComplex') {
+    return districtExistsIncludingPillaged(state, city, 'waterPark') || cityHasQueuedDistrictBase(city, 'waterPark');
+  }
+  if (baseType === 'waterPark') {
+    return districtExistsIncludingPillaged(state, city, 'entertainmentComplex') || cityHasQueuedDistrictBase(city, 'entertainmentComplex');
+  }
+  return false;
+}
+
 export function districtCountForCity(state: GameState, city: City): number {
   return state.tiles.filter((t) => t.cityId === city.id && t.district?.complete &&
     isSpecialDistrict(t.district.type)).length;
@@ -1407,18 +1426,21 @@ function unitRequirementsMet(state: GameState, civ: Civ, def: UnitDef, allowExpl
   if (def.uniqueTo && def.uniqueTo !== civ.civ && !allowExplicitForeignUnique) return false;
   if (def.unavailableToLeaderVariants?.includes(civ.leaderVariantId ?? '')) return false;
   if (def.id === 'nihang' && !hasCityStateSuzerain(state, civ.id, 'lahore')) return false;
-  if (def.tech && !hasTech(civ, def.tech)) return false;
-  if (def.civic && !hasCivic(civ, def.civic)) return false;
+  const requiredTech = unitRequiredTech(state, def);
+  const requiredCivic = unitRequiredCivic(state, def);
+  if (requiredTech && !hasTech(civ, requiredTech)) return false;
+  if (requiredCivic && !hasCivic(civ, requiredCivic)) return false;
   return true;
 }
 
 function directUnitUpgrade(state: GameState, civ: Civ, def: UnitDef): UnitDef | undefined {
-  const baseTargetId = def.upgradeTargets?.[0] ?? def.upgradesTo ??
-    unitUpgradeTargetId(unitReplacementForRuleset(def, state.ruleset ?? 'gatheringStorm') ?? def.id,
-      gameHasExpansion(state, 'gatheringStorm'));
+  const baseId = unitReplacementForRuleset(def, state.ruleset ?? 'gatheringStorm') ?? def.id;
+  const baseTargetId = def.upgradesTo ?? unitUpgradeTargetId(def.id, state.ruleset ?? 'gatheringStorm') ??
+    unitUpgradeTargetId(baseId, state.ruleset ?? 'gatheringStorm');
   if (!baseTargetId) return undefined;
   return UNITS.find((candidate) => candidate.uniqueTo === civ.civ &&
     unitReplacementForRuleset(candidate, state.ruleset ?? 'gatheringStorm') === baseTargetId &&
+    rulesetIncludes(state, candidate.requiresRuleset) &&
     !candidate.unavailableToLeaderVariants?.includes(civ.leaderVariantId ?? '')) ?? UNIT_BY_ID[baseTargetId];
 }
 
@@ -1625,8 +1647,7 @@ export function availableDistrictsForCity(state: GameState, city: City): Distric
     if (DISTRICTS.some((candidate) => candidate.uniqueTo === civ.civ && candidate.replaces === type)) return false;
     if (type !== 'neighborhood' && type !== 'mbanza' && type !== 'canal' && districtExistsIncludingPillaged(state, city, type)) return false;
     if (type === 'governmentPlaza' && (state.tiles.some((tile) => tile.owner === city.owner && tile.district?.type === type) || state.cities.some((other) => other.owner === city.owner && other.production.some((order) => order.kind === 'district' && order.id === type)))) return false;
-    if (['entertainmentComplex', 'streetCarnival'].includes(type) && districtExistsIncludingPillaged(state, city, 'waterPark')) return false;
-    if (['waterPark', 'copacabana'].includes(type) && districtExistsIncludingPillaged(state, city, 'entertainmentComplex')) return false;
+    if (districtTypesAreMutuallyExclusive(state, city, type)) return false;
     if (type === 'diplomaticQuarter' && state.cities.some((other) => other.owner === city.owner &&
       (districtExistsIncludingPillaged(state, other, type) || other.production.some((item) => item.kind === 'district' && item.id === type)))) return false;
     if (d.tech && !hasTech(civ, d.tech)) return false;
@@ -1686,8 +1707,7 @@ export function districtPlacementValid(state: GameState, city: City, tile: Tile,
         : tile.feature === 'marsh' ? 'irrigation' : undefined;
     if (featureRemovalTech && !hasTech(owner, featureRemovalTech)) return false;
   }
-  if (['entertainmentComplex', 'streetCarnival'].includes(type) && hasDistrict(state, city, 'waterPark')) return false;
-  if (['waterPark', 'copacabana'].includes(type) && hasDistrict(state, city, 'entertainmentComplex')) return false;
+  if (districtTypesAreMutuallyExclusive(state, city, type)) return false;
   if (def.uniqueTo && def.uniqueTo !== owner?.civ) return false;
   if (DISTRICTS.some((candidate) => candidate.uniqueTo === owner?.civ && candidate.replaces === type)) return false;
   if (owner.civ === 'vietnam' && isSpecialDistrict(type) && !['harbor', 'royalDockyard', 'waterPark', 'copacabana'].includes(type) &&
@@ -1769,6 +1789,10 @@ export function findDistrictTile(state: GameState, city: City, type: DistrictTyp
     if (center) score -= tileDistance(center, t) * 0.2;
     const y = tileYields(state, t, getCiv(state, city.owner));
     score += y.food * 0.2 + y.production * 0.2;
+    const civ = getCiv(state, city.owner);
+    if (civ?.civ === 'america' && civ.leaderVariantId === 'teddyBullMoose') {
+      score += Math.max(0, tileAppeal(state, t)) * 0.5;
+    }
     if (score > bestScore) {
       bestScore = score;
       best = t;
@@ -2034,10 +2058,13 @@ function districtOrWonderResourceAllowed(owner: Civ, tile: Tile): boolean {
 export function findWonderTile(state: GameState, city: City, wonder: WonderDef): Tile | null {
   let best: Tile | null = null;
   let bestScore = -Infinity;
+  const civ = getCiv(state, city.owner);
   for (const t of state.tiles) {
     if (!wonderPlacementValid(state, city, t, wonder)) continue;
     const y = tileYields(state, t, getCiv(state, city.owner));
-    const score = y.food + y.production + y.gold * 0.5 + y.science + y.culture + y.faith;
+    const appealPreference = civ?.civ === 'america' && civ.leaderVariantId === 'teddyBullMoose'
+      ? Math.max(0, tileAppeal(state, t)) * 0.5 : 0;
+    const score = y.food + y.production + y.gold * 0.5 + y.science + y.culture + y.faith + appealPreference;
     if (score > bestScore) {
       bestScore = score;
       best = t;
@@ -3537,7 +3564,7 @@ export function captureCity(state: GameState, city: City, newOwner: number, tran
   if (transfer === 'military' && oldOwner !== newOwner && newCiv.leaderVariantId === 'juliusCaesar' &&
       !newCiv.flags[`juliusConqueredCity:${city.id}`]) {
     newCiv.flags[`juliusConqueredCity:${city.id}`] = 1;
-    const standardSpeedGold = hasTech(newCiv, 'steel') ? 700 : hasTech(newCiv, 'metalCasting') ? 500 : 300;
+    const standardSpeedGold = hasTech(newCiv, 'steel') ? 500 : 200;
     juliusCaptureGold = Math.round(standardSpeedGold * gameSpeedCostMultiplier(state.gameSpeed));
     newCiv.gold += juliusCaptureGold;
   }
@@ -3761,6 +3788,9 @@ export function captureCity(state: GameState, city: City, newOwner: number, tran
   }
   // City-state conquest.
   if (oldCiv?.isCityState) {
+    if (transfer === 'military') {
+      newCiv.flags['cityStatesConquered'] = (newCiv.flags['cityStatesConquered'] ?? 0) + 1;
+    }
     oldCiv.alive = false;
     for (const c of state.civs) {
       delete c.envoysSent[oldCiv.id];
@@ -3945,6 +3975,13 @@ export function bestSettleSpot(state: GameState, civ: Civ, fromQ: number, fromR:
     if (t.river) score += 8;
     if (t.freshWater) score += 6;
     if (t.hills) score += 3;
+    // Menelik's Council of Ministers scales Science and Culture from the
+    // Faith output of cities founded on Hills. Prefer those sites, while also
+    // valuing nearby Hills for the Rock-Hewn Church and the Ethiopian agenda.
+    if (civ.civ === 'ethiopia') {
+      if (t.hills) score += 10;
+      score += tileNeighbors(state, t).filter((neighbor) => neighbor.hills).length * 2;
+    }
     // Dido's Sicilian Wars agenda directs Phoenician settlement toward the
     // coast; use a first-pass preference when the AI ranks legal city sites.
     if (civ.civ === 'phoenicia' && tileNeighbors(state, t).some((neighbor) =>
@@ -3961,6 +3998,11 @@ export function bestSettleSpot(state: GameState, civ: Civ, fromQ: number, fromR:
     }
     // Prefer spots closer to the settler but not too close to other cities.
     score -= tileDistance(from, t) * 1.5;
+    if (civ.civ === 'america' && civ.leaderVariantId === 'teddyBullMoose') {
+      const localAppeal = state.tiles.filter((neighbor) => tileDistance(t, neighbor) <= 2)
+        .reduce((sum, neighbor) => sum + Math.max(0, tileAppeal(state, neighbor)), 0);
+      score += localAppeal * 0.35;
+    }
     const nearestCity = Math.min(...state.cities.filter((c) => c.owner === civ.id).map((c) => {
       const ct = getTile(state, c.q, c.r);
       return ct ? tileDistance(ct, t) : 99;

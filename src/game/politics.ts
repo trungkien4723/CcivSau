@@ -91,7 +91,10 @@ export function policySlots(state: GameState, civ: Civ): PolicySlot[] {
   for (let i = 0; i < (mods.extraEconomic ?? 0); i++) slots.push('economic');
   for (let i = 0; i < (mods.extraDiplomatic ?? 0); i++) slots.push('diplomatic');
   for (let i = 0; i < (mods.extraWildcard ?? 0); i++) slots.push('wildcard');
-  if (civ.civ === 'america') {
+  // Founding Fathers changed with the expansions: Base Game doubles the rate
+  // of Government Legacy accumulation; Rise & Fall adds Diplomatic-to-Wildcard
+  // slot conversion (retained in Gathering Storm).
+  if (civ.civ === 'america' && gameHasExpansion(state, 'riseAndFall')) {
     for (let i = slots.length - 1; i >= 0; i--) {
       if (slots[i] === 'diplomatic') slots[i] = 'wildcard';
     }

@@ -62,7 +62,7 @@ export function spawnUnit(
   ] : [];
   const trainingBuildings = [...new Set(cityBuildingIds)].map((id) => BUILDING_BY_ID[id]).filter(Boolean);
   const orduMovementBonus = trainingBuildings.some((building) => building.id === 'ordu') &&
-    (def.cavalryRole === 'light' || def.cavalryRole === 'heavy' || def.id === 'keshig') ? 1 : 0;
+    (def.cavalryRole === 'light' || def.cavalryRole === 'heavy') ? 1 : 0;
   const districtMovementBonus = trainingCity && def.domain === 'sea' ? state.tiles
     .filter((tile) => tile.cityId === trainingCity.id && tile.district?.complete && !tile.district.pillaged)
     .reduce((sum, tile) => sum + (DISTRICT_BY_ID[tile.district!.type]?.unitMovementBonus?.[def.class] ?? 0), 0) : 0;
