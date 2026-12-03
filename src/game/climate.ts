@@ -134,6 +134,7 @@ function processCoastalFlooding(state: GameState, points: number): void {
       tile.wonder = undefined;
       tile.road = false;
       tile.roadTier = undefined;
+      tile.roadTierBase = undefined;
       tile.roadOwner = undefined;
       tile.roadPillaged = false;
       continue;

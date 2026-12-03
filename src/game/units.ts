@@ -1,6 +1,6 @@
 import { hasActivePolicy } from './government';
 import type { Civ, City, GameState, ImprovementDef, RoadTier, Tile, Unit, UnitDef } from './types';
-import { advanceRoadTier, emptyYields, eraIndex, roadTierForEra, roadTierIndex } from './types';
+import { advanceRoadTier, emptyYields, eraIndex, roadTierForEra, roadTierIndex, setRoadBaseTier } from './types';
 import { hexDistance } from './hex';
 import { UNIT_BY_ID, unitUpgradeTargetId, UNITS, PROMOTIONS, PROMOTION_BY_ID } from './data/units';
 import { TECH_BY_ID } from './data/techs';
@@ -1213,11 +1213,11 @@ export function buildMilitaryRoute(state: GameState, unit: Unit, railroad: boole
       recordRailroadCO2(civ);
     }
     tile.roadTier = 'railroad';
+    delete tile.roadTierBase;
   } else {
-    let tier = roadTierForEra(civ.era);
+    const tier = roadTierForEra(civ.era);
     const territoryCiv = tile.owner === undefined ? undefined : getCiv(state, tile.owner);
-    if (territoryCiv?.civ === 'persia') tier = advanceRoadTier(tier);
-    tile.roadTier = tier;
+    setRoadBaseTier(tile, tier, territoryCiv?.civ === 'persia');
     unit.charges = Math.max(0, (unit.charges ?? 0) - 1);
   }
   tile.road = true;

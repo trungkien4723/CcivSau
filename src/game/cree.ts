@@ -2,6 +2,7 @@ import type { Civ, GameState } from './types';
 import { spawnUnit } from './spawn';
 import { hexDistance } from './hex';
 import { getTile } from './map';
+import { updateRoadTerritoryTier } from './types';
 
 /** Nîhithaw claims neutral plots a Trader enters within three tiles of a Cree city. */
 export function claimCreeTraderTile(state: GameState, civ: Civ, unitType: string, q: number, r: number): boolean {
@@ -14,6 +15,7 @@ export function claimCreeTraderTile(state: GameState, civ: Civ, unitType: string
     .sort((a, b) => hexDistance(a.q, a.r, q, r) - hexDistance(b.q, b.r, q, r) || a.id - b.id)[0];
   if (!nearestCity) return false;
   tile.owner = civ.id;
+  updateRoadTerritoryTier(tile, false);
   tile.cityId = nearestCity.id;
   return true;
 }

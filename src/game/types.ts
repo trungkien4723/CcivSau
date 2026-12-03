@@ -53,6 +53,47 @@ export function advanceRoadTier(tier: Exclude<RoadTier, 'railroad'>): Exclude<Ro
   }
 }
 
+export function retreatRoadTier(tier: Exclude<RoadTier, 'railroad'>): Exclude<RoadTier, 'railroad'> {
+  switch (tier) {
+    case 'modern': return 'industrial';
+    case 'industrial': return 'classical';
+    case 'classical': return 'ancient';
+    default: return 'ancient';
+  }
+}
+
+/** Set an intrinsic road tier and derive the displayed/effective Persian tier. */
+export function setRoadBaseTier(tile: Tile, tier: RoadTier, inPersianTerritory: boolean): void {
+  if (tier === 'railroad') {
+    tile.roadTier = 'railroad';
+    delete tile.roadTierBase;
+    return;
+  }
+  if (tile.roadTier === 'railroad') return;
+  const currentBase = tile.roadTierBase ?? tile.roadTier;
+  const base = currentBase && roadTierIndex(currentBase) > roadTierIndex(tier) ? currentBase : tier;
+  if (!inPersianTerritory) {
+    tile.roadTier = base;
+    delete tile.roadTierBase;
+    return;
+  }
+  const effective = advanceRoadTier(base);
+  tile.roadTier = effective;
+  if (effective !== base) tile.roadTierBase = base;
+  else delete tile.roadTierBase;
+}
+
+/** Recalculate a road when its tile enters or leaves Persian territory. */
+export function updateRoadTerritoryTier(tile: Tile, inPersianTerritory: boolean): void {
+  if (!tile.road || !tile.roadTier || tile.roadTier === 'railroad') return;
+  if (inPersianTerritory) {
+    setRoadBaseTier(tile, tile.roadTierBase ?? tile.roadTier, true);
+  } else if (tile.roadTierBase) {
+    tile.roadTier = tile.roadTierBase;
+    delete tile.roadTierBase;
+  }
+}
+
 export function roadTierMovementCost(tier: RoadTier): number {
   switch (tier) {
     case 'industrial': return 0.75;
@@ -1233,6 +1274,8 @@ export interface Tile {
   canalExitDir?: number;
   road?: boolean;
   roadTier?: RoadTier;
+  /** Intrinsic tier when roadTier includes Persia's territorial bonus. */
+  roadTierBase?: Exclude<RoadTier, 'railroad'>;
   /** Civilization that most recently constructed or upgraded this route. */
   roadOwner?: number;
   /** A pillaged route remains drawn but does not grant road movement until repaired. */

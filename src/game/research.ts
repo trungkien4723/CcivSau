@@ -1,5 +1,5 @@
 import type { Age, Civ, Era, GameState } from './types';
-import { advanceRoadTier, ERAS, eraIndex, roadTierForEra, roadTierIndex } from './types';
+import { ERAS, eraIndex, roadTierForEra, roadTierIndex, setRoadBaseTier } from './types';
 import { TECHS, TECH_BY_ID } from './data/techs';
 import { DISTRICT_BY_ID } from './data/districts';
 import { CIVICS, CIVIC_BY_ID } from './data/civics';
@@ -277,9 +277,11 @@ function updateEra(state: GameState, civ: Civ): void {
       const routeOwner = tile.roadOwner === undefined ? undefined : getCiv(state, tile.roadOwner);
       const territoryOwner = tile.owner === undefined ? undefined : getCiv(state, tile.owner);
       if (tile.roadOwner !== civ.id && territoryOwner?.id !== civ.id) continue;
-      let routeTier = roadTierForEra(routeOwner?.era ?? state.worldEra);
-      if (territoryOwner?.civ === 'persia') routeTier = advanceRoadTier(routeTier);
-      if (!tile.roadTier || roadTierIndex(routeTier) > roadTierIndex(tile.roadTier)) tile.roadTier = routeTier;
+      const routeTier = roadTierForEra(routeOwner?.era ?? state.worldEra);
+      if (tile.roadTier !== 'railroad' && (!tile.roadTier ||
+          roadTierIndex(routeTier) > roadTierIndex(tile.roadTierBase ?? tile.roadTier))) {
+        setRoadBaseTier(tile, routeTier, territoryOwner?.civ === 'persia');
+      }
     }
     grantDifficultyEraBoosts(state, civ);
   }

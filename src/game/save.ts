@@ -1,5 +1,5 @@
 import type { GameState } from './types';
-import { advanceRoadTier, inferMapSize, roadTierForEra, tileKey } from './types';
+import { advanceRoadTier, inferMapSize, retreatRoadTier, roadTierForEra, roadTierIndex, tileKey } from './types';
 import { createGame } from './state';
 import { UNIT_BY_ID } from './data/units';
 import { PROJECT_BY_ID } from './data/projects';
@@ -22,7 +22,7 @@ import { ALL_CONTENT_PACKS, contentPackIncludes, rulesetIncludes } from './rules
 import { grantCatherineCastleSpy, grantWuDefensiveTacticsSpy, migrateBlackQueenSpyPromotions } from './espionage';
 import { outerDefenseMaxHp } from './cityDefense';
 
-export const SAVE_VERSION = 91;
+export const SAVE_VERSION = 92;
 const SAVE_KEY = 'civsau-save-v1';
 const AUTOSAVE_KEY = 'civsau-autosave-v1';
 
@@ -140,6 +140,28 @@ export function deserializeGame(raw: string): GameState {
       tile.roadTier ??= owner?.civ === 'persia'
         ? advanceRoadTier(roadTierForEra(owner.era))
         : roadTierForEra(owner?.era ?? state.worldEra);
+    }
+  }
+  if (saveVersion < 92) {
+    for (const tile of state.tiles) {
+      if (!tile.road || !tile.roadTier || tile.roadTier === 'railroad') continue;
+      const territoryOwner = tile.owner === undefined ? undefined : state.civs.find((civ) => civ.id === tile.owner);
+      if (territoryOwner?.civ !== 'persia') continue;
+      const roadOwner = tile.roadOwner === undefined ? undefined : state.civs.find((civ) => civ.id === tile.roadOwner);
+      const eraTier = roadTierForEra(roadOwner?.era ?? territoryOwner.era ?? state.worldEra);
+      if (roadTierIndex(eraTier) < roadTierIndex('modern') && roadTierIndex(tile.roadTier) > roadTierIndex(eraTier)) {
+        // Older saves stored Satrapies directly in roadTier. Preserve that
+        // effective tier while recording the one-step-lower intrinsic tier.
+        tile.roadTierBase = retreatRoadTier(tile.roadTier);
+      } else {
+        // If the old road was not yet upgraded, apply the currently active
+        // territorial bonus during migration.
+        const effectiveTier = advanceRoadTier(tile.roadTier);
+        if (effectiveTier !== tile.roadTier) {
+          tile.roadTierBase = tile.roadTier;
+          tile.roadTier = effectiveTier;
+        }
+      }
     }
   }
   // Fill fields added in later versions so old saves keep working.

@@ -1,5 +1,6 @@
 import type { City, GameState, Tile } from './types';
 import { cityAt, getTile, tileDistance, tileNeighbors } from './map';
+import { updateRoadTerritoryTier } from './types';
 
 /** Claim the next neutral plot using Civ VI's distance-first cultural border ordering. */
 export function claimNextBorderTile(state: GameState, city: City, maxRadius = 5): Tile | undefined {
@@ -11,6 +12,7 @@ export function claimNextBorderTile(state: GameState, city: City, maxRadius = 5)
   const chosen = candidates[0];
   if (chosen) {
     chosen.owner = city.owner;
+    updateRoadTerritoryTier(chosen, state.civs.find((civ) => civ.id === city.owner)?.civ === 'persia');
     chosen.cityId = city.id;
   }
   return chosen;

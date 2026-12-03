@@ -1,5 +1,6 @@
 import { hasActivePolicy } from './government';
 import type { City, Civ, GameState } from './types';
+import { updateRoadTerritoryTier } from './types';
 import { cityStats } from './yields';
 import { cityHasGarrisonedMilitaryUnit } from './cityRules';
 import { hexDistance } from './hex';
@@ -218,6 +219,7 @@ function makeFreeCity(state: GameState, city: City, formerOwner: Civ): void {
   const formerCityTiles = new Set(state.tiles.filter((tile) => tile.cityId === city.id).map((tile) => `${tile.q},${tile.r}`));
   for (const tile of state.tiles) if (tile.cityId === city.id) {
     tile.owner = -2;
+    updateRoadTerritoryTier(tile, false);
     removeFeitoria(tile);
   }
   if (city.isCapital) {

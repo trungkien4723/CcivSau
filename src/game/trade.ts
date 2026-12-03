@@ -1,6 +1,6 @@
 import { hasActiveGovernment, hasGovernmentEffect, hasActivePolicy } from './government';
 import type { City, Civ, GameState, Tile, TradeRoute, Unit } from './types';
-import { addYields, advanceRoadTier, emptyYields, roadTierForEra, roadTierIndex } from './types';
+import { addYields, advanceRoadTier, emptyYields, roadTierForEra, roadTierIndex, setRoadBaseTier } from './types';
 import { civMods, hasSuzerainBonus } from './mods';
 import { canEnterTile, canalPassageAllowed, getCiv, getTile, hasCivic, hasTech, isWater, movementPathNeighbors, qhapaqNanPortalsTraversed, tileMovementCost, tileNeighbors } from './map';
 import { grantRandomCivicBoost, grantRandomTechBoost, triggerBoost } from './boosts';
@@ -62,7 +62,9 @@ function layRoadForCiv(state: GameState, tile: Tile, civ: Civ): void {
   const territorialCiv = tile.owner === undefined ? undefined : getCiv(state, tile.owner);
   if (territorialCiv?.civ === 'persia') tier = advanceRoadTier(tier);
   tile.road = true;
-  if (!tile.roadTier || roadTierIndex(tier) > roadTierIndex(tile.roadTier)) tile.roadTier = tier;
+  if (!tile.roadTier || tile.roadTier !== 'railroad' && roadTierIndex(tier) > roadTierIndex(tile.roadTierBase ?? tile.roadTier)) {
+    setRoadBaseTier(tile, roadTierForEra(civ.era), territorialCiv?.civ === 'persia');
+  }
   tile.roadOwner = civ.id;
 }
 

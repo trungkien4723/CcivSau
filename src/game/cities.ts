@@ -2,7 +2,7 @@ import { hasActiveGovernment, hasActivePolicy } from './government';
 import type {
   BuildingDef, City, Civ, DistrictType, GameState, ProductionItem, Tile, Unit, UnitDef, WonderDef, Yields,
 } from './types';
-import { emptyYields, eraIndex, tileKey } from './types';
+import { emptyYields, eraIndex, tileKey, updateRoadTerritoryTier } from './types';
 import { HEX_DIRS, hexDistance, hexSpiral } from './hex';
 import { claimNextBorderTile } from './borders';
 import { gameSpeedCostMultiplier } from './speed';
@@ -120,6 +120,7 @@ export function claimInitialCityTiles(state: GameState, city: City): void {
   const center = getTile(state, city.q, city.r);
   if (!center) return;
   center.owner = city.owner;
+  updateRoadTerritoryTier(center, getCiv(state, city.owner)?.civ === 'persia');
   center.cityId = city.id;
   let claimed = state.tiles.filter((tile) =>
     tile.cityId === city.id && (tile.q !== city.q || tile.r !== city.r) &&
@@ -131,6 +132,7 @@ export function claimInitialCityTiles(state: GameState, city: City): void {
     const tile = getTile(state, pos.q, pos.r);
     if (!tile || tile.owner !== undefined || tile.cityId !== undefined || cityAt(state, tile.q, tile.r)) continue;
     tile.owner = city.owner;
+    updateRoadTerritoryTier(tile, getCiv(state, city.owner)?.civ === 'persia');
     tile.cityId = city.id;
     claimed++;
   }
@@ -228,6 +230,7 @@ export function foundCity(state: GameState, unit: Unit): City | null {
   if (isCapital) {
     city.buildings.push('palace');
     tile.owner = civ.id;
+    updateRoadTerritoryTier(tile, civ.civ === 'persia');
     tile.cityId = city.id;
   }
   state.cities.push(city);
@@ -392,6 +395,7 @@ export function purchaseCityTile(state: GameState, city: City, tile: Tile): { ok
 
 function claimTile(state: GameState, city: City, tile: Tile): void {
   tile.owner = city.owner;
+  updateRoadTerritoryTier(tile, getCiv(state, city.owner)?.civ === 'persia');
   tile.cityId = city.id;
 }
 
@@ -444,6 +448,7 @@ export function cultureBombAroundTile(state: GameState, ownerId: number, sourceT
     cancelPlacedConstructionAtTile(state, tile);
     if (tile.owner !== ownerId) removeForeignUniqueImprovement(tile, owner);
     tile.owner = ownerId;
+    updateRoadTerritoryTier(tile, owner.civ === 'persia');
     tile.cityId = sourceTile.cityId;
   }
   // The April 2021 balance update changed Jadwiga's Culture Bomb conversion
@@ -3644,6 +3649,7 @@ export function captureCity(state: GameState, city: City, newOwner: number, tran
   for (const t of state.tiles) {
     if (t.cityId !== city.id) continue;
     t.owner = newOwner;
+    updateRoadTerritoryTier(t, newCiv.civ === 'persia');
     // In Civ VI, a civilization's unique tile improvements are generally
     // destroyed when their territory changes hands. Feitorias are a special
     // case on city capture: third-party captures retain them, but Portugal
@@ -3849,6 +3855,7 @@ export function razeCity(state: GameState, city: City, razerId: number): { ok: b
   for (const tile of state.tiles) {
     if (tile.cityId !== city.id) continue;
     tile.owner = undefined;
+    updateRoadTerritoryTier(tile, false);
     tile.cityId = undefined;
     tile.district = undefined;
     tile.wonder = undefined;

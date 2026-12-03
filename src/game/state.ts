@@ -1,5 +1,5 @@
 import type { City, Civ, GameState, GreatPersonClass, NewGameOptions, Terrain, Tile } from './types';
-import { emptyYields, GREAT_PERSON_CLASSES, inferMapSize, tileKey, VICTORY_TYPES } from './types';
+import { emptyYields, GREAT_PERSON_CLASSES, inferMapSize, tileKey, updateRoadTerritoryTier, VICTORY_TYPES } from './types';
 import { CIVS, CIV_BY_ID } from './data/civs';
 import { CITY_STATE_BY_ID, cityStatesForGame, cityStatesForMatch, DIFFICULTY_BY_ID } from './data/cityStates';
 import { generateMap } from './mapgen';
@@ -159,6 +159,7 @@ function makeCity(
   };
   state.cities.push(city);
   tile.owner = civ.id;
+  updateRoadTerritoryTier(tile, civ.civ === 'persia');
   tile.cityId = city.id;
   tile.goodyHut = false;
   tile.barbCamp = false;
