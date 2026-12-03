@@ -3017,7 +3017,9 @@ export class GameApp {
 
     const m = modal('First Contact', { className: 'meet-modal' });
     const text = other.isCityState
-      ? `${CITY_STATE_BY_ID[other.civ]?.name ?? civDisplayNameFor(other)} sends greetings. They offer trade and protection in exchange for Envoys.`
+      ? `${CITY_STATE_BY_ID[other.civ]?.name ?? civDisplayNameFor(other)} welcomes contact. ${other.flags['firstDiscoveredBy'] === civ.id
+        ? 'Your civilization was first to discover them, so an Envoy has been assigned automatically.'
+        : 'You can assign earned Envoys later from the City-States panel.'}`
       : `${civLeader(other)} of ${civDisplayNameFor(other)} greets you. “May our peoples prosper side by side.”`;
     m.body.append(
       el('div', { className: 'meet-portrait', text: other.isCityState ? '🏛️' : civLeaderIcon(other) }),
@@ -3045,11 +3047,6 @@ export class GameApp {
           close();
         }, { disabled: !d?.met || (d?.attitude ?? 0) < 0 }),
       );
-    } else {
-      actions.append(button('Send Envoy', 'btn btn-primary', () => {
-        this.openPanel('diplomacy');
-        close();
-      }));
     }
     actions.append(button('Continue', 'btn btn-ghost', close));
     m.body.append(actions);
