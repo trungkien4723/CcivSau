@@ -187,6 +187,7 @@ export function openCityPanel(app: GameApp, cityId: number): void {
 
     const overview = el('aside', { className: 'city-overview', attrs: { 'aria-label': 'City details' } });
     const production = el('section', { className: 'city-production', attrs: { 'aria-label': 'City production' } }, tabs);
+    if (tab !== 'queue') production.append(productionStatusCard(state, live));
     m.body.append(el('div', { className: 'city-layout' }, overview, production));
 
     const st = cityStats(state, live);
@@ -375,6 +376,9 @@ export function openCityPanel(app: GameApp, cityId: number): void {
             el('div', { className: 'queue-main' },
               el('div', { className: 'queue-title' },
                 el('strong', { text: itemName(item) }),
+                idx === 0
+                  ? el('span', { className: 'pill pill-gold', text: 'PRODUCING' })
+                  : el('span', { className: 'pill pill-blue', text: `QUEUED #${idx + 1}` }),
                 idx === 0 ? el('span', { className: 'pill pill-blue', text: `${per > 0 ? Math.ceil((cost - item.progress) / per) : '∞'} turns` }) : null,
               ),
               bar(item.progress, cost, 'bar bar-sm', '#e0a35c'),
@@ -473,6 +477,7 @@ export function openCityPanel(app: GameApp, cityId: number): void {
           desc: u.desc ?? '',
           cost,
           turns: per > 0 ? Math.ceil(cost / per) : 999,
+          ...productionQueueStatus(live, item),
           disabled: !!queueBlocker,
           reason: queueBlocker ?? undefined,
           onQueue: () => { queueWithFeedback(app, state, cityId, item); app.refresh(); render(); },
@@ -497,6 +502,7 @@ export function openCityPanel(app: GameApp, cityId: number): void {
               desc: `Train directly as a ${formationName}. Requires ${naval ? 'a Seaport' : civ.civ === 'zulu' && civ.leader === 'Shaka' ? 'an Ikanda or Military Academy' : 'a Military Academy'} and the matching Civic.`,
               cost: formationCost,
               turns: formationPerTurn > 0 ? Math.ceil(formationCost / formationPerTurn) : 999,
+              ...productionQueueStatus(live, formationItem),
               disabled: !!formationBlocker,
               reason: formationBlocker ?? undefined,
               onQueue: () => { queueWithFeedback(app, state, cityId, formationItem); app.refresh(); render(); },
@@ -546,6 +552,7 @@ export function openCityPanel(app: GameApp, cityId: number): void {
           desc: [b.desc, b.yields ? Object.entries(b.yields).filter(([, v]) => v).map(([k, v]) => `${YIELD_ICON[k as keyof typeof YIELD_ICON] ?? k}${signed(v ?? 0)}`).join(' ') : ''].filter(Boolean).join(' · '),
           cost,
           turns: per > 0 ? Math.ceil(cost / per) : 999,
+          ...productionQueueStatus(live, item),
           disabled: !!queueBlocker,
           reason: queueBlocker ?? undefined,
           onQueue: () => { queueWithFeedback(app, state, cityId, item); app.refresh(); render(); },
@@ -595,6 +602,7 @@ export function openCityPanel(app: GameApp, cityId: number): void {
           desc: d.yields ? Object.entries(d.yields).filter(([, v]) => v).map(([k, v]) => `${YIELD_ICON[k as keyof typeof YIELD_ICON] ?? k}${signed(v ?? 0)}`).join(' ') : '',
           cost,
           turns: per > 0 ? Math.ceil(cost / per) : 999,
+          ...productionQueueStatus(live, item),
           disabled: blocked,
           reason: queueBlocker ?? undefined,
           onQueue: () => {
@@ -662,6 +670,7 @@ export function openCityPanel(app: GameApp, cityId: number): void {
           desc: [w.quote, w.mods ? modsText(w.mods) : ''].filter(Boolean).join(' · '),
           cost,
           turns: per > 0 ? Math.ceil(cost / per) : 999,
+          ...productionQueueStatus(live, item),
           disabled: !!queueBlocker,
           reason: queueBlocker ?? undefined,
           onQueue: () => {
@@ -687,6 +696,7 @@ export function openCityPanel(app: GameApp, cityId: number): void {
           desc: p.desc,
           cost,
           turns: per > 0 ? Math.ceil(cost / per) : 999,
+          ...productionQueueStatus(live, item),
           disabled: !!queueBlocker,
           reason: queueBlocker ?? undefined,
           onQueue: () => { queueWithFeedback(app, state, cityId, item); app.refresh(); render(); },
@@ -711,6 +721,36 @@ function productionIcon(item: ProductionItem): string {
   return projectIcon(item.id);
 }
 
+function productionStatusCard(state: GameState, city: City): HTMLElement {
+  const current = city.production[0];
+  if (!current) {
+    return el('div', { className: 'production-status empty' },
+      el('span', { className: 'production-status-icon', text: '🏗️' }),
+      el('div', { className: 'production-status-copy' },
+        el('strong', { text: 'No production queued' }),
+        el('div', { className: 'small muted', text: 'Choose an item below to start production in this city.' }),
+      ),
+    );
+  }
+  const cost = productionCost(state, city, current);
+  const perTurn = productionPerTurn(state, city, current);
+  const remaining = perTurn > 0 ? `${Math.max(1, Math.ceil((cost - current.progress) / perTurn))} turns remaining` : 'Paused · no Production';
+  const next = city.production[1];
+  const nextText = next ? `Next: ${itemName(next)}${city.production.length > 2 ? ` · +${city.production.length - 2} more` : ''}` : 'No following item';
+  return el('div', { className: 'production-status' },
+    el('div', { className: 'production-status-line' },
+      el('div', { className: 'production-status-icon' }, iconGlyph(productionIcon(current))),
+      el('div', { className: 'production-status-copy' },
+        el('div', { className: 'small muted' }, 'CURRENT PRODUCTION'),
+        el('strong', { className: 'production-status-title', text: itemName(current) }),
+        el('div', { className: 'small muted', text: `${remaining} · Queue ${city.production.length}/8 · ${nextText}` }),
+      ),
+      el('span', { className: 'pill pill-gold', text: 'PRODUCING' }),
+    ),
+    bar(current.progress, cost, 'bar bar-sm', '#e0a35c'),
+  );
+}
+
 function statBox(title: string, value: string, sub: string, barNode: HTMLElement | null): HTMLElement {
   return el('div', { className: 'stat-box' },
     el('div', { className: 'stat-title', text: title }),
@@ -731,6 +771,8 @@ interface OptionRowOpts {
   desc: string;
   cost: number;
   turns: number;
+  queuePosition?: number;
+  queueCount?: number;
   disabled?: boolean;
   reason?: string;
   onQueue?: () => void;
@@ -739,11 +781,29 @@ interface OptionRowOpts {
   buyExtra?: { label: string; title: string; onClick: () => void; disabled?: boolean };
 }
 
+function productionQueueStatus(city: City, item: ProductionItem): Pick<OptionRowOpts, 'queuePosition' | 'queueCount'> {
+  const matches = city.production.flatMap((queued, index) => {
+    if (queued.kind !== item.kind || queued.id !== item.id) return [];
+    if (item.kind === 'unit' && queued.formationSize !== item.formationSize) return [];
+    if (item.q !== undefined && (queued.q !== item.q || queued.r !== item.r)) return [];
+    return [index + 1];
+  });
+  return matches.length ? { queuePosition: matches[0], queueCount: matches.length } : {};
+}
+
 function optionRow(o: OptionRowOpts): HTMLElement {
-  return el('div', { className: `option-row ${o.disabled ? 'disabled' : ''}` },
+  const queued = o.queuePosition !== undefined;
+  const queueLabel = queued ? (o.queueCount && o.queueCount > 1 ? `Queued ×${o.queueCount}` : 'Queued') : o.queueLabel ?? 'Queue';
+  return el('div', { className: `option-row ${o.disabled ? 'disabled' : ''} ${queued ? 'queued' : ''}` },
     el('div', { className: 'option-icon' }, iconGlyph(o.iconText)),
     el('div', { className: 'option-main' },
-      el('div', { className: 'option-title' }, el('strong', { text: o.title }), el('span', { className: 'option-cost', text: `⚙️ ${fmt(o.cost)} · ${o.turns >= 999 ? '—' : o.turns}t` })),
+      el('div', { className: 'option-title' },
+        el('div', { className: 'option-name-group' },
+          el('strong', { text: o.title }),
+          queued ? el('span', { className: 'pill pill-green queue-option-pill', text: `QUEUE #${o.queuePosition}` }) : null,
+        ),
+        el('span', { className: 'option-cost', text: `⚙️ ${fmt(o.cost)} · ${o.turns >= 999 ? '—' : o.turns}t` }),
+      ),
       el('div', { className: 'option-subtitle', text: o.subtitle }),
       o.desc ? el('div', { className: 'option-desc small muted', text: o.desc }) : null,
       o.reason ? el('div', { className: 'option-reason small', text: o.reason }) : null,
@@ -751,7 +811,10 @@ function optionRow(o: OptionRowOpts): HTMLElement {
     el('div', { className: 'option-actions' },
       o.buy ? button(o.buy.label, 'btn btn-gold btn-sm', o.buy.onClick, { title: o.buy.title, disabled: o.buy.disabled }) : null,
       o.buyExtra ? button(o.buyExtra.label, 'btn btn-gold btn-sm', o.buyExtra.onClick, { title: o.buyExtra.title, disabled: o.buyExtra.disabled }) : null,
-      o.onQueue ? button(o.queueLabel ?? 'Queue', 'btn btn-primary btn-sm', o.onQueue, { disabled: o.disabled }) : null,
+      o.onQueue ? button(queueLabel, queued ? 'btn btn-queued btn-sm' : 'btn btn-primary btn-sm', o.onQueue, {
+        disabled: o.disabled || queued,
+        title: queued ? `Already in this city's production queue at position ${o.queuePosition}.` : undefined,
+      }) : null,
     ),
   );
 }
