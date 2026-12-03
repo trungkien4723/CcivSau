@@ -27,7 +27,7 @@ import {
   formMovementEscort, movementEscortBlocker,
 } from './units';
 import {
-  canEnterTile, cityAt, findPath, findPathToAdjacent, getCiv, getTile, isAtWar, isWater, tileDistance,
+  canEnterTile, cityAt, findPath, findPathToAdjacent, getCiv, getTile, isAtWar, isWater, mountainsShareRange, tileDistance,
   tileNeighbors, unitsAt,
 } from './map';
 import {
@@ -1046,6 +1046,35 @@ function aiMilitaryEngineer(state: GameState, civ: Civ, unit: Unit): void {
   )).sort((a, b) => tileDistance(here, a) - tileDistance(here, b));
   const target = targets.find((tile) => tileDistance(here, tile) > 0 && !!findPath(state, unit, tile.q, tile.r));
   if (target && moveToward(state, unit, target.q, target.r)) return;
+  if (gameHasExpansion(state, 'gatheringStorm') && civ.techs.includes('chemistry') && (unit.charges ?? 0) > 0) {
+    const mountainTargets = state.tiles.filter((mountain) =>
+      mountain.terrain === 'mountain' && (mountain.owner === undefined || mountain.owner === civ.id) &&
+      !mountain.improvement && !mountain.district && !mountain.wonder && !mountain.naturalWonder &&
+      mountain.nationalParkId === undefined && !state.cities.some((city) => city.q === mountain.q && city.r === mountain.r));
+    const activePortals = state.tiles.filter((portal) =>
+      ['qhapaqNan', 'mountainTunnel'].includes(portal.improvement ?? '') && !portal.improvementPillaged &&
+      (portal.owner ?? portal.improvementOwner) === civ.id);
+    const tunnelSites = mountainTargets.flatMap((mountain) => {
+      const joinsNetwork = activePortals.some((portal) => mountainsShareRange(state, mountain, portal));
+      const canBecomePair = mountainTargets.some((other) => mountainsShareRange(state, mountain, other) &&
+        tileNeighbors(state, other).some((approach) => (approach.owner === undefined || approach.owner === civ.id) &&
+          approach.terrain !== 'mountain'));
+      if (!joinsNetwork && !canBecomePair) return [];
+      return tileNeighbors(state, mountain)
+        .filter((approach) => (approach.owner === undefined || approach.owner === civ.id) && approach.terrain !== 'mountain' &&
+          !!findPath(state, unit, approach.q, approach.r))
+        .map((approach) => ({ mountain, approach, joinsNetwork, distance: tileDistance(here, approach) }));
+    }).sort((a, b) => Number(b.joinsNetwork) - Number(a.joinsNetwork) || a.distance - b.distance);
+    const site = tunnelSites[0];
+    if (site) {
+      if (site.distance === 0) {
+        if (validImprovementsForTile(state, unit, site.mountain).some((imp) => imp.id === 'mountainTunnel')) {
+          buildImprovement(state, unit, 'mountainTunnel', { q: site.mountain.q, r: site.mountain.r });
+          return;
+        }
+      } else if (moveToward(state, unit, site.approach.q, site.approach.r)) return;
+    }
+  }
   unit.moves = 0;
 }
 

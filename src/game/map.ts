@@ -195,6 +195,10 @@ function sameMountainRange(state: GameState, a: Tile, b: Tile): boolean {
   return false;
 }
 
+export function mountainsShareRange(state: GameState, a: Tile, b: Tile): boolean {
+  return a !== b && sameMountainRange(state, a, b);
+}
+
 export function usesMountainPortal(state: GameState, from: Tile, to: Tile): boolean {
   if (tileDistance(from, to) <= 1) return false;
   const portals = activeMountainPortals(state);
