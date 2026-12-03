@@ -2,7 +2,7 @@ import { hasActiveGovernment, hasGovernmentEffect, hasActivePolicy } from './gov
 import type { City, Civ, GameState, Tile, TradeRoute, Unit } from './types';
 import { addYields, advanceRoadTier, emptyYields, roadTierForEra, roadTierIndex, setRoadBaseTier } from './types';
 import { civMods, hasSuzerainBonus } from './mods';
-import { canEnterTile, canalPassageAllowed, getCiv, getTile, hasCivic, hasTech, isWater, movementPathNeighbors, qhapaqNanPortalsTraversed, tileMovementCost, tileNeighbors } from './map';
+import { canEnterTile, canalPassageAllowed, getCiv, getTile, hasCivic, hasTech, isWater, movementPathNeighbors, mountainPortalsTraversed, tileMovementCost, tileNeighbors } from './map';
 import { grantRandomCivicBoost, grantRandomTechBoost, triggerBoost } from './boosts';
 import { gameSpeedCostMultiplier } from './speed';
 import { hexDistance } from './hex';
@@ -477,7 +477,7 @@ export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: 
       const portalPoints = routeTiles.slice(1).reduce((points, { q, r }, index) => {
         const from = getTile(state, routeTiles[index].q, routeTiles[index].r);
         const to = getTile(state, q, r);
-        return points + (from && to ? qhapaqNanPortalsTraversed(state, from, to) * 15 : 0);
+        return points + (from && to ? mountainPortalsTraversed(state, from, to) * 15 : 0);
       }, 0);
       const districtGold = 3 + countDistricts('commercialHub', 'harbor') * 3 + Number(districts.has('governmentPlaza')) * 2;
       y.gold += districtGold * Math.min(1, (efficiencyPoints + portalPoints) / routeDistance);

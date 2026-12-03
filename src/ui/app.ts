@@ -1849,9 +1849,10 @@ export class GameApp {
         this.refresh();
       }, { disabled: !view.canHarvestResource, title: view.canHarvestResource ? 'Remove this Bonus resource and receive its city yield.' : 'Only eligible Bonus resources can be harvested after their technology.' }));
     }
-    const canBuildAdjacentMountainImprovement = unit.type === 'builder' && this.state.tiles.some((target) =>
+    const canBuildAdjacentMountainImprovement = ['builder', 'militaryEngineer'].includes(unit.type) && this.state.tiles.some((target) =>
       target.terrain === 'mountain' && hexDistance(target.q, target.r, unit.q, unit.r) === 1 &&
-      validImprovementsForTile(this.state, unit, target).some((imp) => ['skiResort', 'qhapaqNan'].includes(imp.id)));
+      validImprovementsForTile(this.state, unit, target).some((imp) => unit.type === 'builder'
+        ? ['skiResort', 'qhapaqNan'].includes(imp.id) : imp.id === 'mountainTunnel'));
     if (view.improvements.length > 0 || canBuildAdjacentMountainImprovement) {
       actions.append(button('🔨 Build', 'btn btn-sm', () => this.openImprovementPicker(unit.id)));
     }
@@ -2460,10 +2461,10 @@ export class GameApp {
     const tile = getTile(this.state, unit.q, unit.r);
     if (!tile) return;
     const placements = [{ tile, imp: validImprovementsForTile(this.state, unit, tile, { ignoreTech: true }) }];
-    if (unit.type === 'builder') {
+    if (unit.type === 'builder' || unit.type === 'militaryEngineer') {
       for (const target of this.state.tiles.filter((candidate) => candidate.terrain === 'mountain' && hexDistance(candidate.q, candidate.r, unit.q, unit.r) === 1)) {
         const mountainImprovements = validImprovementsForTile(this.state, unit, target, { ignoreTech: true })
-          .filter((imp) => ['skiResort', 'qhapaqNan'].includes(imp.id));
+          .filter((imp) => unit.type === 'builder' ? ['skiResort', 'qhapaqNan'].includes(imp.id) : imp.id === 'mountainTunnel');
         if (mountainImprovements.length) placements.push({ tile: target, imp: mountainImprovements });
       }
     }
@@ -2493,7 +2494,7 @@ export class GameApp {
           el('div', { className: 'small muted', text: techName ? `Requires ${techName}` : civicName ? `Requires ${civicName}` : 'No technology required' }),
           el('div', { className: 'small', text: shownYields ? Object.entries(shownYields).filter(([, v]) => v).map(([k, v]) => `${YIELD_ICON[k as keyof typeof YIELD_ICON] ?? k}${v && v > 0 ? '+' : ''}${v}`).join(' ') : '' }),
         ),
-        button(['skiResort', 'qhapaqNan'].includes(imp.id) && (target.q !== tile.q || target.r !== tile.r)
+        button(['skiResort', 'qhapaqNan', 'mountainTunnel'].includes(imp.id) && (target.q !== tile.q || target.r !== tile.r)
           ? `Build at ${target.q}, ${target.r}` : 'Build', 'btn btn-sm btn-primary', () => {
           const r = buildImprovementAction(this.state, unitId, imp.id, { q: target.q, r: target.r });
           if (!r.ok) toast(r.reason ?? 'Cannot build that here.', 'bad');

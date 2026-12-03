@@ -16,7 +16,7 @@ import { cityBuildings, cityStats, districtAdjacencyYields, tileYields } from '.
 import { triggerBoost, scanBoosts, grantVillageBoost, triggerForeignContinentAerodromeBoost } from './boosts';
 import {
   canEnterTile, canShareMilitaryReligiousTile, cityAt, embarkedDefenseStrength, findPath, getCiv, getCity, getTile, hasCivic, hasTech, isAtWar, isWater, nearestFreeTile, riverBetween, unitOccupiesTile, unitVisibleToCiv,
-  isInEnemyZoneOfControl, isImpassable, embarkConsumesAllMovement, maoriToaAdjacencyPenalty, movementCostForTurnStep, reachableTiles, tileDistance, tileMovementCost, tileNeighbors, unitsAt, usesQhapaqNanPortal,
+  isInEnemyZoneOfControl, isImpassable, embarkConsumesAllMovement, maoriToaAdjacencyPenalty, movementCostForTurnStep, reachableTiles, tileDistance, tileMovementCost, tileNeighbors, unitsAt, usesMountainPortal,
 } from './map';
 import { foundCity, canFoundCity, applyHarvestProduction, completeProductionItem, cultureBombAroundTile, harvestProductionOrderMultiplier, hasDistrict, hasResource, productionBlockerReason, productionCost, unitUnlocked } from './cities';
 import { removeUnit, spawnUnit } from './spawn';
@@ -776,7 +776,7 @@ export function moveAlongPath(state: GameState, unit: Unit, path: Tile[]): boole
     // Revalidate the edge at execution time. Paths may have been created
     // before borders, occupants, or portal access changed, and must never
     // turn into a free jump over the intervening tile.
-    if (hexDistance(cur.q, cur.r, next.q, next.r) !== 1 && !usesQhapaqNanPortal(state, cur, next)) break;
+    if (hexDistance(cur.q, cur.r, next.q, next.r) !== 1 && !usesMountainPortal(state, cur, next)) break;
     const myDef = UNIT_BY_ID[unit.type];
     if (!myDef || !canEnterTile(state, unit, next, true)) break;
     const step = movementCostForTurnStep(unit, tileMovementCost(state, unit, cur, next));
@@ -893,7 +893,7 @@ const IMPROVEMENT_VALID_FEATURES: Record<string, string[]> = {
   pa: [],
   pairidaeza: [],
   polder: [],
-  qhapaqNan: [],
+  qhapaqNan: [], mountainTunnel: [],
   rockHewnChurch: ['volcanicSoil'],
   sphinx: ['floodplains'],
   stepwell: [],
@@ -912,10 +912,11 @@ export function improvementValidForTile(state: GameState, civ: Civ, tile: Tile, 
     (feitoriaTerritoryOwner.isCityState || !!civ.diplomacy[feitoriaTerritoryOwner.id]?.openBorders);
   const neutralPaTile = imp.id === 'pa' && tile.owner === undefined;
   const neutralIncanPortal = imp.id === 'qhapaqNan' && civ.civ === 'inca' && tile.owner === undefined;
-  if (tile.owner !== civ.id && !neutralPaTile && !neutralIncanPortal &&
+  const neutralMountainTunnel = imp.id === 'mountainTunnel' && tile.owner === undefined;
+  if (tile.owner !== civ.id && !neutralPaTile && !neutralIncanPortal && !neutralMountainTunnel &&
       !(['fort', 'airstrip'].includes(imp.id) && tile.owner === undefined) && !hasFeitoriaOpenBorders) return false;
   if (tile.district || tile.wonder || tile.naturalWonder || tile.nationalParkId !== undefined) return false;
-  if ((tile.terrain === 'mountain' && !['skiResort', 'qhapaqNan'].includes(imp.id)) ||
+  if ((tile.terrain === 'mountain' && !['skiResort', 'qhapaqNan', 'mountainTunnel'].includes(imp.id)) ||
       (tile.terrain === 'ocean' && imp.id !== 'seastead')) return false;
   if (tile.improvement === imp.id) return false;
   if (tile.improvement && IMPROVEMENT_BY_ID[tile.improvement]?.removable === false) return false;
@@ -1086,8 +1087,9 @@ export function validImprovementsForTile(state: GameState, unit: Unit, tile: Til
   const builderTile = getTile(state, unit.q, unit.r);
   const canBuildFromAdjacent = tile.terrain === 'mountain' && !!builderTile && tileDistance(tile, builderTile) === 1;
   if (!onTile && !canBuildFromAdjacent) return [];
-  const engineerImprovements = ['fort', 'airstrip'];
-  return IMPROVEMENTS.filter((imp) => (onTile || (unit.type === 'builder' && ['skiResort', 'qhapaqNan'].includes(imp.id))) &&
+  const engineerImprovements = ['fort', 'airstrip', 'mountainTunnel'];
+  return IMPROVEMENTS.filter((imp) => (onTile || (unit.type === 'builder' && ['skiResort', 'qhapaqNan'].includes(imp.id)) ||
+      (unit.type === 'militaryEngineer' && imp.id === 'mountainTunnel' && canBuildFromAdjacent)) &&
     (legionFort ? imp.id === 'fort' : specialBuilderImprovement ? imp.id === specialBuilderImprovement :
       unit.type === 'builder' ? !engineerImprovements.includes(imp.id) : engineerImprovements.includes(imp.id)) &&
     improvementValidForTile(state, civ, tile, imp, { ...opts, ignoreTech: opts.ignoreTech || legionFort }));
@@ -1530,7 +1532,7 @@ export function buildImprovement(state: GameState, unit: Unit, impId: string, ta
   const tile = getTile(state, target?.q ?? unit.q, target?.r ?? unit.r);
   if (!civ || !tile) return { ok: false, reason: 'Invalid builder.' };
   const legionFort = unit.type === 'legion' && civ.civ === 'rome' && impId === 'fort';
-  if (unit.type !== 'builder' && !(unit.type === 'militaryEngineer' && ['fort', 'airstrip'].includes(impId)) && !legionFort &&
+  if (unit.type !== 'builder' && !(unit.type === 'militaryEngineer' && ['fort', 'airstrip', 'mountainTunnel'].includes(impId)) && !legionFort &&
       !(unit.type === 'toa' && impId === 'pa') && !(unit.type === 'nau' && impId === 'feitoria')) return { ok: false, reason: 'This unit cannot build that improvement.' };
   if (unit.moves <= 0) return { ok: false, reason: 'This unit has no movement remaining.' };
   if (!unit.charges || unit.charges <= 0) return { ok: false, reason: 'No charges left.' };
@@ -1538,7 +1540,8 @@ export function buildImprovement(state: GameState, unit: Unit, impId: string, ta
   if (!imp) return { ok: false, reason: 'Unknown improvement.' };
   if (!rulesetIncludes(state, imp.requiresRuleset)) return { ok: false, reason: 'This improvement is not included in the selected ruleset.' };
   const onUnitTile = tile.q === unit.q && tile.r === unit.r;
-  const adjacentMountainImprovement = unit.type === 'builder' && ['skiResort', 'qhapaqNan'].includes(imp.id) &&
+  const adjacentMountainImprovement = (unit.type === 'builder' && ['skiResort', 'qhapaqNan'].includes(imp.id) ||
+      unit.type === 'militaryEngineer' && imp.id === 'mountainTunnel') &&
     tile.terrain === 'mountain' && tileDistance(tile, getTile(state, unit.q, unit.r) ?? tile) === 1;
   if (!onUnitTile && !adjacentMountainImprovement) return { ok: false, reason: 'Move this unit to the target tile first.' };
   if (!improvementValidForTile(state, civ, tile, imp, { ignoreTech: legionFort })) return { ok: false, reason: 'Cannot build here.' };
@@ -1551,7 +1554,7 @@ export function buildImprovement(state: GameState, unit: Unit, impId: string, ta
     !state.tiles.some((ownedTile) => ownedTile.owner === civ.id && ownedTile.improvement === 'mahavihara');
   tile.improvement = imp.id;
   tile.improvementPillaged = false;
-  if (imp.id === 'airstrip' || imp.id === 'qhapaqNan') tile.improvementOwner = civ.id;
+  if (imp.id === 'airstrip' || imp.id === 'qhapaqNan' || imp.id === 'mountainTunnel') tile.improvementOwner = civ.id;
   else delete tile.improvementOwner;
   if (imp.id === 'pa') {
     unit.fortified = 1;

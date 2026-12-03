@@ -6,7 +6,7 @@ import { DISTRICT_BY_ID } from './data/districts';
 import { BUILDING_BY_ID } from './data/buildings';
 import { WONDER_BY_ID } from './data/wonders';
 import { IMPROVEMENT_BY_ID } from './data/terrain';
-import { embarkedDefenseStrength, getCiv, getTile, hasTech, isAtWar, isWater, maoriToaAdjacencyPenalty, movementCostForTurnStep, nearestCityRefuge, riverBetween, tileDistance, tileMovementCost, tileNeighbors, unitVisibleToCiv, unitsAt, canEnterTile, unitOccupiesTile, usesQhapaqNanPortal } from './map';
+import { embarkedDefenseStrength, getCiv, getTile, hasTech, isAtWar, isWater, maoriToaAdjacencyPenalty, movementCostForTurnStep, nearestCityRefuge, riverBetween, tileDistance, tileMovementCost, tileNeighbors, unitVisibleToCiv, unitsAt, canEnterTile, unitOccupiesTile, usesQhapaqNanAttackPortal } from './map';
 import { cityBuildings, cityDefenseStrength, cityRangedStrength } from './yields';
 import { aztecLuxuryAttackBonus, civMods, getSuzerain, hasSuzerainBonus, governmentUnitCombatBonus, governmentUnitDefenseBonus } from './mods';
 import { captureCity } from './cities';
@@ -577,7 +577,7 @@ function movementCostForAttack(state: GameState, unit: Unit, target: { q: number
   const from = getTile(state, unit.q, unit.r);
   const to = getTile(state, target.q, target.r);
   if (!from || !to || attackUsesRanged(unit, mode)) return 0;
-  if (usesQhapaqNanPortal(state, from, to)) return movementCostForTurnStep(unit, 2);
+  if (usesQhapaqNanAttackPortal(state, from, to)) return movementCostForTurnStep(unit, 2);
   const cost = tileMovementCost(state, unit, from, to, {
     allowEnemyCity: isCity,
     amphibiousAttack: unit.promotions.includes('amphibious'),
@@ -592,7 +592,7 @@ export function canMeleeAttackThroughQhapaqNan(state: GameState, attacker: Unit,
   const from = getTile(state, attacker.q, attacker.r);
   const to = getTile(state, defender.q, defender.r);
   return !!from && !!to && !attackUsesRanged(attacker, mode) && attackerDef?.class === 'melee' && attackerDef.domain === 'land' &&
-    defenderDef?.domain === 'land' && isCombatUnit(defender) && usesQhapaqNanPortal(state, from, to);
+    defenderDef?.domain === 'land' && isCombatUnit(defender) && usesQhapaqNanAttackPortal(state, from, to);
 }
 
 function recordUnitAttack(state: GameState, unit: Unit, canMoveAfterAttack: boolean, target: { q: number; r: number }, isCity: boolean, mode?: UnitAttackMode): void {

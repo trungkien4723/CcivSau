@@ -203,6 +203,7 @@ const IMPROVEMENT_ICON: Record<string, string> = {
   offshoreOilRig: '🛢️',
   fort: '🛡️',
   airstrip: '🛬',
+  mountainTunnel: '🚇',
   sphinx: '🐈',
   greatWall: '🧱',
   chateau: '🏰',

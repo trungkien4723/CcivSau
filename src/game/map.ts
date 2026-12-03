@@ -147,9 +147,9 @@ export function isImpassable(tile: Tile): boolean {
   return false;
 }
 
-/** Land path edges that can traverse a built Incan mountain portal. */
+/** Active Mountain Tunnel and Qhapaq Ñan portals. */
 function activeMountainPortals(state: GameState): Tile[] {
-  return state.tiles.filter((tile) => tile.improvement === 'qhapaqNan' && !tile.improvementPillaged);
+  return state.tiles.filter((tile) => ['qhapaqNan', 'mountainTunnel'].includes(tile.improvement ?? '') && !tile.improvementPillaged);
 }
 
 /** The territory owner controls a claimed portal; in neutral land the builder does. */
@@ -195,18 +195,29 @@ function sameMountainRange(state: GameState, a: Tile, b: Tile): boolean {
   return false;
 }
 
-export function usesQhapaqNanPortal(state: GameState, from: Tile, to: Tile): boolean {
+export function usesMountainPortal(state: GameState, from: Tile, to: Tile): boolean {
   if (tileDistance(from, to) <= 1) return false;
-  const portals = state.tiles.filter((tile) => tile.improvement === 'qhapaqNan' && !tile.improvementPillaged);
+  const portals = activeMountainPortals(state);
   return portals.some((entrance) => tileDistance(from, entrance) === 1 &&
     portals.some((exit) => exit !== entrance && mountainPortalOwner(entrance) !== undefined &&
       mountainPortalOwner(entrance) === mountainPortalOwner(exit) && tileDistance(to, exit) === 1 &&
       sameMountainRange(state, entrance, exit)));
 }
 
+/** Only Qhapaq Ñan grants the Incan melee attack through a portal network. */
+export function usesQhapaqNanAttackPortal(state: GameState, from: Tile, to: Tile): boolean {
+  if (tileDistance(from, to) <= 1) return false;
+  const entrances = state.tiles.filter((tile) => tile.improvement === 'qhapaqNan' && !tile.improvementPillaged);
+  const exits = activeMountainPortals(state);
+  return entrances.some((entrance) => tileDistance(from, entrance) === 1 &&
+    exits.some((exit) => exit !== entrance && mountainPortalOwner(entrance) !== undefined &&
+      mountainPortalOwner(entrance) === mountainPortalOwner(exit) && tileDistance(to, exit) === 1 &&
+      sameMountainRange(state, entrance, exit)));
+}
+
 /** One portal edge traverses both mountain improvements for Trade Route efficiency. */
-export function qhapaqNanPortalsTraversed(state: GameState, from: Tile, to: Tile): number {
-  return usesQhapaqNanPortal(state, from, to) ? 2 : 0;
+export function mountainPortalsTraversed(state: GameState, from: Tile, to: Tile): number {
+  return usesMountainPortal(state, from, to) ? 2 : 0;
 }
 
 export function getUnit(state: GameState, id: number): Unit | undefined {
@@ -514,18 +525,18 @@ export function tileMovementCost(
   opts: { allowEnemyCity?: boolean; allowEnemyDefensibleDistrict?: boolean; amphibiousAttack?: boolean } = {},
 ): number {
   // Ordinary movement always crosses one hex edge. The only legal long edge
-  // is the Incan Qhapaq Ñan link between two mountain portals; rejecting
+  // is a same-owner link between mountain portals; rejecting
   // everything else here keeps pathfinding and execution from skipping an
   // expensive or restricted tile in between.
-  if (hexDistance(from.q, from.r, to.q, to.r) !== 1 && !usesQhapaqNanPortal(state, from, to)) return 999;
+  if (hexDistance(from.q, from.r, to.q, to.r) !== 1 && !usesMountainPortal(state, from, to)) return 999;
   const def = UNIT_BY_ID[unit.type];
   if (!def) return 999;
   const improvementMovementCost = to.improvement && !to.improvementPillaged
     ? IMPROVEMENT_BY_ID[to.improvement]?.movementCost
     : undefined;
-  // Qhapaq Ñan connects land movement across a mountain range; it must not
+  // Mountain portals connect land movement across a mountain range; they must not
   // create an artificial sea lane between coastal tiles beside two portals.
-  if (def.domain !== 'land' && usesQhapaqNanPortal(state, from, to)) return 999;
+  if (def.domain !== 'land' && usesMountainPortal(state, from, to)) return 999;
   const enemyCityTarget = opts.allowEnemyCity && state.cities.some((city) => city.q === to.q && city.r === to.r && city.owner !== unit.owner);
   const targetDistrict = to.district && (DISTRICT_BY_ID[to.district.type]?.replaces ?? to.district.type);
   const enemyDefensibleDistrictTarget = opts.allowEnemyDefensibleDistrict && to.owner !== unit.owner &&
@@ -533,7 +544,7 @@ export function tileMovementCost(
   if (!canEnterTile(state, unit, to, true) && !enemyCityTarget && !enemyDefensibleDistrictTarget) return 999;
   if (UNIT_BY_ID[unit.type]?.domain === 'sea' && !canalPassageAllowed(from, to)) return 999;
   if (def.domain === 'sea') return Math.max(1, improvementMovementCost ?? 1);
-  if (usesQhapaqNanPortal(state, from, to)) return 2;
+  if (usesMountainPortal(state, from, to)) return 2;
   const civ = getCiv(state, unit.owner);
   let cost = 1;
   const missionaryZeal = UNIT_BY_ID[unit.type]?.class === 'missionary' && civ && unit.religion !== undefined &&
