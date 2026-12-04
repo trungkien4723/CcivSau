@@ -53,6 +53,11 @@ export interface CombatResult {
   plunderGold?: number;
 }
 
+function notifyCombatant(state: GameState, civId: number, text: string, q: number, r: number): void {
+  if (!getCiv(state, civId)?.isHuman) return;
+  state.notifications.push({ id: state.nextNotificationId++, turn: state.turn, civ: civId, text, type: 'war', q, r });
+}
+
 function receivesMongolHordeStrength(def: UnitDef | undefined): boolean {
   if (!def) return false;
   // The game-data ability targets Light/Heavy Cavalry and explicitly Keshig;
@@ -1035,6 +1040,7 @@ function resolveDefensiveDistrictBombard(state: GameState, city: City, target: U
   }
   else if (UNIT_BY_ID[target.type]?.class !== 'support') grantXp(state, target, 2);
   state.rngState = rng.state;
+  notifyCombatant(state, target.owner, `Your ${UNIT_BY_ID[target.type]?.name ?? target.type} was bombarded by ${type === 'oppidum' ? 'an Oppidum' : 'an Encampment'} in ${city.name}: ${damage} damage${killed ? ' · unit lost' : ` · ${Math.round(target.hp)} HP left`}.`, target.q, target.r);
   return { ok: true, attackerDamage: 0, defenderDamage: damage, killed };
 }
 
@@ -1074,6 +1080,7 @@ export function resolveCityBombard(state: GameState, city: City, target: Unit): 
   }
   else if (UNIT_BY_ID[target.type]?.class !== 'support') grantXp(state, target, 2);
   state.rngState = rng.state;
+  notifyCombatant(state, target.owner, `Your ${UNIT_BY_ID[target.type]?.name ?? target.type} was bombarded by ${city.name}: ${damage} damage${killed ? ' · unit lost' : ` · ${Math.round(target.hp)} HP left`}.`, target.q, target.r);
   return { ok: true, attackerDamage: 0, defenderDamage: damage, killed };
 }
 
@@ -1776,6 +1783,12 @@ function shareEnkiduCombatExperience(state: GameState, source: Unit, enemyOwner:
 
 export function resolveUnitCombat(state: GameState, attacker: Unit, defender: Unit, mode?: UnitAttackMode): CombatResult {
   if (!canAttackUnit(state, attacker, defender, false, mode)) return { ok: false, reason: 'Cannot attack that unit.' };
+  const attackerOwner = attacker.owner;
+  const defenderOwner = defender.owner;
+  const battleQ = defender.q;
+  const battleR = defender.r;
+  const attackerName = UNIT_BY_ID[attacker.type]?.name ?? attacker.type;
+  const defenderName = UNIT_BY_ID[defender.type]?.name ?? defender.type;
   const rng = new RNG(state.rngState);
   const defDef = UNIT_BY_ID[defender.type];
   const attackerDef = UNIT_BY_ID[attacker.type];
@@ -2127,6 +2140,9 @@ export function resolveUnitCombat(state: GameState, attacker: Unit, defender: Un
   shareEnkiduCombatExperience(state, attacker, defeatedOwner, attackerXp);
   if (!capturedBySeaDog) shareEnkiduCombatExperience(state, defender, attacker.owner, defenderXp);
   state.rngState = rng.state;
+  const resultText = `${attackerName} vs ${defenderName}: ${defenderDamage} damage dealt, ${attackerDamage + interception.damage} received${killed ? ' · defeated' : retreated ? ' · retreated' : ''}${capturedAsBuilder || capturedBySeaDog || capturedByMongol ? ' · captured' : ''}.`;
+  notifyCombatant(state, defenderOwner, `${attackerName} attacked your ${defenderName}: took ${defenderDamage} damage${killed ? ' · unit lost' : retreated ? ' · unit retreated' : ''}.`, battleQ, battleR);
+  notifyCombatant(state, attackerOwner, `Your ${resultText}`, battleQ, battleR);
   return {
     ok: true,
     attackerDamage: attackerDamage + interception.damage,
@@ -2141,6 +2157,10 @@ export function resolveUnitCombat(state: GameState, attacker: Unit, defender: Un
 
 export function resolveCityCombat(state: GameState, attacker: Unit, city: City, mode?: UnitAttackMode): CombatResult {
   if (!canAttackCity(state, attacker, city, false, mode)) return { ok: false, reason: 'Cannot attack that city.' };
+  const defendingOwner = city.owner;
+  const cityName = city.name;
+  const battleQ = city.q;
+  const battleR = city.r;
   const rng = new RNG(state.rngState);
   const defDef = UNIT_BY_ID[attacker.type];
   if (!defDef) return { ok: false, reason: 'Unknown attacking unit.' };
@@ -2266,6 +2286,8 @@ export function resolveCityCombat(state: GameState, attacker: Unit, city: City, 
   grantXp(state, attacker, cityReachedZero ? 10 : 3, true);
   if (attacker.hp <= 0) removeUnit(state, attacker, 'combat');
   state.rngState = rng.state;
+  notifyCombatant(state, defendingOwner, `${cityName} was attacked: ${damage + wallDamage} damage${cityCaptured ? ' · city captured' : ` · ${Math.round(city.hp)} City HP left`}.`, battleQ, battleR);
+  notifyCombatant(state, attacker.owner, `Your ${UNIT_BY_ID[attacker.type]?.name ?? attacker.type} attacked ${cityName}: ${damage + wallDamage} damage${cityCaptured ? ' · city captured' : ''}.`, battleQ, battleR);
   return { ok: true, attackerDamage: attackerDamage + interception.damage, ...(interception.damage ? { interceptionDamage: interception.damage,
     interceptorUnitIds: interception.interceptorUnitIds } : {}), defenderDamage: damage + wallDamage, cityCaptured };
 }

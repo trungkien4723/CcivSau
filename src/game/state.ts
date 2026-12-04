@@ -211,7 +211,7 @@ function startingUnits(state: GameState, civ: Civ, q: number, r: number, difficu
 export function createGame(options: NewGameOptions = {}): GameState {
   const seed = options.seed ?? Math.floor(Math.random() * 0x7fffffff);
   const rng = new RNG(seed);
-  const civCount = Math.max(2, Math.min(CIVS.length, options.civCount ?? 8));
+  const requestedCivCount = Math.max(2, Math.min(CIVS.length, options.civCount ?? 8));
   const difficulty = options.difficulty ?? 'prince';
   const gameSpeed = normalizeGameSpeed(options.gameSpeed ?? 'standard');
   const ruleset = options.ruleset ?? 'base';
@@ -222,10 +222,14 @@ export function createGame(options: NewGameOptions = {}): GameState {
   const cityStatePool = cityStatesForGame(ruleset, enabledContentPacks);
   const cityStateCount = Math.max(0, Math.min(cityStatePool.length, options.cityStateCount ?? 12));
   const mapType = options.mapType ?? 'continents';
+  const humanCivId = options.humanCiv && CIV_BY_ID[options.humanCiv] ? options.humanCiv : 'rome';
+  const humanCivIds = [...new Set([humanCivId, ...(options.humanCivs ?? [])])]
+    .filter((id) => !!CIV_BY_ID[id]).slice(0, 4);
+  if (humanCivIds[0] !== humanCivId) humanCivIds.unshift(humanCivId);
+  const civCount = Math.max(requestedCivCount, humanCivIds.length);
   const width = options.width ?? Math.min(78, 34 + civCount * 3 + Math.floor(cityStateCount / 2) * 2);
   const height = options.height ?? Math.min(52, 24 + Math.floor(civCount * 1.4) + Math.floor(cityStateCount / 2));
-  const humanCivId = options.humanCiv && CIV_BY_ID[options.humanCiv] ? options.humanCiv : 'rome';
-  const aiCivIds = rng.shuffle(CIVS.filter((c) => c.id !== humanCivId).map((c) => c.id)).slice(0, civCount - 1);
+  const aiCivIds = rng.shuffle(CIVS.filter((c) => !humanCivIds.includes(c.id)).map((c) => c.id)).slice(0, civCount - humanCivIds.length);
   const humanLeaderVariantId = CIV_BY_ID[humanCivId]?.alternateLeaders?.some((leader) => leader.id === options.humanLeaderVariantId)
     ? options.humanLeaderVariantId : undefined;
   // Alternate leader selection must happen before map generation so persona-
@@ -242,22 +246,23 @@ export function createGame(options: NewGameOptions = {}): GameState {
       leaderVariantByCiv.set(civId, leaderVariantId);
     }
   }
-  const majorStartBiases = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBias ?? []);
-  const majorStartBiasHills = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasHills ?? false);
-  const majorStartBiasHillTerrains = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasHillTerrains ?? []);
-  const majorStartBiasMountainTier2Terrains = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasMountainTier2Terrains ?? []);
-  const majorStartBiasMountainTier3Terrains = [humanCivId, ...aiCivIds].map((civId) =>
+  const majorCivIds = [...humanCivIds, ...aiCivIds];
+  const majorStartBiases = majorCivIds.map((civId) => CIV_BY_ID[civId]?.startBias ?? []);
+  const majorStartBiasHills = majorCivIds.map((civId) => CIV_BY_ID[civId]?.startBiasHills ?? false);
+  const majorStartBiasHillTerrains = majorCivIds.map((civId) => CIV_BY_ID[civId]?.startBiasHillTerrains ?? []);
+  const majorStartBiasMountainTier2Terrains = majorCivIds.map((civId) => CIV_BY_ID[civId]?.startBiasMountainTier2Terrains ?? []);
+  const majorStartBiasMountainTier3Terrains = majorCivIds.map((civId) =>
     civId === 'america' && leaderVariantByCiv.get(civId) === 'teddyBullMoose' ? ['grassland', 'plains'] as Terrain[] : []);
-  const majorStartBiasMountainTier5Terrains = [humanCivId, ...aiCivIds].map((civId) =>
+  const majorStartBiasMountainTier5Terrains = majorCivIds.map((civId) =>
     civId === 'america' && leaderVariantByCiv.get(civId) === 'teddyBullMoose'
       ? ['desert', 'tundra'] as Terrain[] : CIV_BY_ID[civId]?.startBiasMountainTier5Terrains ?? []);
-  const majorStartBiasTier3Terrains = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasTier3Terrains ?? []);
-  const majorStartBiasTier3HillTerrains = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasTier3HillTerrains ?? []);
-  const majorStartBiasRivers = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasRivers ?? false);
-  const majorStartBiasTier3Rivers = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasTier3Rivers ?? false);
-  const majorStartBiasMountains = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasMountains ?? false);
-  const majorStartBiasResources = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasResources ?? []);
-  const majorStartBiasFeatures = [humanCivId, ...aiCivIds].map((civId) => CIV_BY_ID[civId]?.startBiasFeatures ?? []);
+  const majorStartBiasTier3Terrains = majorCivIds.map((civId) => CIV_BY_ID[civId]?.startBiasTier3Terrains ?? []);
+  const majorStartBiasTier3HillTerrains = majorCivIds.map((civId) => CIV_BY_ID[civId]?.startBiasTier3HillTerrains ?? []);
+  const majorStartBiasRivers = majorCivIds.map((civId) => CIV_BY_ID[civId]?.startBiasRivers ?? false);
+  const majorStartBiasTier3Rivers = majorCivIds.map((civId) => CIV_BY_ID[civId]?.startBiasTier3Rivers ?? false);
+  const majorStartBiasMountains = majorCivIds.map((civId) => CIV_BY_ID[civId]?.startBiasMountains ?? false);
+  const majorStartBiasResources = majorCivIds.map((civId) => CIV_BY_ID[civId]?.startBiasResources ?? []);
+  const majorStartBiasFeatures = majorCivIds.map((civId) => CIV_BY_ID[civId]?.startBiasFeatures ?? []);
   const turnLimit = options.turnLimit ?? gameSpeedTurnLimit(gameSpeed);
 
   const mapResult = generateMap({
@@ -268,7 +273,7 @@ export function createGame(options: NewGameOptions = {}): GameState {
     ruleset,
     enabledContentPacks,
     startCount: civCount + cityStateCount,
-    majorCivIds: [humanCivId, ...aiCivIds],
+    majorCivIds,
     startBiases: majorStartBiases,
     startBiasHills: majorStartBiasHills,
     startBiasHillTerrains: majorStartBiasHillTerrains,
@@ -315,6 +320,7 @@ export function createGame(options: NewGameOptions = {}): GameState {
     nextTradeRouteId: 1,
     nextNotificationId: 1,
     humanCiv: 0,
+    humanCivOrder: [],
     winner: null,
     victoryTypes: [...new Set(options.victoryTypes ?? VICTORY_TYPES)]
       .filter((type) => type !== 'diplomatic' || ruleset === 'gatheringStorm'),
@@ -331,14 +337,18 @@ export function createGame(options: NewGameOptions = {}): GameState {
   state.climateRemovableFeatureTotal = countClimateFeatures(state);
   state.climateFeaturesCleared = 0;
 
-  const human = makeCiv(0, humanCivId, true, false, undefined, leaderVariantByCiv.get(humanCivId));
-  state.civs.push(human);
+  for (const civId of humanCivIds) {
+    const playerCiv = makeCiv(state.civs.length, civId, true, false, undefined, leaderVariantByCiv.get(civId));
+    state.civs.push(playerCiv);
+    state.humanCivOrder!.push(playerCiv.id);
+  }
+  const human = state.civs[0];
   state.humanCiv = human.id;
 
   for (const civId of aiCivIds) {
     state.civs.push(makeCiv(state.civs.length, civId, false, false, undefined, leaderVariantByCiv.get(civId)));
   }
-  const matchCityStatePool = cityStatesForMatch(ruleset, enabledContentPacks, new Set([humanCivId, ...aiCivIds]));
+  const matchCityStatePool = cityStatesForMatch(ruleset, enabledContentPacks, new Set(majorCivIds));
   const csIds = rng.shuffle(matchCityStatePool.map((c) => c.id)).slice(0, Math.min(cityStateCount, matchCityStatePool.length));
   for (const csId of csIds) {
     const def = CITY_STATE_BY_ID[csId];

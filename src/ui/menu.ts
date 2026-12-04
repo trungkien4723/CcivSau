@@ -17,6 +17,8 @@ interface MenuOptions {
 interface StoredSettings {
   humanCiv: string;
   humanLeaderVariantId?: string;
+  humanPlayerCount: number;
+  hotSeatCivs: string[];
   civCount: number;
   cityStateCount: number;
   difficulty: string;
@@ -35,6 +37,8 @@ const SETTINGS_KEY = 'civsau-settings-v1';
 const DEFAULT_SETTINGS: StoredSettings = {
   humanCiv: 'rome',
   humanLeaderVariantId: undefined,
+  humanPlayerCount: 1,
+  hotSeatCivs: ['rome'],
   civCount: 8,
   cityStateCount: 12,
   difficulty: 'prince',
@@ -71,8 +75,22 @@ function loadSettings(): StoredSettings {
       : [];
     const cityStateCount = Math.min(Number.isFinite(parsed.cityStateCount) ? Math.max(0, Number(parsed.cityStateCount)) : DEFAULT_SETTINGS.cityStateCount,
       cityStateLimits(mapSize).max, cityStatesForGame(ruleset, enabledContentPacks).length);
+    const humanPlayerCount = Math.max(1, Math.min(4, Math.floor(Number(parsed.humanPlayerCount) || 1)));
+    const civLimits = civilizationLimits(mapSize);
+    const civCount = Math.max(humanPlayerCount, Math.min(civLimits.max, Math.max(2,
+      Number.isFinite(parsed.civCount) ? Math.floor(Number(parsed.civCount)) : civLimits.default)));
+    const primaryCiv = CIVS.some((civ) => civ.id === parsed.humanCiv) ? parsed.humanCiv! : DEFAULT_SETTINGS.humanCiv;
+    const hotSeatCivs = [primaryCiv, ...(Array.isArray(parsed.hotSeatCivs) ? parsed.hotSeatCivs : [])]
+      .filter((id, index, all): id is string => typeof id === 'string' && CIVS.some((civ) => civ.id === id) && all.indexOf(id) === index)
+      .slice(0, humanPlayerCount);
+    while (hotSeatCivs.length < humanPlayerCount) {
+      const next = CIVS.find((civ) => !hotSeatCivs.includes(civ.id));
+      if (!next) break;
+      hotSeatCivs.push(next.id);
+    }
     return {
-      ...DEFAULT_SETTINGS, ...parsed, mapSize, disasterIntensity, ruleset, enabledContentPacks, enabledModIds,
+      ...DEFAULT_SETTINGS, ...parsed, mapSize, disasterIntensity, ruleset, enabledContentPacks, enabledModIds, civCount,
+      humanCiv: primaryCiv, humanPlayerCount, hotSeatCivs,
       cityStateCount,
       victoryTypes: ruleset === 'gatheringStorm' ? victoryTypes : victoryTypes.filter((type) => type !== 'diplomatic'),
       gameSpeed: normalizeGameSpeed(parsed.gameSpeed),
@@ -124,9 +142,9 @@ export function showMainMenu(root: HTMLElement, opts: MenuOptions): void {
   const menu = el('div', { className: 'menu-screen' });
   const hero = el('div', { className: 'menu-hero' },
     el('div', { className: 'logo-mark', text: '⬢' }),
-    el('h1', { className: 'logo', text: 'CivSau' }),
-    el('p', { className: 'tagline', text: 'Build a civilization to stand the test of time.' }),
-    el('p', { className: 'menu-sub', text: 'An open-source 4X strategy game inspired by Civilization VI. Explore, expand, exploit, and exterminate — on the web and on Android.' }),
+    el('h1', { className: 'logo', text: 'CcivSau' }),
+    el('p', { className: 'tagline', text: 'Explore a world. Shape an empire.' }),
+    el('p', { className: 'menu-sub', text: 'An independent open-source 4X strategy game. Explore, expand, and shape an empire across a hex world.' }),
   );
 
   const actions = el('div', { className: 'menu-actions' });
@@ -152,7 +170,7 @@ export function showMainMenu(root: HTMLElement, opts: MenuOptions): void {
 
   menu.append(hero, actions, features,
     el('div', { className: 'menu-footer' },
-      el('span', { text: 'GPL-3.0-or-later · Original code and art · Inspired by Civilization VI and Unciv' }),
+      el('span', { text: 'GPL-3.0-or-later · Independent project · See PROJECT.md for attribution and trademark information.' }),
     ),
   );
   root.append(menu);
@@ -169,7 +187,7 @@ function feature(icon: string, title: string, desc: string): HTMLElement {
 }
 
 function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptions): void {
-  const settings = { ...initial };
+  const settings = { ...initial, hotSeatCivs: [...initial.hotSeatCivs] };
   let cityStateInput: HTMLInputElement | undefined;
   const refreshCityStateCount = () => {
     if (!cityStateInput) return;
@@ -208,8 +226,10 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
         style: { '--civ-color': civ.color, '--civ-color2': civ.color2 },
         onclick: () => {
           settings.humanCiv = civ.id;
+          settings.hotSeatCivs[0] = civ.id;
           settings.humanLeaderVariantId = undefined;
           civSelect.value = civ.id;
+          renderHotSeatPlayers();
           refreshLeaderOptions();
           renderCivs();
           renderInfo();
@@ -269,7 +289,9 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
 
   const civSelect = addSelect('Civilization', settings.humanCiv, CIVS.map((c) => ({ value: c.id, label: `${c.name} — ${c.leader}` })), (v) => {
     settings.humanCiv = v;
+    settings.hotSeatCivs[0] = v;
     settings.humanLeaderVariantId = undefined;
+    renderHotSeatPlayers();
     refreshLeaderOptions();
     renderCivs();
     renderInfo();
@@ -295,6 +317,49 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
     }
   };
   refreshLeaderOptions();
+  addSelect('Local human players', String(settings.humanPlayerCount), [1, 2, 3, 4].map((count) => ({
+    value: String(count), label: count === 1 ? '1 player' : `${count} players (Hot Seat)`,
+  })), (value) => {
+    settings.humanPlayerCount = Number(value);
+    settings.hotSeatCivs = settings.hotSeatCivs.slice(0, settings.humanPlayerCount);
+    while (settings.hotSeatCivs.length < settings.humanPlayerCount) {
+      const next = CIVS.find((civ) => !settings.hotSeatCivs.includes(civ.id));
+      if (next) settings.hotSeatCivs.push(next.id);
+    }
+    settings.civCount = Math.max(settings.civCount, settings.humanPlayerCount);
+    civCountInput.value = String(settings.civCount);
+    renderHotSeatPlayers();
+  });
+  const hotSeatFields = el('div', { className: 'hotseat-player-fields' });
+  controls.append(hotSeatFields);
+  function renderHotSeatPlayers(): void {
+    hotSeatFields.innerHTML = '';
+    const usedCivs = new Set([settings.humanCiv]);
+    for (let player = 1; player < settings.humanPlayerCount; player++) {
+      if (usedCivs.has(settings.hotSeatCivs[player])) {
+        settings.hotSeatCivs[player] = CIVS.find((civ) => !usedCivs.has(civ.id))?.id ?? settings.hotSeatCivs[player];
+      }
+      usedCivs.add(settings.hotSeatCivs[player]);
+    }
+    for (let player = 1; player < settings.humanPlayerCount; player++) {
+      const select = el('select', {
+        className: 'select',
+        onchange: (event) => {
+          settings.hotSeatCivs[player] = (event.target as HTMLSelectElement).value;
+          renderHotSeatPlayers();
+        },
+      });
+      const usedByOthers = new Set(settings.hotSeatCivs.filter((_, index) => index !== player));
+      for (const civ of CIVS) {
+        if (usedByOthers.has(civ.id)) continue;
+        const option = el('option', { text: `${civ.name} — ${civ.leader}`, attrs: { value: civ.id } });
+        if (civ.id === settings.hotSeatCivs[player]) option.selected = true;
+        select.append(option);
+      }
+      hotSeatFields.append(el('label', { className: 'field' }, el('span', { text: `Player ${player + 1} civilization` }), select));
+    }
+  }
+  renderHotSeatPlayers();
   addSelect('Difficulty', settings.difficulty, DIFFICULTIES.map((d) => ({ value: d.id, label: d.name })), (v) => { settings.difficulty = v; });
   addSelect('Ruleset', settings.ruleset, [
     { value: 'base', label: 'Base Game' },
@@ -364,6 +429,7 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
     else settings.cityStateCount = Math.min(settings.cityStateCount, maxCityStates);
     if (followedCivDefault) settings.civCount = nextCivs.default;
     else settings.civCount = Math.min(settings.civCount, nextCivs.max);
+    settings.civCount = Math.max(settings.civCount, settings.humanPlayerCount);
     civCountInput.max = String(nextCivs.max);
     civCountInput.value = String(settings.civCount);
     if (cityStateInput) {
@@ -373,7 +439,7 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
   });
   const civLimits = civilizationLimits(settings.mapSize);
   civCountInput = addNumber('Major civilizations', settings.civCount, 2, civLimits.max, (v) => {
-    settings.civCount = Math.max(2, Math.min(civilizationLimits(settings.mapSize).max, v));
+    settings.civCount = Math.max(settings.humanPlayerCount, Math.min(civilizationLimits(settings.mapSize).max, v));
     civCountInput.value = String(settings.civCount);
   });
   const currentCityStateMax = () => Math.min(cityStateLimits(settings.mapSize).max,
@@ -424,6 +490,7 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
     const size = sizeFor(settings.mapSize);
     const options: NewGameOptions = {
       humanCiv: settings.humanCiv,
+      humanCivs: settings.hotSeatCivs.slice(0, settings.humanPlayerCount),
       humanLeaderVariantId: settings.humanLeaderVariantId,
       civCount: settings.civCount,
       cityStateCount: settings.cityStateCount,
@@ -480,7 +547,7 @@ function importSave(opts: MenuOptions): void {
       opts.onStart(state);
     } catch (err) {
       console.error(err);
-      toast('That file is not a valid CivSau save.', 'bad');
+      toast('That file is not a valid CcivSau save.', 'bad');
     }
   });
   document.body.append(input);
@@ -489,13 +556,13 @@ function importSave(opts: MenuOptions): void {
 }
 
 function showAbout(): void {
-  const m = modal('About CivSau');
+  const m = modal('About CcivSau');
   m.body.append(
-    el('p', { text: 'CivSau is an open-source, Civ 6-inspired 4X strategy game. It is built with TypeScript and Canvas 2D, runs entirely in the browser, and can be installed as a PWA on Android.' }),
+    el('p', { text: 'CcivSau is an independent open-source 4X strategy game built with TypeScript and Canvas 2D.' }),
     el('p', { text: 'The game includes hex maps, cities and districts, technology and civics trees, governments and policy cards, religions, great people, trade routes, diplomacy, city-states, barbarians, natural wonders and five victory conditions.' }),
     el('div', { className: 'about-grid' },
       el('div', {}, el('h3', { text: 'License' }), el('p', { text: 'GPL-3.0-or-later. The source code is free to use, study, modify and redistribute under the same license.' })),
-      el('div', {}, el('h3', { text: 'Credits' }), el('p', { text: 'Gameplay design inspired by Civilization VI (Firaxis Games) and Unciv. All code, data and graphics in CivSau are original or generated for this project.' })),
+      el('div', {}, el('h3', { text: 'Credits' }), el('p', { text: 'CcivSau is an independent project informed by historical strategy games, including Sid Meier’s Civilization VI. It is not affiliated with or endorsed by Take-Two Interactive, 2K, or Firaxis Games. No Civilization VI game files or official artwork are included. See PROJECT.md for license and trademark information.' })),
       el('div', {}, el('h3', { text: 'Privacy' }), el('p', { text: 'No accounts, analytics or tracking. Saves are stored locally in your browser. Export a save file to move it between devices.' })),
       el('div', {}, el('h3', { text: 'Era' }), el('p', { text: `${ERA_ICON.ancient} Ancient → ${ERA_ICON.future} Future. Can you stand the test of time?` })),
     ),

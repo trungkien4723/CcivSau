@@ -111,35 +111,25 @@ function nearestEnemyCity(state: GameState, civ: Civ, from: Tile): City | undefi
   return best;
 }
 
-function nearestBarbCamp(state: GameState, civ: Civ, from: Tile): Tile | undefined {
-  let best: Tile | undefined;
-  let bestDist = Infinity;
-  for (const t of state.tiles) {
-    if (!t.barbCamp) continue;
-    const d = tileDistance(from, t);
-    if (d < bestDist) {
-      bestDist = d;
-      best = t;
-    }
-  }
-  return best;
+function nearestBarbCamp(state: GameState, civ: Civ, unit: Unit, from: Tile): Tile | undefined {
+  return state.tiles.filter((tile) => tile.barbCamp)
+    .sort((a, b) => tileDistance(from, a) - tileDistance(from, b))
+    .find((camp) => !!findPath(state, unit, camp.q, camp.r) ||
+      !!findPathToAdjacent(state, unit, camp.q, camp.r));
 }
 
-function nearestUnexplored(state: GameState, civ: Civ, from: Tile, maxDist = 18): Tile | undefined {
-  let best: Tile | undefined;
-  let bestScore = -Infinity;
-  for (const t of state.tiles) {
-    if (civ.explored[`${t.q},${t.r}`]) continue;
-    if (t.terrain === 'ocean' || t.terrain === 'mountain') continue;
-    const d = tileDistance(from, t);
-    if (d > maxDist) continue;
-    const score = -d + (t.naturalWonder ? 8 : 0) + (t.goodyHut ? 5 : 0);
-    if (score > bestScore) {
-      bestScore = score;
-      best = t;
-    }
-  }
-  return best;
+function nearestUnexplored(state: GameState, civ: Civ, unit: Unit, from: Tile, maxDist = 18): Tile | undefined {
+  const candidates = state.tiles.filter((tile) => !civ.explored[`${tile.q},${tile.r}`] &&
+    !(tile.q === unit.q && tile.r === unit.r) && tile.terrain !== 'ocean' && tile.terrain !== 'mountain' &&
+    tileDistance(from, tile) <= maxDist)
+    .sort((a, b) => {
+      const score = (tile: Tile) => -tileDistance(from, tile) + (tile.naturalWonder ? 8 : 0) + (tile.goodyHut ? 5 : 0);
+      return score(b) - score(a);
+    });
+  // The closest unknown hex may sit behind a closed foreign border or be
+  // blocked by units. Skip unreachable goals so explorers do not idle on the
+  // same failed path every turn.
+  return candidates.slice(0, 12).find((tile) => !!findPath(state, unit, tile.q, tile.r));
 }
 
 function moveToward(state: GameState, unit: Unit, q: number, r: number, maxCost?: number): boolean {
@@ -640,7 +630,7 @@ function aiSiegeSupport(state: GameState, unit: Unit): void {
 function aiScout(state: GameState, civ: Civ, unit: Unit): void {
   const here = getTile(state, unit.q, unit.r);
   if (!here) return;
-  const target = nearestUnexplored(state, civ, here, 22);
+  const target = nearestUnexplored(state, civ, unit, here, 22);
   if (target) {
     if (target.q === unit.q && target.r === unit.r) {
       unit.moves = 0;
@@ -755,7 +745,7 @@ function aiMilitary(state: GameState, civ: Civ, unit: Unit): void {
   }
 
   // Clear barbarian camps near our territory.
-  const camp = nearestBarbCamp(state, civ, here);
+  const camp = nearestBarbCamp(state, civ, unit, here);
   if (camp) {
     const d = tileDistance(here, camp);
     if (d <= 8) {
@@ -763,7 +753,8 @@ function aiMilitary(state: GameState, civ: Civ, unit: Unit): void {
         moveAlongPath(state, unit, [camp]);
         return;
       }
-      moveToward(state, unit, camp.q, camp.r);
+      const path = findPath(state, unit, camp.q, camp.r) ?? findPathToAdjacent(state, unit, camp.q, camp.r);
+      if (path) moveAlongPath(state, unit, path.tiles);
       return;
     }
   }
@@ -781,7 +772,7 @@ function aiMilitary(state: GameState, civ: Civ, unit: Unit): void {
     }
   }
   // Otherwise explore.
-  const target = nearestUnexplored(state, civ, here, 16);
+  const target = nearestUnexplored(state, civ, unit, here, 16);
   if (target) {
     moveToward(state, unit, target.q, target.r);
     return;

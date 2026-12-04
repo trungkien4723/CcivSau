@@ -980,12 +980,12 @@ export function declareWar(state: GameState, attackerId: number, defenderId: num
       participant.flags['warsParticipated'] = 1;
     }
   }
-  if (attacker.isHuman || defender.isHuman) {
-    const human = attacker.isHuman ? attacker : defender;
-    const other = attacker.isHuman ? defender : attacker;
+  const humanParties = [attacker, defender].filter((civ) => civ.isHuman);
+  for (const human of humanParties) {
+    const other = human.id === attacker.id ? defender : attacker;
     state.notifications.push({
       id: state.nextNotificationId++, turn: state.turn, civ: human.id,
-      text: attacker.isHuman
+      text: human.id === attacker.id
         ? `You have declared war on ${other.leader} of ${other.civ}.${removedEnvoys ? ` Your ${removedEnvoys} Envoy${removedEnvoys === 1 ? '' : 's'} there have been removed.` : ''}`
         : `${other.leader} of ${other.civ} has declared war on you!`,
       type: 'war',
@@ -998,7 +998,8 @@ export function makePeace(state: GameState, aId: number, bId: number, acceptedBy
   const a = getCiv(state, aId);
   const b = getCiv(state, bId);
   if (!a || !b) return false;
-  const humanParty = a.isHuman ? a : b.isHuman ? b : undefined;
+  const humanParties = [a, b].filter((civ) => civ.isHuman);
+  const humanParty = humanParties.find((civ) => civ.id === acceptedByHumanId) ?? humanParties[0];
   // AI diplomacy must offer peace to a human and wait for an explicit player
   // action. Keep this invariant at the mutation boundary so a new call site
   // cannot silently end the player's war again.
@@ -1032,13 +1033,14 @@ export function makePeace(state: GameState, aId: number, bId: number, acceptedBy
   da.attitude = Math.max(da.attitude, -30);
   db.attitude = Math.max(db.attitude, -30);
   syncSuzerainWars(state);
-  if (a.isHuman || b.isHuman) {
-    const human = a.isHuman ? a : b;
-    const other = a.isHuman ? b : a;
-    state.notifications.push({
-      id: state.nextNotificationId++, turn: state.turn, civ: human.id,
-      text: `Peace has been made with ${other.leader} of ${other.civ}.`, type: 'diplo',
-    });
+  if (humanParties.length) {
+    for (const human of humanParties) {
+      const other = human.id === a.id ? b : a;
+      state.notifications.push({
+        id: state.nextNotificationId++, turn: state.turn, civ: human.id,
+        text: `Peace has been made with ${other.leader} of ${other.civ}.`, type: 'diplo',
+      });
+    }
   }
   return true;
 }

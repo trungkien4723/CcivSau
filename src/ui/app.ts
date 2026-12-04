@@ -149,6 +149,7 @@ export class GameApp {
   private placementBanner!: HTMLElement;
   private busyOverlay!: HTMLElement;
   private busy = false;
+  private hotSeatHandoffActive = false;
   private lastNotificationId = 0;
   private unread = 0;
   private pointers = new Map<number, { x: number; y: number }>();
@@ -383,6 +384,10 @@ export class GameApp {
   }
 
   private onKey(ev: KeyboardEvent): void {
+    if (this.hotSeatHandoffActive) {
+      ev.preventDefault();
+      return;
+    }
     const target = ev.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) return;
     if (document.querySelector('.modal-backdrop')) {
@@ -906,6 +911,11 @@ export class GameApp {
           : isCity ? attackCityAction(this.state, unit.id, target.id, mode)
           : attackUnitAction(this.state, unit.id, target.id, mode);
         if (!result.ok) toast(result.reason ?? 'Cannot attack that target.', 'bad');
+        else if (result.combat) {
+          const c = result.combat;
+          const outcome = c.cityCaptured ? ' · city captured' : c.captured ? ' · unit captured' : c.killed ? ' · target defeated' : '';
+          toast(`Combat · dealt ${c.defenderDamage ?? 0} damage${c.attackerDamage ? ` · took ${c.attackerDamage}` : ''}${outcome}`, 'war', 4500);
+        }
         else if (isCity && target.owner === unit.owner && owner !== unit.owner &&
           (canLiberateCityAction(this.state, target.id).ok || canRazeCityAction(this.state, target.id).ok)) {
           this.openCityCaptureChoice(target.id);
@@ -1102,6 +1112,8 @@ export class GameApp {
   private renderTopbar(): void {
     const state = this.state;
     const civ = this.human;
+    const livingHotSeatPlayers = (state.humanCivOrder ?? [state.humanCiv]).filter((id) => state.civs[id]?.alive);
+    const currentHotSeatPlayer = livingHotSeatPlayers.indexOf(civ.id) + 1;
     const y = civYields(state, civ);
     const diff = state.difficulty;
     clear(this.topbarStatus);
@@ -1175,6 +1187,9 @@ export class GameApp {
       el('div', { className: 'turn-box' },
         el('div', { className: 'turn-num', text: String(state.turn) }),
         el('div', { className: 'turn-label', text: `/${state.turnLimit}` }),
+        (state.humanCivOrder?.length ?? 0) > 1
+          ? el('div', { className: 'turn-label', text: `Player ${currentHotSeatPlayer}/${livingHotSeatPlayers.length}` })
+          : null,
       ),
       button(nextLabel, `btn ${needs.congress || needs.dedication || needs.research || needs.civic || needs.production || needs.policies ? 'btn-gold' : 'btn-primary'} next-turn`, nextAction, { disabled: this.busy, title: needs.congress ? 'Cast the required World Congress vote' : needs.policies ? 'Fill all Government policy slots before ending the turn' : needs.dedication ? 'Choose this Era’s Dedication' : 'End turn (Space)' }),
       hasMovable && !needs.dedication && !needs.congress ? button('End Turn', 'btn btn-ghost end-turn-alt', () => this.endTurn(), { disabled: this.busy || needs.policies, title: needs.policies ? 'Fill all Government policy slots first' : 'End turn now' }) : null,
@@ -2786,6 +2801,7 @@ export class GameApp {
               : cityBombardAction(this.state, city.id, target.id);
           dialog.close();
           if (!result.ok) toast(result.reason ?? 'Cannot bombard that target.', 'bad');
+          else if (result.combat) toast(`Bombardment · dealt ${result.combat.defenderDamage ?? 0} damage${result.combat.killed ? ' · target defeated' : ''}`, 'war', 4000);
           this.refresh();
         }),
       ));
@@ -2961,17 +2977,41 @@ export class GameApp {
     this.busyOverlay.classList.remove('hidden');
     const beforeNotes = this.state.notifications.length;
     window.setTimeout(() => {
+      let nextHumanPlayer = false;
+      let turnAdvanced = false;
+      let turnError: string | undefined;
       try {
-        endTurnAction(this.state);
+        const result = endTurnAction(this.state);
+        if (!result.ok) turnError = result.reason ?? 'Could not end the turn.';
+        nextHumanPlayer = !!result.nextHumanPlayer;
+        turnAdvanced = !!result.turnAdvanced;
       } catch (err) {
         console.error(err);
-        toast('Something went wrong while ending the turn. The game has been saved.', 'bad', 6000);
+        turnError = 'Something went wrong while ending the turn. The game has been saved.';
         autosave(this.state);
       }
       this.busy = false;
       this.busyOverlay.classList.add('hidden');
+      if (turnError) {
+        toast(turnError, 'bad', 6000);
+        this.refresh();
+        return;
+      }
+      if (nextHumanPlayer && !turnAdvanced) {
+        this.selectedUnitId = null;
+        this.selectedCityId = null;
+        this.selectedTileKey = null;
+        this.pendingAttack = null;
+        this.placement = null;
+        this.refresh();
+        this.showHotSeatHandoff();
+        return;
+      }
       this.processNewNotifications(beforeNotes);
-      if (this.selectedUnitId !== null && !this.state.units.some((u) => u.id === this.selectedUnitId)) this.selectedUnitId = null;
+      if (this.selectedUnitId !== null) {
+        const selected = this.state.units.find((unit) => unit.id === this.selectedUnitId);
+        if (!selected || selected.owner !== this.human.id || !unitAwaitsOrders(selected)) this.selectedUnitId = null;
+      }
       if (this.selectedCityId !== null && !this.state.cities.some((c) => c.id === this.selectedCityId)) this.selectedCityId = null;
       this.updateOverlays();
       this.refresh();
@@ -2980,6 +3020,14 @@ export class GameApp {
         const human = this.human;
         const y = civYields(this.state, human);
         toast(`Turn ${this.state.turn} · +${fmt(y.science, 1)} science · +${fmt(y.culture, 1)} culture · ${y.goldIncome >= 0 ? '+' : ''}${fmt(y.goldIncome, 1)} gold`, 'info', 3000);
+        if (nextHumanPlayer) {
+          this.selectedUnitId = null;
+          this.selectedCityId = null;
+          this.selectedTileKey = null;
+          this.refresh();
+          this.showHotSeatHandoff();
+          return;
+        }
         const completedRoute = this.state.notifications.slice(beforeNotes)
           .find((notification) => notification.civ === human.id && notification.traderUnitId !== undefined);
         const completedTrader = completedRoute?.traderUnitId === undefined
@@ -2995,6 +3043,36 @@ export class GameApp {
         }
       }
     }, 40);
+  }
+
+  private showHotSeatHandoff(): void {
+    this.hotSeatHandoffActive = true;
+    const next = this.human;
+    const overlay = el('div', { className: 'hotseat-handoff' },
+      el('div', { className: 'hotseat-handoff-card' },
+        el('div', { className: 'hotseat-handoff-icon', text: '♟' }),
+        el('h2', { text: `Pass the device to ${civLeader(next)} of ${civDisplayNameFor(next)}` }),
+        el('p', { text: 'The map is hidden until the next player is ready.' }),
+        button(`Continue as ${civLeader(next)}`, 'btn btn-primary btn-lg', () => {
+          this.hotSeatHandoffActive = false;
+          overlay.remove();
+          this.refresh();
+          if (next.isHuman && Object.values(next.diplomacy).some((relation) => !!relation.tradeOfferPending)) {
+            openDiplomacyPanel(this);
+            return;
+          }
+          const waitingTrader = this.state.units.find((unit) => unit.owner === next.id && unit.type === 'trader' &&
+            unit.tradeRouteId === undefined && !unit.tradeRouteLockedUntilNextTurn && unit.moves > 0);
+          if (waitingTrader) this.selectUnit(waitingTrader.id);
+          else {
+            this.focusInitial();
+            this.showPendingGreetings();
+          }
+        }),
+      ),
+    );
+    document.body.append(overlay);
+    overlay.querySelector('button')?.focus();
   }
 
   private processNewNotifications(beforeNotes: number): void {
@@ -3093,7 +3171,7 @@ export class GameApp {
     }
     if (!winner) return;
     const civ = this.state.civs[winner.civ];
-    const humanWon = winner.civ === this.state.humanCiv;
+    const humanWon = (this.state.humanCivOrder ?? [this.state.humanCiv]).includes(winner.civ);
     const screen = el('div', { className: 'victory-screen' },
       el('div', { className: 'victory-modal' },
         el('div', { className: 'victory-big-icon', text: humanWon ? '🏆' : '🌍' }),

@@ -1,63 +1,35 @@
-# CivSau
+# CcivSau
 
-**CivSau** is an open-source, Civilization VI–inspired 4X strategy game.
-It runs in the browser and as an installable PWA (Android via TWA/Bubblewrap),
-uses simple vector/emoji graphics, and is built with TypeScript + Vite + Canvas 2D.
+CcivSau is an independent, open-source turn-based 4X strategy game for the web. It is inspired by historical empire-building games and is implemented with TypeScript, Vite, and Canvas 2D.
 
-- License: GPL-3.0-or-later
-- Live: https://civsau.pages.dev
+See [PROJECT.md](PROJECT.md) for the project overview, architecture, contribution notes, and intellectual-property notices.
 
-## Features
+## Current features
 
-- Hex map (axial coords, pointy-top) with terrain, features, resources, rivers, fresh water
-- Cities, population, housing, amenities, districts with adjacency bonuses
-- Tech and civics trees with boosts/inspirations
-- Governments and policy cards
-- Religions and beliefs
-- Great people, trade routes, diplomacy, city-states/envoys
-- Barbarians, goody huts, natural wonders, eras/ages
-- Unit promotions, all four victory types + score victory
-- AI opponents and city-state AI
-- Data-only balance mods in `mods/`, selectable per new game
-
-## Civilizations
-
-20 playable civilizations: Rome, Egypt, Greece, China, Japan, America, England,
-France, Germany, Russia, India, Aztec, Mongolia, Brazil, Arabia, Norway, Scythia,
-Babylon, Persia, Vietnam — each with a unique unit/building/district/improvement.
+- Hex maps with terrain, rivers, resources, natural wonders, exploration, and fog of war
+- Cities, population, districts, adjacency, buildings, production queues, and tile purchases
+- Technology and civics progression, governments, and policy cards
+- Diplomacy, trade tables, trade routes, city-states, envoys, and alliances
+- Religions, Great People, espionage, eras, disasters, and victory conditions
+- 50 civilization identities with alternate leaders and unique gameplay content
+- Local Hot Seat mode for up to four human players sharing one device
+- Data-only balance mods in `mods/`
 
 ## Development
 
 ```bash
 npm install
-npm run dev        # Vite dev server
-npm run build      # tsc --noEmit && vite build
-npm test           # Vitest
-npm run sim        # headless AI simulation
+npm run dev
+npm run build
+npm run sim
 ```
 
-## Android (PWA / TWA)
+Game rules and state are in `src/game/`. Canvas rendering and interface code are in `src/ui/`. The mod format and its current limits are described in [mods/README.md](mods/README.md).
 
-The app is a PWA. To ship to Google Play, wrap it with Bubblewrap:
+## License
 
-```bash
-npm install -g @bubblewrap/cli
-bubblewrap init --manifest https://civsau.pages.dev/manifest.webmanifest
-bubblewrap build
-```
+The project is licensed under [GNU GPL version 3 or later](LICENSE). Names and marks belonging to third parties are not covered by that license; see [PROJECT.md](PROJECT.md).
 
-No Android SDK/Java is required locally for the web build; Bubblewrap handles
-the TWA packaging.
+The web app is available at <https://civsau.pages.dev>.
 
-## Contributing
-
-Pull requests welcome. Please keep `npm run build` and `npm test` green.
-Game logic lives in `src/game/` (pure, deterministic, serializable);
-rendering and UI live in `src/ui/`.
-
-## Mods
-
-Create a folder under `mods/` with a `mod.json` file to add a selectable,
-data-only balance mod. See [mods/README.md](mods/README.md) and the example
-mod for the format and its current limits. Mods are selected per new game and
-their IDs are stored with the save.
+Instructions for building the Android APK and Windows installer are in [BUILDING.md](BUILDING.md).

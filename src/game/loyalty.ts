@@ -268,9 +268,12 @@ function makeFreeCity(state: GameState, city: City, formerOwner: Civ): void {
         if (civ.diplomacy[formerOwner.id]) delete civ.diplomacy[formerOwner.id].cityStateQuest;
       }
     }
-    if (formerOwner.isHuman) {
+    const livingHumanCivs = (state.humanCivOrder ?? [formerOwner.id]).filter((id) => state.civs[id]?.alive);
+    if (formerOwner.isHuman && livingHumanCivs.length === 0) {
       state.defeated = true;
       state.defeatReason = 'elimination';
+    }
+    if (formerOwner.isHuman) {
       state.notifications.push({
         id: state.nextNotificationId++, turn: state.turn, civ: formerOwner.id,
         text: 'Your civilization has been eliminated.', type: 'bad',

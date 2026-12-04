@@ -1,5 +1,5 @@
 /* ---------------------------------------------------------------------------
-   CivSau — UI styles
+   CcivSau — UI styles
    --------------------------------------------------------------------------- */
 
 :root {
@@ -45,6 +45,9 @@ body {
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; }
+.trade-number-control { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.trade-number-control > .input { flex: 1 1 52px; width: 52px; min-width: 44px; padding-inline: 5px; }
+.trade-step { min-width: 36px; min-height: 36px; padding: 4px; font-size: 12px; }
 h1, h2, h3, h4, p { margin: 0; }
 h1, h2, h3 { font-weight: 700; letter-spacing: -0.01em; }
 a { color: var(--teal); }
@@ -353,7 +356,31 @@ button[hidden] { display: none !important; }
 .selected-civ-info h2 { font-family: var(--serif); font-size: 21px; }
 .ability-line { color: var(--gold-2); font-size: 13px; margin-top: 3px; }
 .setup-controls { display: flex; flex-direction: column; gap: 10px; max-height: 46vh; overflow-y: auto; padding-right: 3px; }
+.hotseat-player-fields { display: flex; flex-direction: column; gap: 10px; }
 .setup-start { margin-top: 16px; display: flex; flex-direction: column; gap: 8px; }
+
+.hotseat-handoff {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: radial-gradient(ellipse at center, #1a2934 0%, #080e13 72%);
+}
+.hotseat-handoff-card {
+  width: min(520px, 100%);
+  padding: 32px;
+  text-align: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 18px;
+  background: linear-gradient(180deg, #172530, #101820);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, .55);
+}
+.hotseat-handoff-icon { color: var(--gold); font-size: 42px; margin-bottom: 12px; }
+.hotseat-handoff-card h2 { font-family: var(--serif); margin-bottom: 10px; }
+.hotseat-handoff-card p { color: var(--muted); margin-bottom: 22px; }
+.turn-box { min-width: 56px; }
 
 /* ---------------------------------------------------------------------------
    Game shell

@@ -40,7 +40,7 @@ export function deserializeGame(raw: string): GameState {
   state.strategicResourceAccessDeals ??= [];
   const saveVersion = parsed.version ?? 1;
   if (!Number.isInteger(saveVersion) || saveVersion < 1) throw new Error('Invalid save version.');
-  if (saveVersion > SAVE_VERSION) throw new Error('This save was created by a newer version of CivSau.');
+  if (saveVersion > SAVE_VERSION) throw new Error('This save was created by a newer version of CcivSau.');
   if (!state.tiles || !state.civs || !state.units) throw new Error('Save file is missing game data.');
   if (saveVersion < 93) {
     // Older saves did not retain the original spawn point; the capital is the
@@ -55,7 +55,7 @@ export function deserializeGame(raw: string): GameState {
   }
   if (saveVersion < 82) {
     // Lake Baikal is a cosmetic name for an ordinary lake in Civ VI, not a
-    // Natural Wonder. Older CivSau saves incorrectly represented it as one.
+    // Natural Wonder. Older CcivSau saves incorrectly represented it as one.
     for (const tile of state.tiles) {
       if (tile.naturalWonder === 'tundra') tile.naturalWonder = undefined;
     }

@@ -3834,9 +3834,12 @@ export function captureCity(state: GameState, city: City, newOwner: number, tran
         if (otherCiv.alive) updateWarWearinessAmenities(state, otherCiv);
       }
       state.units = state.units.filter((u) => u.owner !== oldOwner);
-      if (oldCiv.isHuman) {
+      const livingHumanCivs = (state.humanCivOrder ?? [oldOwner]).filter((id) => state.civs[id]?.alive);
+      if (oldCiv.isHuman && livingHumanCivs.length === 0) {
         state.defeated = true;
         state.defeatReason = 'elimination';
+      }
+      if (oldCiv.isHuman) {
         state.notifications.push({
           id: state.nextNotificationId++, turn: state.turn, civ: oldOwner,
           text: 'Your civilization has been eliminated.', type: 'bad',

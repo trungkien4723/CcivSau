@@ -1,4 +1,4 @@
-# CivSau mods
+# CcivSau mods
 
 Mods live outside `src/` so their data stays separate from the game engine. The
 first supported format is **data-only balance mods**: JSON can add numeric
@@ -38,6 +38,6 @@ need dedicated data/API support; arbitrary code mods are not loaded.
 
 ## Distribution
 
-Mods placed here are included when building or self-hosting CivSau. A static
+Mods placed here are included when building or self-hosting CcivSau. A static
 Cloudflare deployment cannot discover files added to a player's computer; a
 future in-game import/share flow can build on this format.

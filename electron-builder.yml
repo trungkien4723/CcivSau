@@ -1,0 +1,20 @@
+appId: org.ccivsau.strategy
+productName: CcivSau
+directories:
+  output: artifacts/desktop
+files:
+  - electron/main.cjs
+  - dist/**
+  - package.json
+  - LICENSE
+  - PROJECT.md
+asar: true
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true

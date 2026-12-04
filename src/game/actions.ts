@@ -8,7 +8,7 @@ import {
   productionOptions, queueItem, purchaseCityTile, swapCityTileOwnership, canLiberateCity, liberateCity, canRazeCity, razeCity,
 } from './cities';
 import {
-  attackTargets, canAttackCity, canAttackDefensibleDistrict, canAttackUnit, canTheologicalCombat, combatPrediction, encampmentBombardTargets, oppidumBombardTargets, resolveAirPillage, resolveCityBombard, resolveCityCombat, resolveDefensibleDistrictCombat, resolveEncampmentBombard, resolveOppidumBombard, resolveTheologicalCombat, resolveUnitCombat, type UnitAttackMode,
+  attackTargets, canAttackCity, canAttackDefensibleDistrict, canAttackUnit, canTheologicalCombat, combatPrediction, encampmentBombardTargets, oppidumBombardTargets, resolveAirPillage, resolveCityBombard, resolveCityCombat, resolveDefensibleDistrictCombat, resolveEncampmentBombard, resolveOppidumBombard, resolveTheologicalCombat, resolveUnitCombat, type CombatResult, type UnitAttackMode,
 } from './combat';
 import {
   buildImprovement, canConvertAdjacentBarbarians, canHarvestFeature, canHarvestResource, canHealReligiousUnits, canRushDistrictWithBuilder, canRushEngineeringDistrict, canRushWonderWithBuilder, canUseRoyalSociety, useRoyalSociety, convertAdjacentBarbarians, canManuallyDisbandUnit, disbandUnit, establishRouteWithUnit, canFortifyUnit, fortifyUnit, sleepUnit, wakeUnit, foundCityWithUnit, healReligiousUnits,
@@ -56,6 +56,10 @@ import { castNobelCompetitionVote } from './swedenCompetitions';
 export interface ActionResult {
   ok: boolean;
   reason?: string;
+  nextHumanPlayer?: boolean;
+  turnAdvanced?: boolean;
+  pendingTradeOffer?: boolean;
+  combat?: CombatResult;
 }
 
 function humanCiv(state: GameState): Civ | undefined {
@@ -203,7 +207,7 @@ export function attackUnitAction(state: GameState, attackerId: number, defenderI
   if (!attacker || !defender) return { ok: false, reason: 'No such unit.' };
   if (!canAttackUnit(state, attacker, defender, false, mode)) return { ok: false, reason: 'Cannot attack that unit.' };
   const result = resolveUnitCombat(state, attacker, defender, mode);
-  return result.ok ? { ok: true } : { ok: false, reason: result.reason };
+  return result.ok ? { ok: true, combat: result } : { ok: false, reason: result.reason };
 }
 
 export function theologicalCombatAction(state: GameState, attackerId: number, defenderId: number): ActionResult {
@@ -211,7 +215,7 @@ export function theologicalCombatAction(state: GameState, attackerId: number, de
   const defender = state.units.find((unit) => unit.id === defenderId);
   if (!attacker || !defender) return { ok: false, reason: 'No such unit.' };
   const result = resolveTheologicalCombat(state, attacker, defender);
-  return result.ok ? { ok: true } : { ok: false, reason: result.reason };
+  return result.ok ? { ok: true, combat: result } : { ok: false, reason: result.reason };
 }
 
 export function attackCityAction(state: GameState, attackerId: number, cityId: number, mode?: UnitAttackMode): ActionResult {
@@ -220,7 +224,7 @@ export function attackCityAction(state: GameState, attackerId: number, cityId: n
   if (!attacker || !city) return { ok: false, reason: 'No such target.' };
   if (!canAttackCity(state, attacker, city, false, mode)) return { ok: false, reason: 'Cannot attack that city.' };
   const result = resolveCityCombat(state, attacker, city, mode);
-  return result.ok ? { ok: true } : { ok: false, reason: result.reason };
+  return result.ok ? { ok: true, combat: result } : { ok: false, reason: result.reason };
 }
 
 export function attackDefensibleDistrictAction(state: GameState, attackerId: number, q: number, r: number, mode?: UnitAttackMode): ActionResult {
@@ -231,7 +235,7 @@ export function attackDefensibleDistrictAction(state: GameState, attackerId: num
     return { ok: false, reason: 'Cannot attack that defensible district.' };
   }
   const result = resolveDefensibleDistrictCombat(state, attacker, tile, mode);
-  return result.ok ? { ok: true } : { ok: false, reason: result.reason };
+  return result.ok ? { ok: true, combat: result } : { ok: false, reason: result.reason };
 }
 
 export function airPillageAction(state: GameState, unitId: number, q: number, r: number): ActionResult {
@@ -247,7 +251,7 @@ export function cityBombardAction(state: GameState, cityId: number, targetId: nu
   const target = state.units.find((u) => u.id === targetId);
   if (!city || !target) return { ok: false, reason: 'No such city or target.' };
   const result = resolveCityBombard(state, city, target);
-  return result.ok ? { ok: true } : { ok: false, reason: result.reason };
+  return result.ok ? { ok: true, combat: result } : { ok: false, reason: result.reason };
 }
 
 export function encampmentBombardAction(state: GameState, cityId: number, targetId: number): ActionResult {
@@ -258,7 +262,7 @@ export function encampmentBombardAction(state: GameState, cityId: number, target
     return { ok: false, reason: 'This Encampment cannot bombard that unit.' };
   }
   const result = resolveEncampmentBombard(state, city, target);
-  return result.ok ? { ok: true } : { ok: false, reason: result.reason };
+  return result.ok ? { ok: true, combat: result } : { ok: false, reason: result.reason };
 }
 
 export function oppidumBombardAction(state: GameState, cityId: number, targetId: number): ActionResult {
@@ -269,7 +273,7 @@ export function oppidumBombardAction(state: GameState, cityId: number, targetId:
     return { ok: false, reason: 'This Oppidum cannot bombard that unit.' };
   }
   const result = resolveOppidumBombard(state, city, target);
-  return result.ok ? { ok: true } : { ok: false, reason: result.reason };
+  return result.ok ? { ok: true, combat: result } : { ok: false, reason: result.reason };
 }
 
 export function fortifyAction(state: GameState, unitId: number, untilHealed = false): ActionResult {
@@ -457,18 +461,35 @@ export function establishTradeRouteAction(state: GameState, unitId: number, dest
 }
 
 export function endTurnAction(state: GameState): ActionResult {
+  if (state.winner || state.defeated) return { ok: false, reason: 'The game is over.' };
   const civ = humanCiv(state);
-  if (state.worldCongressNobelProposal && civ && !state.worldCongressNobelProposal.votes[civ.id]) {
+  if (state.worldCongressNobelProposal && civ?.alive && !state.worldCongressNobelProposal.votes[civ.id]) {
     return { ok: false, reason: 'Cast your World Congress vote before ending the turn.' };
   }
-  if (gameHasExpansion(state, 'riseAndFall') && civ?.dedicationPending) return { ok: false, reason: 'Choose an Age Dedication before ending the turn.' };
-  if (civ) {
+  if (gameHasExpansion(state, 'riseAndFall') && civ?.alive && civ.dedicationPending) return { ok: false, reason: 'Choose an Age Dedication before ending the turn.' };
+  if (civ?.alive) {
     const policyBlocker = policySlotsBlocker(state, civ);
     if (policyBlocker) return { ok: false, reason: policyBlocker };
   }
+  const humanOrder = (state.humanCivOrder?.length ? state.humanCivOrder : [state.humanCiv])
+    .filter((id) => state.civs[id]?.alive);
+  const currentIndex = humanOrder.indexOf(state.humanCiv);
+  const nextHuman = currentIndex >= 0 ? humanOrder[currentIndex + 1] : humanOrder[0];
+  if (nextHuman !== undefined) {
+    state.humanCiv = nextHuman;
+    autosave(state);
+    return { ok: true, nextHumanPlayer: true };
+  }
   endTurn(state);
+  const nextRoundOrder = (state.humanCivOrder?.length ? state.humanCivOrder : [state.humanCiv])
+    .filter((id) => state.civs[id]?.alive);
+  if (nextRoundOrder.length) state.humanCiv = nextRoundOrder[0];
   autosave(state);
-  return { ok: true };
+  return {
+    ok: true,
+    turnAdvanced: true,
+    nextHumanPlayer: !state.winner && !state.defeated && nextRoundOrder.length > 1 && nextRoundOrder[0] !== humanOrder[currentIndex],
+  };
 }
 
 export function castNobelCompetitionVoteAction(state: GameState, approve: boolean, favor: number): ActionResult {
@@ -893,7 +914,8 @@ export function luxuryResourceDealAction(
 export function signTradeTableAction(state: GameState, targetId: number, offer: TradeTableOffer, acceptAiOffer = false): ActionResult {
   const human = getCiv(state, state.humanCiv);
   const ai = getCiv(state, targetId);
-  if (!human || !ai || !ai.alive || ai.isHuman || ai.isCityState) return { ok: false, reason: 'Choose a living major civilization.' };
+  if (!human || !ai || !ai.alive || ai.isCityState || ai.id === human.id) return { ok: false, reason: 'Choose a living major civilization.' };
+  const humanCounterparty = ai.isHuman;
   const relation = human.diplomacy[ai.id];
   const humanResources = offer.resourcesFromHuman ?? (offer.resourceFromHuman ? [offer.resourceFromHuman] : []);
   const aiResources = offer.resourcesFromAI ?? (offer.resourceFromAI ? [offer.resourceFromAI] : []);
@@ -954,7 +976,7 @@ export function signTradeTableAction(state: GameState, targetId: number, offer: 
       }
     }
   }
-  if ((humanResources.length || aiResources.length) && (ai.diplomacy[human.id]?.attitude ?? 0) < -10) {
+  if (!humanCounterparty && (humanResources.length || aiResources.length) && (ai.diplomacy[human.id]?.attitude ?? 0) < -10) {
     return { ok: false, reason: `${ai.leader} refuses resource deals while relations are poor.` };
   }
   const canUseOpenBorders = human.civics.includes('earlyEmpire') && ai.civics.includes('earlyEmpire');
@@ -967,7 +989,7 @@ export function signTradeTableAction(state: GameState, targetId: number, offer: 
   if (offer.humanGrantsOpenBorders && hasActiveAlliance(relation) || offer.aiGrantsOpenBorders && hasActiveAlliance(ai.diplomacy[human.id])) {
     return { ok: false, reason: 'Alliance Open Borders are already active.' };
   }
-  if (offer.aiGrantsOpenBorders && (human.diplomacy[ai.id]?.attitude ?? 0) < 0) return { ok: false, reason: `${ai.leader} refuses to grant access while relations are poor.` };
+  if (!humanCounterparty && offer.aiGrantsOpenBorders && (human.diplomacy[ai.id]?.attitude ?? 0) < 0) return { ok: false, reason: `${ai.leader} refuses to grant access while relations are poor.` };
   const duration = Math.max(1, Math.round(30 * gameSpeedCostMultiplier(state.gameSpeed)));
   const resourceValue = (resourceId: string, amount: number): number =>
     amount * (RESOURCE_BY_ID[resourceId]?.kind === 'luxury' ? 90 : RESOURCE_BY_ID[resourceId]?.kind === 'strategic' ? 45 : 0);
@@ -976,7 +998,20 @@ export function signTradeTableAction(state: GameState, targetId: number, offer: 
   const aiPays = (offer.goldFromAI ?? 0) + ((offer.goldPerTurnFromAI ?? 0) + (offer.resourcePriceFromHuman ?? 0) * humanResourceCopies) * duration +
     aiResources.reduce((sum, item) => sum + resourceValue(item.resourceId, item.amount), 0) + (offer.aiGrantsOpenBorders ? 45 : 0);
   const attitudeAllowance = Math.max(-250, Math.min(250, (ai.diplomacy[human.id]?.attitude ?? 0) * 8));
-  if (!acceptAiOffer && aiReceives - aiPays + attitudeAllowance < 0) return { ok: false, reason: `${ai.leader} rejects the trade. Add value to your side of the table and try again.` };
+  if (humanCounterparty && !acceptAiOffer) {
+    const reverseOffer: TradeTableOffer = {
+      goldFromHuman: offer.goldFromAI ?? 0, goldFromAI: offer.goldFromHuman ?? 0,
+      goldPerTurnFromHuman: offer.goldPerTurnFromAI ?? 0, goldPerTurnFromAI: offer.goldPerTurnFromHuman ?? 0,
+      resourcesFromHuman: aiResources.map((item) => ({ ...item })), resourcesFromAI: humanResources.map((item) => ({ ...item })),
+      resourcePriceFromHuman: offer.resourcePriceFromAI ?? 0, resourcePriceFromAI: offer.resourcePriceFromHuman ?? 0,
+      humanGrantsOpenBorders: !!offer.aiGrantsOpenBorders, aiGrantsOpenBorders: !!offer.humanGrantsOpenBorders,
+    };
+    ai.diplomacy[human.id]!.tradeOfferPending = reverseOffer;
+    state.notifications.push({ id: state.nextNotificationId++, turn: state.turn, civ: ai.id,
+      text: `${human.leader} proposed a trade deal. Review it in the Diplomacy panel.`, type: 'diplo' });
+    return { ok: true, pendingTradeOffer: true };
+  }
+  if (!humanCounterparty && !acceptAiOffer && aiReceives - aiPays + attitudeAllowance < 0) return { ok: false, reason: `${ai.leader} rejects the trade. Add value to your side of the table and try again.` };
   human.gold -= offer.goldFromHuman ?? 0;
   ai.gold += offer.goldFromHuman ?? 0;
   ai.gold -= offer.goldFromAI ?? 0;

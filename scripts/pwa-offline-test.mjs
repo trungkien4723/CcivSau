@@ -6,5 +6,5 @@ await page.setOfflineMode(true);
 await page.goto('http://localhost:4173/', { waitUntil: 'domcontentloaded', timeout: 15000 }).catch((e) => console.log('goto offline failed:', e.message));
 await new Promise((r) => setTimeout(r, 1000));
 const text = await page.evaluate(() => document.body.innerText.slice(0, 200));
-console.log(JSON.stringify({ offlineText: text, hasMenu: text.includes('CivSau') }, null, 2));
+console.log(JSON.stringify({ offlineText: text, hasMenu: text.includes('CcivSau') }, null, 2));
 await browser.close();

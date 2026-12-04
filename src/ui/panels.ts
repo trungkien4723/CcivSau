@@ -1321,6 +1321,19 @@ function openTradeTableEditor(app: GameApp, targetId: number, initialOffer?: Tra
   const numberInput = (max: number | undefined, value = 0) => el('input', { className: 'input', attrs: {
     type: 'number', min: '0', ...(max === undefined ? {} : { max: String(Math.floor(max)) }), value: String(value),
   } });
+  const stepper = (input: HTMLInputElement) => {
+    const wrap = el('div', { className: 'trade-number-control' });
+    const adjust = (delta: number) => {
+      const max = input.max === '' ? Number.MAX_SAFE_INTEGER : Number(input.max);
+      input.value = String(Math.max(Number(input.min) || 0, Math.min(max, (Number(input.value) || 0) + delta)));
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    for (const delta of [-10, -1]) wrap.append(button(String(delta), 'btn btn-sm btn-ghost trade-step', () => adjust(delta), { attrs: { title: `Decrease by ${Math.abs(delta)}` } }));
+    wrap.append(input);
+    for (const delta of [1, 10]) wrap.append(button(`+${delta}`, 'btn btn-sm btn-ghost trade-step', () => adjust(delta)));
+    return wrap;
+  };
   type ResourceRow = { select: HTMLSelectElement; amount: HTMLInputElement; element: HTMLElement };
   const humanResources: ResourceRow[] = [];
   const aiResources: ResourceRow[] = [];
@@ -1346,7 +1359,7 @@ function openTradeTableEditor(app: GameApp, targetId: number, initialOffer?: Tra
       resourceRow.element.replaceChildren(
         el('span', { className: 'small muted', text: `Resource ${index + 1}` }),
         el('label', { className: 'field' }, el('span', { text: 'Type' }), resourceRow.select),
-        el('label', { className: 'field' }, el('span', { text: 'Quantity' }), resourceRow.amount),
+        el('label', { className: 'field' }, el('span', { text: 'Quantity' }), stepper(resourceRow.amount)),
         button('Remove', 'btn btn-sm btn-ghost', () => {
           rows.splice(index, 1);
           renderResourceRows(sellerId, rows, list);
@@ -1378,19 +1391,19 @@ function openTradeTableEditor(app: GameApp, targetId: number, initialOffer?: Tra
   deal.body.append(
     el('p', { className: 'muted', text: 'Trade Luxury or Strategic resources, immediate Gold, Gold per turn, and Open Borders. Gathering Storm trades Strategic resources as a stockpile lump sum; Base Game and Rise & Fall trade resource access for 30 turns. Bonus resources such as Cattle cannot be traded in Civ VI.' }),
     row('You offer', [
-      el('label', { className: 'field' }, el('span', { text: 'Immediate Gold' }), humanGold),
-      el('label', { className: 'field' }, el('span', { text: 'Gold per turn paid by you' }), humanGpt),
+      el('label', { className: 'field' }, el('span', { text: 'Immediate Gold' }), stepper(humanGold)),
+      el('label', { className: 'field' }, el('span', { text: 'Gold per turn paid by you' }), stepper(humanGpt)),
       humanResourceList,
       humanAddResource,
-      el('label', { className: 'field' }, el('span', { text: 'GPT paid to you per offered copy' }), priceForHumanLuxury),
+      el('label', { className: 'field' }, el('span', { text: 'GPT paid to you per offered copy' }), stepper(priceForHumanLuxury)),
       el('label', { className: 'checkbox-field' }, humanBorders, el('span', { text: 'Grant them Open Borders' })),
     ]),
     row(`${civLeader(other)} offers`, [
-      el('label', { className: 'field' }, el('span', { text: 'Immediate Gold' }), aiGold),
-      el('label', { className: 'field' }, el('span', { text: 'Gold per turn paid to you' }), aiGpt),
+      el('label', { className: 'field' }, el('span', { text: 'Immediate Gold' }), stepper(aiGold)),
+      el('label', { className: 'field' }, el('span', { text: 'Gold per turn paid to you' }), stepper(aiGpt)),
       aiResourceList,
       aiAddResource,
-      el('label', { className: 'field' }, el('span', { text: 'GPT you pay per received copy' }), priceForAiLuxury),
+      el('label', { className: 'field' }, el('span', { text: 'GPT you pay per received copy' }), stepper(priceForAiLuxury)),
       el('label', { className: 'checkbox-field' }, aiBorders, el('span', { text: 'Request their Open Borders' })),
     ]),
     button('Propose Deal', 'btn btn-primary', () => {
@@ -1409,7 +1422,7 @@ function openTradeTableEditor(app: GameApp, targetId: number, initialOffer?: Tra
       const result = signTradeTableAction(state, other.id, offer);
       if (!result.ok) { toast(result.reason ?? 'Trade proposal rejected.', 'bad'); return; }
       deal.close();
-      toast(`Trade deal signed with ${civLeader(other)}.`, 'good');
+      toast(result.pendingTradeOffer ? `Trade proposal sent to ${civLeader(other)}.` : `Trade deal signed with ${civLeader(other)}.`, 'good');
       app.refresh();
       openDiplomacyPanel(app);
     }),
@@ -1440,10 +1453,18 @@ function openPeaceDealEditor(app: GameApp, targetId: number, afterSubmit: () => 
   const otherCity = citySelect(other.id);
   const humanGold = el('input', { className: 'input', attrs: { type: 'number', min: '0', max: String(Math.floor(human.gold)), value: '0' } });
   const otherGold = el('input', { className: 'input', attrs: { type: 'number', min: '0', max: String(Math.floor(other.gold)), value: '0' } });
+  const goldStepper = (input: HTMLInputElement) => {
+    const wrap = el('div', { className: 'trade-number-control' });
+    const adjust = (delta: number) => { input.value = String(Math.max(0, Math.min(Number(input.max), (Number(input.value) || 0) + delta))); };
+    for (const delta of [-10, -1]) wrap.append(button(String(delta), 'btn btn-sm btn-ghost trade-step', () => adjust(delta)));
+    wrap.append(input);
+    for (const delta of [1, 10]) wrap.append(button(`+${delta}`, 'btn btn-sm btn-ghost trade-step', () => adjust(delta)));
+    return wrap;
+  };
   const row = (title: string, city: HTMLSelectElement, gold: HTMLInputElement) => el('div', { className: 'peace-deal-side' },
     el('strong', { className: 'peace-deal-side-title', text: title }),
     el('label', { className: 'field' }, el('span', { text: 'City' }), city),
-    el('label', { className: 'field' }, el('span', { text: 'Immediate Gold' }), gold),
+    el('label', { className: 'field' }, el('span', { text: 'Immediate Gold' }), goldStepper(gold)),
   );
   deal.body.append(
     el('p', { className: 'muted', text: 'Choose one-time Gold and city transfers for both sides. Capitals and each civilization’s last city are excluded. The other leader evaluates the offer; peace is made only if accepted.' }),
@@ -2138,7 +2159,7 @@ export function openSavePanel(app: GameApp): void {
           }),
         ),
       ),
-      el('p', { className: 'muted small center', text: 'CivSau · GPL-3.0-or-later · Saves are stored locally in your browser.' }),
+      el('p', { className: 'muted small center', text: 'CcivSau · GPL-3.0-or-later · Saves are stored locally in your browser.' }),
     );
   };
   render();

@@ -1,7 +1,7 @@
 {
-  "name": "CivSau — 4X Strategy",
-  "short_name": "CivSau",
-  "description": "An open-source, Civ 6-inspired 4X strategy game. Build an empire, research, settle, and conquer.",
+  "name": "CcivSau — 4X Strategy",
+  "short_name": "CcivSau",
+  "description": "An independent open-source 4X strategy game. Explore a hex world, build cities, and shape an empire.",
   "id": "./",
   "start_url": "./",
   "scope": "./",

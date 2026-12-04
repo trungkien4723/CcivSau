@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// CivSau — core shared types
+// CcivSau — core shared types
 // ---------------------------------------------------------------------------
 
 export const YIELD_KEYS = ['food', 'production', 'gold', 'science', 'culture', 'faith'] as const;
@@ -1914,6 +1914,9 @@ export interface GameState {
   nextNationalParkId?: number;
   nextTradeRouteId: number;
   nextNotificationId: number;
+  /** Human-controlled major civilization IDs in their local hot-seat order. */
+  humanCivOrder?: number[];
+  /** Civilization currently controlled through the shared local interface. */
   humanCiv: number;
   winner: { civ: number; type: VictoryType } | null;
   victoryTypes: SelectableVictoryType[];
@@ -2018,6 +2021,8 @@ export interface NewGameOptions {
   turnLimit?: number;
   victoryTypes?: SelectableVictoryType[];
   humanCiv?: string;
+  /** Ordered civilization IDs for local hot-seat players; first entry is humanCiv. */
+  humanCivs?: string[];
   humanLeaderVariantId?: string;
   naturalWonderCount?: number;
   mapType?: 'continents' | 'pangaea' | 'archipelago';

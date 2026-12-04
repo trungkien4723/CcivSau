@@ -1,4 +1,4 @@
-# Deploying CivSau to Cloudflare Pages
+# Deploying CcivSau to Cloudflare Pages
 
 ## Prerequisites
 
@@ -23,7 +23,7 @@ Wrangler 4.x is used (`npx -y wrangler@4`). The project name is `civsau`.
 ## Notes
 
 - `vite.config.ts` sets `base: './'` so the build works on any path.
-- `public/sw.js` caches the app shell (`civsau-shell-v1`) for offline use.
+- `public/sw.js` caches the app shell (`ccivsau-shell-v2`) for offline use; increment this version when changing cached app-shell metadata or assets.
 - The benign `INEFFECTIVE_DYNAMIC_IMPORT` warning for `src/game/save.ts` is harmless.
 - After deploying, verify at the printed `*.civsau.pages.dev` URL and run
   `node scripts/smoke-ui.mjs` against a local preview first.
