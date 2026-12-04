@@ -251,8 +251,9 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
   const renderCivs = () => {
     civGrid.innerHTML = '';
     civGrid.append(el('button', {
-      className: `civ-card random-civ-card ${settings.humanCiv === 'random' ? 'selected' : ''}`,
+      className: `civ-card random-civ-card ${settings.humanCiv === 'random' && !settings.spectator ? 'selected' : ''}`,
       onclick: () => {
+        setSpectator(false);
         settings.humanCiv = 'random';
         settings.hotSeatCivs[0] = 'random';
         settings.humanLeaderVariantId = 'random';
@@ -266,6 +267,21 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
     }, el('div', { className: 'civ-flag big', text: '🎲' }),
     el('div', { className: 'civ-card-body' }, el('div', { className: 'civ-card-name', text: 'Random Nation' }),
       el('div', { className: 'civ-card-leader', text: 'Random leader' }))));
+    civGrid.append(el('button', {
+      className: `civ-card random-civ-card ${settings.spectator ? 'selected' : ''}`,
+      onclick: () => {
+        settings.humanCiv = 'random';
+        settings.hotSeatCivs[0] = 'random';
+        settings.humanLeaderVariantId = 'random';
+        civSelect.value = 'spectator';
+        roleSelect.value = 'spectator';
+        setSpectator(true);
+        renderCivs();
+        renderInfo();
+      },
+    }, el('div', { className: 'civ-flag big', text: '👁️' }),
+    el('div', { className: 'civ-card-body' }, el('div', { className: 'civ-card-name', text: 'Spectator' }),
+      el('div', { className: 'civ-card-leader', text: 'Watch the AI game' }))));
     for (const civ of CIVS) {
       const ability = civAbilityForRuleset(civ.id, settings.ruleset);
       const selected = settings.humanCiv === civ.id;
@@ -273,6 +289,7 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
         className: `civ-card ${selected ? 'selected' : ''}`,
         style: { '--civ-color': civ.color, '--civ-color2': civ.color2 },
         onclick: () => {
+          setSpectator(false);
           settings.humanCiv = civ.id;
           settings.hotSeatCivs[0] = civ.id;
           settings.humanLeaderVariantId = undefined;
@@ -357,7 +374,22 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
     renderAiPlayers();
   });
   const localPlayersField = localPlayersSelect.parentElement as HTMLElement;
-  const civSelect = addSelect('Nation', settings.humanCiv, [{ value: 'random', label: '🎲 Random Nation' }, ...CIVS.map((c) => ({ value: c.id, label: c.name }))], (v) => {
+  const civSelect = addSelect('Nation', settings.spectator ? 'spectator' : settings.humanCiv, [
+    { value: 'random', label: '🎲 Random Nation' },
+    { value: 'spectator', label: '👁️ Spectator' },
+    ...CIVS.map((c) => ({ value: c.id, label: c.name })),
+  ], (v) => {
+    if (v === 'spectator') {
+      settings.humanCiv = 'random';
+      settings.hotSeatCivs[0] = 'random';
+      settings.humanLeaderVariantId = 'random';
+      roleSelect.value = 'spectator';
+      setSpectator(true);
+      renderCivs();
+      renderInfo();
+      return;
+    }
+    setSpectator(false);
     settings.humanCiv = v;
     settings.hotSeatCivs[0] = v;
     settings.humanLeaderVariantId = v === 'random' ? 'random' : undefined;
@@ -450,6 +482,13 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
     el('option', { text: 'Player', attrs: { value: 'player' } }),
     el('option', { text: 'Spectator', attrs: { value: 'spectator' } }));
   roleSelect.value = settings.spectator ? 'spectator' : 'player';
+  function setSpectator(enabled: boolean): void {
+    settings.spectator = enabled;
+    roleSelect.value = enabled ? 'spectator' : 'player';
+    civGrid.hidden = selectedInfo.hidden = localPlayersField.hidden = nationField.hidden = leaderField.hidden = hotSeatFields.hidden = enabled;
+    renderAiPlayers();
+  }
+  roleSelect.onchange = () => setSpectator(roleSelect.value === 'spectator');
   controls.prepend(el('label', { className: 'field' }, el('span', { text: 'Role' }), roleSelect));
   civGrid.hidden = selectedInfo.hidden = localPlayersField.hidden = nationField.hidden = leaderField.hidden = hotSeatFields.hidden = settings.spectator;
   function renderHotSeatPlayers(): void {
