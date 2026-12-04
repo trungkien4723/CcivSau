@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1260" height="1000" viewBox="0 0 1260 1000">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#102b3e"/>
+      <stop offset="1" stop-color="#1d554e"/>
+    </linearGradient>
+    <linearGradient id="land" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c6a66a"/>
+      <stop offset="1" stop-color="#795c3c"/>
+    </linearGradient>
+    <pattern id="grid" width="144" height="166" patternUnits="userSpaceOnUse">
+      <path d="M36 2h72l34 61-34 61H36L2 63z" fill="none" stroke="#e3d19c" stroke-opacity=".23" stroke-width="3"/>
+    </pattern>
+    <filter id="shadow" x="-.3" y="-.3" width="1.6" height="1.8">
+      <feDropShadow dx="0" dy="12" stdDeviation="10" flood-color="#06131b" flood-opacity=".55"/>
+    </filter>
+  </defs>
+  <rect width="1260" height="1000" fill="url(#sky)"/>
+  <circle cx="978" cy="210" r="124" fill="#eccb7d" opacity=".86"/>
+  <path d="M0 580 160 420l140 104 151-220 190 262 144-184 155 154 125-132 195 182v414H0z" fill="#234b45"/>
+  <path d="m0 683 146-102 135 92 166-143 160 164 152-95 163 109 152-155 186 107v340H0z" fill="url(#land)"/>
+  <path d="M-30 720c145-75 214 62 330 0s179-63 258 15 176 25 243-29 170-19 242 49 152 8 255-42" fill="none" stroke="#72b9c1" stroke-width="29" opacity=".95"/>
+  <path d="M0 0h1260v1000H0z" fill="url(#grid)"/>
+  <g filter="url(#shadow)" transform="translate(700 520)">
+    <path d="M0-126 109-63v126L0 126-109 63V-63z" fill="#d4b36f" stroke="#fff0c3" stroke-width="7"/>
+    <path d="M-62-22 0-82l62 60v91H-62z" fill="#9b4936" stroke="#f5e7c7" stroke-width="6"/>
+    <path d="M-73-25 0-94l73 69" fill="none" stroke="#f1d69d" stroke-width="14" stroke-linecap="round"/>
+    <path d="M-18 69V15h36v54" fill="#604435"/>
+    <circle cx="-104" cy="-92" r="20" fill="#f5e6bc"/><path d="M-104-79v34m-14-20h28" stroke="#9b4936" stroke-width="7"/>
+  </g>
+  <g filter="url(#shadow)" transform="translate(446 637)">
+    <path d="M0-91 79-46v92L0 91-79 46v-92z" fill="#718d4f" stroke="#dce5ac" stroke-width="6"/>
+    <path d="M-30 30 0-47l33 77z" fill="#f1dfaa" stroke="#4c6444" stroke-width="5"/>
+  </g>
+  <g filter="url(#shadow)" transform="translate(945 714)">
+    <path d="M0-91 79-46v92L0 91-79 46v-92z" fill="#578c9b" stroke="#c0e1da" stroke-width="6"/>
+    <path d="M-30 26 0-45l31 71z" fill="#eee2bd" stroke="#315a68" stroke-width="5"/>
+  </g>
+  <rect x="0" y="0" width="1260" height="1000" fill="#081923" opacity=".19"/>
+  <text x="72" y="115" fill="#f6e8c4" font-family="Georgia,serif" font-size="34" letter-spacing="9">A TURN-BASED 4X STRATEGY GAME</text>
+  <text x="65" y="250" fill="#fff2d2" font-family="Georgia,serif" font-weight="700" font-size="132" letter-spacing="2">CcivSau</text>
+  <path d="M74 287h450" stroke="#e1bc74" stroke-width="6"/>
+  <text x="76" y="350" fill="#f1e6cc" font-family="sans-serif" font-size="34" letter-spacing="4">EXPLORE · BUILD · LEAD</text>
+  <rect x="0" y="873" width="1260" height="127" fill="#102631" opacity=".78"/>
+  <text x="74" y="951" fill="#e6d5ac" font-family="sans-serif" font-size="30" letter-spacing="2">OPEN SOURCE  •  WINDOWS  •  ANDROID  •  HOT SEAT</text>
+</svg>
