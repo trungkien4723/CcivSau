@@ -20,6 +20,7 @@ interface StoredSettings {
   humanPlayerCount: number;
   hotSeatCivs: string[];
   hotSeatLeaderVariantIds: (string | undefined)[];
+  aiCivs: string[];
   civCount: number;
   cityStateCount: number;
   difficulty: string;
@@ -41,6 +42,7 @@ const DEFAULT_SETTINGS: StoredSettings = {
   humanPlayerCount: 1,
   hotSeatCivs: ['rome'],
   hotSeatLeaderVariantIds: [],
+  aiCivs: [],
   civCount: 8,
   cityStateCount: 12,
   difficulty: 'prince',
@@ -93,9 +95,10 @@ function loadSettings(): StoredSettings {
     const hotSeatLeaderVariantIds = Array.isArray(parsed.hotSeatLeaderVariantIds)
       ? parsed.hotSeatLeaderVariantIds.slice(0, humanPlayerCount).map((id) => typeof id === 'string' ? id : undefined)
       : [];
+    const aiCivs = normalizeAiCivs(parsed.aiCivs, hotSeatCivs, civCount - humanPlayerCount);
     return {
       ...DEFAULT_SETTINGS, ...parsed, mapSize, disasterIntensity, ruleset, enabledContentPacks, enabledModIds, civCount,
-      humanCiv: primaryCiv, humanPlayerCount, hotSeatCivs, hotSeatLeaderVariantIds,
+      humanCiv: primaryCiv, humanPlayerCount, hotSeatCivs, hotSeatLeaderVariantIds, aiCivs,
       cityStateCount,
       victoryTypes: ruleset === 'gatheringStorm' ? victoryTypes : victoryTypes.filter((type) => type !== 'diplomatic'),
       gameSpeed: normalizeGameSpeed(parsed.gameSpeed),
@@ -103,6 +106,25 @@ function loadSettings(): StoredSettings {
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
+}
+
+function normalizeAiCivs(selected: unknown, humanCivs: string[], count: number): string[] {
+  const unavailable = new Set(humanCivs);
+  const chosen: string[] = [];
+  if (Array.isArray(selected)) for (const id of selected) {
+    if (typeof id === 'string' && CIVS.some((civ) => civ.id === id) && !unavailable.has(id) && !chosen.includes(id)) {
+      chosen.push(id);
+      unavailable.add(id);
+    }
+  }
+  for (const civ of CIVS) {
+    if (chosen.length >= count) break;
+    if (!unavailable.has(civ.id)) {
+      chosen.push(civ.id);
+      unavailable.add(civ.id);
+    }
+  }
+  return chosen.slice(0, Math.max(0, count));
 }
 
 function saveSettings(s: StoredSettings): void {
@@ -192,7 +214,7 @@ function feature(icon: string, title: string, desc: string): HTMLElement {
 }
 
 function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptions): void {
-  const settings = { ...initial, hotSeatCivs: [...initial.hotSeatCivs] };
+  const settings = { ...initial, hotSeatCivs: [...initial.hotSeatCivs], aiCivs: [...initial.aiCivs] };
   let cityStateInput: HTMLInputElement | undefined;
   const refreshCityStateCount = () => {
     if (!cityStateInput) return;
@@ -235,6 +257,7 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
           settings.humanLeaderVariantId = undefined;
           civSelect.value = civ.id;
           renderHotSeatPlayers();
+          renderAiPlayers();
           refreshLeaderOptions();
           renderCivs();
           renderInfo();
@@ -305,12 +328,14 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
     settings.civCount = Math.max(settings.civCount, settings.humanPlayerCount);
     civCountInput.value = String(settings.civCount);
     renderHotSeatPlayers();
+    renderAiPlayers();
   });
   const civSelect = addSelect('Nation', settings.humanCiv, CIVS.map((c) => ({ value: c.id, label: c.name })), (v) => {
     settings.humanCiv = v;
     settings.hotSeatCivs[0] = v;
     settings.humanLeaderVariantId = undefined;
     renderHotSeatPlayers();
+    renderAiPlayers();
     refreshLeaderOptions();
     renderCivs();
     renderInfo();
@@ -348,6 +373,39 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
   refreshLeaderOptions();
   const hotSeatFields = el('div', { className: 'hotseat-player-fields' });
   controls.append(hotSeatFields);
+  const aiPlayerFields = el('div', { className: 'hotseat-player-fields ai-player-fields' });
+  function renderAiPlayers(): void {
+    settings.civCount = Math.max(settings.humanPlayerCount, settings.civCount);
+    settings.aiCivs = normalizeAiCivs(settings.aiCivs, settings.hotSeatCivs.slice(0, settings.humanPlayerCount),
+      settings.civCount - settings.humanPlayerCount);
+    aiPlayerFields.innerHTML = '';
+    if (settings.aiCivs.length === 0) return;
+    aiPlayerFields.append(el('h3', { className: 'section-title', text: 'AI nations' }));
+    for (let index = 0; index < settings.aiCivs.length; index++) {
+      const current = settings.aiCivs[index];
+      const usedByOthers = new Set([
+        ...settings.hotSeatCivs.slice(0, settings.humanPlayerCount),
+        ...settings.aiCivs.filter((_, otherIndex) => otherIndex !== index),
+      ]);
+      const select = el('select', {
+        className: 'select',
+        onchange: (event) => {
+          settings.aiCivs[index] = (event.target as HTMLSelectElement).value;
+          renderAiPlayers();
+        },
+      });
+      for (const civ of CIVS) {
+        if (usedByOthers.has(civ.id)) continue;
+        const option = el('option', { text: civ.name, attrs: { value: civ.id } });
+        if (civ.id === current) option.selected = true;
+        select.append(option);
+      }
+      aiPlayerFields.append(el('div', { className: 'hotseat-player-row' },
+        el('strong', { text: `AI ${index + 1}` }),
+        el('label', { className: 'field' }, el('span', { text: 'Nation' }), select),
+      ));
+    }
+  }
   function renderHotSeatPlayers(): void {
     hotSeatFields.innerHTML = '';
     const usedCivs = new Set([settings.humanCiv]);
@@ -364,6 +422,7 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
           settings.hotSeatCivs[player] = (event.target as HTMLSelectElement).value;
           settings.hotSeatLeaderVariantIds[player] = undefined;
           renderHotSeatPlayers();
+          renderAiPlayers();
         },
       });
       const usedByOthers = new Set(settings.hotSeatCivs.filter((_, index) => index !== player));
@@ -384,6 +443,7 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
     }
   }
   renderHotSeatPlayers();
+  renderAiPlayers();
   addSelect('Difficulty', settings.difficulty, DIFFICULTIES.map((d) => ({ value: d.id, label: d.name })), (v) => { settings.difficulty = v; });
   addSelect('Ruleset', settings.ruleset, [
     { value: 'base', label: 'Base Game' },
@@ -460,12 +520,16 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
       cityStateInput.max = String(maxCityStates);
       cityStateInput.value = String(settings.cityStateCount);
     }
+    renderAiPlayers();
   });
   const civLimits = civilizationLimits(settings.mapSize);
   civCountInput = addNumber('Major civilizations', settings.civCount, 2, civLimits.max, (v) => {
     settings.civCount = Math.max(settings.humanPlayerCount, Math.min(civilizationLimits(settings.mapSize).max, v));
     civCountInput.value = String(settings.civCount);
+    renderAiPlayers();
   });
+  controls.append(aiPlayerFields);
+  renderAiPlayers();
   const currentCityStateMax = () => Math.min(cityStateLimits(settings.mapSize).max,
     cityStatesForGame(settings.ruleset, settings.enabledContentPacks).length);
   cityStateInput = addNumber('City-states', settings.cityStateCount, 0, currentCityStateMax(), (v) => {
@@ -517,6 +581,7 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
       humanCivs: settings.hotSeatCivs.slice(0, settings.humanPlayerCount),
       humanLeaderVariantId: settings.humanLeaderVariantId,
       humanLeaderVariantIds: settings.hotSeatLeaderVariantIds.slice(0, settings.humanPlayerCount),
+      aiCivs: settings.aiCivs.slice(0, settings.civCount - settings.humanPlayerCount),
       civCount: settings.civCount,
       cityStateCount: settings.cityStateCount,
       difficulty: settings.difficulty,

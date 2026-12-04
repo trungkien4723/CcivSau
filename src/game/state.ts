@@ -229,7 +229,13 @@ export function createGame(options: NewGameOptions = {}): GameState {
   const civCount = Math.max(requestedCivCount, humanCivIds.length);
   const width = options.width ?? Math.min(78, 34 + civCount * 3 + Math.floor(cityStateCount / 2) * 2);
   const height = options.height ?? Math.min(52, 24 + Math.floor(civCount * 1.4) + Math.floor(cityStateCount / 2));
-  const aiCivIds = rng.shuffle(CIVS.filter((c) => !humanCivIds.includes(c.id)).map((c) => c.id)).slice(0, civCount - humanCivIds.length);
+  const requestedAiCivs = [...new Set((options.aiCivs ?? []).filter((id) => !!CIV_BY_ID[id] && !humanCivIds.includes(id)))];
+  const aiSlots = civCount - humanCivIds.length;
+  const aiCivIds = [
+    ...requestedAiCivs.slice(0, aiSlots),
+    ...rng.shuffle(CIVS.filter((civ) => !humanCivIds.includes(civ.id) && !requestedAiCivs.includes(civ.id)).map((civ) => civ.id))
+      .slice(0, Math.max(0, aiSlots - requestedAiCivs.length)),
+  ];
   const humanLeaderVariantByCiv = new Map<string, string>();
   for (const civId of humanCivIds) {
     const humanIndex = (options.humanCivs ?? []).indexOf(civId);

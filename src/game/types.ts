@@ -2028,6 +2028,8 @@ export interface NewGameOptions {
   humanLeaderVariantId?: string;
   /** Leader variants indexed to the ordered hot-seat `humanCivs` list. */
   humanLeaderVariantIds?: (string | undefined)[];
+  /** Ordered civilization IDs to assign to AI players before filling remaining slots randomly. */
+  aiCivs?: string[];
   naturalWonderCount?: number;
   mapType?: 'continents' | 'pangaea' | 'archipelago';
 }
