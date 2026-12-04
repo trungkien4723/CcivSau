@@ -19,6 +19,7 @@ interface StoredSettings {
   humanLeaderVariantId?: string;
   humanPlayerCount: number;
   hotSeatCivs: string[];
+  hotSeatLeaderVariantIds: (string | undefined)[];
   civCount: number;
   cityStateCount: number;
   difficulty: string;
@@ -39,6 +40,7 @@ const DEFAULT_SETTINGS: StoredSettings = {
   humanLeaderVariantId: undefined,
   humanPlayerCount: 1,
   hotSeatCivs: ['rome'],
+  hotSeatLeaderVariantIds: [],
   civCount: 8,
   cityStateCount: 12,
   difficulty: 'prince',
@@ -88,9 +90,12 @@ function loadSettings(): StoredSettings {
       if (!next) break;
       hotSeatCivs.push(next.id);
     }
+    const hotSeatLeaderVariantIds = Array.isArray(parsed.hotSeatLeaderVariantIds)
+      ? parsed.hotSeatLeaderVariantIds.slice(0, humanPlayerCount).map((id) => typeof id === 'string' ? id : undefined)
+      : [];
     return {
       ...DEFAULT_SETTINGS, ...parsed, mapSize, disasterIntensity, ruleset, enabledContentPacks, enabledModIds, civCount,
-      humanCiv: primaryCiv, humanPlayerCount, hotSeatCivs,
+      humanCiv: primaryCiv, humanPlayerCount, hotSeatCivs, hotSeatLeaderVariantIds,
       cityStateCount,
       victoryTypes: ruleset === 'gatheringStorm' ? victoryTypes : victoryTypes.filter((type) => type !== 'diplomatic'),
       gameSpeed: normalizeGameSpeed(parsed.gameSpeed),
@@ -287,41 +292,12 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
     return input;
   };
 
-  const civSelect = addSelect('Civilization', settings.humanCiv, CIVS.map((c) => ({ value: c.id, label: `${c.name} — ${c.leader}` })), (v) => {
-    settings.humanCiv = v;
-    settings.hotSeatCivs[0] = v;
-    settings.humanLeaderVariantId = undefined;
-    renderHotSeatPlayers();
-    refreshLeaderOptions();
-    renderCivs();
-    renderInfo();
-  });
-  const leaderField = el('label', { className: 'field' }, el('span', { text: 'Leader' }));
-  leaderSelect = el('select', { className: 'select', onchange: (event) => {
-    settings.humanLeaderVariantId = (event.target as HTMLSelectElement).value || undefined;
-    renderCivs();
-    renderInfo();
-  } });
-  leaderField.append(leaderSelect);
-  controls.append(leaderField);
-  const refreshLeaderOptions = () => {
-    if (!leaderSelect) return;
-    const civ = CIVS.find((c) => c.id === settings.humanCiv) ?? CIVS[0];
-    const choices = leaderChoices(civ);
-    if (!choices.some((choice) => choice.id === settings.humanLeaderVariantId)) settings.humanLeaderVariantId = undefined;
-    leaderSelect.innerHTML = '';
-    for (const choice of choices) {
-      const option = el('option', { text: `${choice.leader} — ${choice.leaderTitle}`, attrs: { value: choice.id } });
-      if (choice.id === (settings.humanLeaderVariantId ?? '')) option.selected = true;
-      leaderSelect.append(option);
-    }
-  };
-  refreshLeaderOptions();
   addSelect('Local human players', String(settings.humanPlayerCount), [1, 2, 3, 4].map((count) => ({
     value: String(count), label: count === 1 ? '1 player' : `${count} players (Hot Seat)`,
   })), (value) => {
     settings.humanPlayerCount = Number(value);
     settings.hotSeatCivs = settings.hotSeatCivs.slice(0, settings.humanPlayerCount);
+    settings.hotSeatLeaderVariantIds = settings.hotSeatLeaderVariantIds.slice(0, settings.humanPlayerCount);
     while (settings.hotSeatCivs.length < settings.humanPlayerCount) {
       const next = CIVS.find((civ) => !settings.hotSeatCivs.includes(civ.id));
       if (next) settings.hotSeatCivs.push(next.id);
@@ -330,6 +306,46 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
     civCountInput.value = String(settings.civCount);
     renderHotSeatPlayers();
   });
+  const civSelect = addSelect('Nation', settings.humanCiv, CIVS.map((c) => ({ value: c.id, label: c.name })), (v) => {
+    settings.humanCiv = v;
+    settings.hotSeatCivs[0] = v;
+    settings.humanLeaderVariantId = undefined;
+    renderHotSeatPlayers();
+    refreshLeaderOptions();
+    renderCivs();
+    renderInfo();
+  });
+  const makeLeaderSelect = (civId: string, value: string | undefined, onChange: (id: string | undefined) => void) => {
+    const select = el('select', { className: 'select', onchange: (event) => onChange((event.target as HTMLSelectElement).value || undefined) });
+    const civ = CIVS.find((entry) => entry.id === civId) ?? CIVS[0];
+    for (const choice of leaderChoices(civ)) {
+      const option = el('option', { text: `${choice.leader} — ${choice.leaderTitle}`, attrs: { value: choice.id } });
+      if (choice.id === (value ?? '')) option.selected = true;
+      select.append(option);
+    }
+    return select;
+  };
+  const leaderField = el('label', { className: 'field' }, el('span', { text: 'Leader' }));
+  leaderSelect = makeLeaderSelect(settings.humanCiv, settings.humanLeaderVariantId, (id) => {
+    settings.humanLeaderVariantId = id;
+    renderCivs();
+    renderInfo();
+  });
+  leaderField.append(leaderSelect);
+  controls.append(leaderField);
+  const refreshLeaderOptions = () => {
+    if (!leaderSelect) return;
+    const civ = CIVS.find((c) => c.id === settings.humanCiv) ?? CIVS[0];
+    const choices = leaderChoices(civ);
+    if (!choices.some((choice) => choice.id === settings.humanLeaderVariantId)) settings.humanLeaderVariantId = undefined;
+    leaderSelect.replaceWith(makeLeaderSelect(settings.humanCiv, settings.humanLeaderVariantId, (id) => {
+      settings.humanLeaderVariantId = id;
+      renderCivs();
+      renderInfo();
+    }));
+    leaderSelect = leaderField.querySelector('select') ?? undefined;
+  };
+  refreshLeaderOptions();
   const hotSeatFields = el('div', { className: 'hotseat-player-fields' });
   controls.append(hotSeatFields);
   function renderHotSeatPlayers(): void {
@@ -342,21 +358,29 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
       usedCivs.add(settings.hotSeatCivs[player]);
     }
     for (let player = 1; player < settings.humanPlayerCount; player++) {
-      const select = el('select', {
+      const nationSelect = el('select', {
         className: 'select',
         onchange: (event) => {
           settings.hotSeatCivs[player] = (event.target as HTMLSelectElement).value;
+          settings.hotSeatLeaderVariantIds[player] = undefined;
           renderHotSeatPlayers();
         },
       });
       const usedByOthers = new Set(settings.hotSeatCivs.filter((_, index) => index !== player));
       for (const civ of CIVS) {
         if (usedByOthers.has(civ.id)) continue;
-        const option = el('option', { text: `${civ.name} — ${civ.leader}`, attrs: { value: civ.id } });
+        const option = el('option', { text: civ.name, attrs: { value: civ.id } });
         if (civ.id === settings.hotSeatCivs[player]) option.selected = true;
-        select.append(option);
+        nationSelect.append(option);
       }
-      hotSeatFields.append(el('label', { className: 'field' }, el('span', { text: `Player ${player + 1} civilization` }), select));
+      const leaderSelectForPlayer = makeLeaderSelect(settings.hotSeatCivs[player], settings.hotSeatLeaderVariantIds[player], (id) => {
+        settings.hotSeatLeaderVariantIds[player] = id;
+      });
+      hotSeatFields.append(el('div', { className: 'hotseat-player-row' },
+        el('strong', { text: `Player ${player + 1}` }),
+        el('label', { className: 'field' }, el('span', { text: 'Nation' }), nationSelect),
+        el('label', { className: 'field' }, el('span', { text: 'Leader' }), leaderSelectForPlayer),
+      ));
     }
   }
   renderHotSeatPlayers();
@@ -492,6 +516,7 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
       humanCiv: settings.humanCiv,
       humanCivs: settings.hotSeatCivs.slice(0, settings.humanPlayerCount),
       humanLeaderVariantId: settings.humanLeaderVariantId,
+      humanLeaderVariantIds: settings.hotSeatLeaderVariantIds.slice(0, settings.humanPlayerCount),
       civCount: settings.civCount,
       cityStateCount: settings.cityStateCount,
       difficulty: settings.difficulty,

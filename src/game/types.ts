@@ -2024,6 +2024,8 @@ export interface NewGameOptions {
   /** Ordered civilization IDs for local hot-seat players; first entry is humanCiv. */
   humanCivs?: string[];
   humanLeaderVariantId?: string;
+  /** Leader variants indexed to the ordered hot-seat `humanCivs` list. */
+  humanLeaderVariantIds?: (string | undefined)[];
   naturalWonderCount?: number;
   mapType?: 'continents' | 'pangaea' | 'archipelago';
 }

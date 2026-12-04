@@ -230,13 +230,19 @@ export function createGame(options: NewGameOptions = {}): GameState {
   const width = options.width ?? Math.min(78, 34 + civCount * 3 + Math.floor(cityStateCount / 2) * 2);
   const height = options.height ?? Math.min(52, 24 + Math.floor(civCount * 1.4) + Math.floor(cityStateCount / 2));
   const aiCivIds = rng.shuffle(CIVS.filter((c) => !humanCivIds.includes(c.id)).map((c) => c.id)).slice(0, civCount - humanCivIds.length);
-  const humanLeaderVariantId = CIV_BY_ID[humanCivId]?.alternateLeaders?.some((leader) => leader.id === options.humanLeaderVariantId)
-    ? options.humanLeaderVariantId : undefined;
+  const humanLeaderVariantByCiv = new Map<string, string>();
+  for (const civId of humanCivIds) {
+    const humanIndex = (options.humanCivs ?? []).indexOf(civId);
+    const requestedLeader = civId === humanCivId ? options.humanLeaderVariantId
+      : humanIndex >= 0 ? options.humanLeaderVariantIds?.[humanIndex] : undefined;
+    if (CIV_BY_ID[civId]?.alternateLeaders?.some((leader) => leader.id === requestedLeader) && requestedLeader) {
+      humanLeaderVariantByCiv.set(civId, requestedLeader);
+    }
+  }
   // Alternate leader selection must happen before map generation so persona-
   // specific start biases can affect both human and AI starting locations.
-  const usedLeaderVariantIds = new Set(humanLeaderVariantId ? [humanLeaderVariantId] : []);
-  const leaderVariantByCiv = new Map<string, string>();
-  if (humanLeaderVariantId) leaderVariantByCiv.set(humanCivId, humanLeaderVariantId);
+  const usedLeaderVariantIds = new Set(humanLeaderVariantByCiv.values());
+  const leaderVariantByCiv = new Map<string, string>(humanLeaderVariantByCiv);
   for (const civId of aiCivIds) {
     const alternateLeaders = (CIV_BY_ID[civId]?.alternateLeaders ?? [])
       .filter((leader) => !usedLeaderVariantIds.has(leader.id));
