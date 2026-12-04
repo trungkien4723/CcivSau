@@ -56,6 +56,7 @@ import { CITY_STATE_BY_ID } from '../game/data/cityStates';
 import { canDeclareWar, relationshipSummary, meetVisibleCivs } from '../game/diplomacy';
 import { TECH_BY_ID } from '../game/data/techs';
 import { autosave } from '../game/save';
+import { endTurn as advanceGameTurn } from '../game/turn';
 import { victoryName } from '../game/victory';
 import { tradeRouteCapacity, tradeRouteOptions, routeYields } from '../game/trade';
 import { climateChangePoints, deforestationCO2Multiplier, globalCO2 } from '../game/climate';
@@ -149,6 +150,7 @@ export class GameApp {
   private placementBanner!: HTMLElement;
   private busyOverlay!: HTMLElement;
   private busy = false;
+  private spectatorTimer: number | null = null;
   private hotSeatHandoffActive = false;
   private lastNotificationId = 0;
   private unread = 0;
@@ -216,10 +218,12 @@ export class GameApp {
     this.refresh();
     this.focusInitial();
     autosave(this.state);
-    this.showPendingGreetings();
+    if (!this.state.spectator) this.showPendingGreetings();
+    this.scheduleSpectatorTurn();
   }
 
   unmount(): void {
+    if (this.spectatorTimer !== null) window.clearTimeout(this.spectatorTimer);
     this.renderer?.stop();
     window.removeEventListener('keydown', this.keyHandler);
     this.root.innerHTML = '';
@@ -384,6 +388,10 @@ export class GameApp {
   }
 
   private onKey(ev: KeyboardEvent): void {
+    if (this.state.spectator) {
+      if (ev.key === 'Escape') this.clearSelection();
+      return;
+    }
     if (this.hotSeatHandoffActive) {
       ev.preventDefault();
       return;
@@ -468,9 +476,9 @@ export class GameApp {
     this.rebaseUnitId = null;
     const unit = this.state.units.find((u) => u.id === unitId && u.owner === this.state.humanCiv);
     if (!unit) return;
-    unit.fortifyOrder = undefined;
+    if (!this.state.spectator) unit.fortifyOrder = undefined;
     // If the flagged destination is already reachable this turn, drop the march order.
-    if (unit.destination && unit.moves > 0) {
+    if (!this.state.spectator && unit.destination && unit.moves > 0) {
       const reach = reachableTiles(this.state, unit);
       if (reach.has(tileKey(unit.destination.q, unit.destination.r))) {
         unit.destination = undefined;
@@ -482,7 +490,7 @@ export class GameApp {
     this.selectedTileKey = tileKey(unit.q, unit.r);
     this.updateOverlays();
     this.refresh();
-    if (unit.type === 'trader' && unit.tradeRouteId === undefined && !unit.tradeRouteLockedUntilNextTurn && unit.moves > 0) {
+    if (!this.state.spectator && unit.type === 'trader' && unit.tradeRouteId === undefined && !unit.tradeRouteLockedUntilNextTurn && unit.moves > 0) {
       this.openTradeRoutePicker(unit.id);
     }
   }
@@ -566,6 +574,10 @@ export class GameApp {
     sel.placementTiles = new Set();
     sel.placementYields = new Map();
     sel.buyingTiles = !!this.tilePurchase;
+    if (this.state.spectator) {
+      this.renderer.invalidate();
+      return;
+    }
     if (this.tilePurchase) {
       const city = getCity(this.state, this.tilePurchase.cityId);
       if (city?.owner === this.state.humanCiv) {
@@ -646,6 +658,27 @@ export class GameApp {
 
   private handleTileTap(tile: Tile): void {
     if (this.busy) return;
+    if (this.state.spectator) {
+      if (this.state.spectatorViewAll) { this.clearSelection(); return; }
+      const civId = this.state.humanCiv;
+      const ownCity = cityAt(this.state, tile.q, tile.r);
+      const ownUnits = unitsAt(this.state, tile.q, tile.r).filter((unit) => unit.owner === civId);
+      if (ownCity?.owner === civId && ownUnits.length || ownUnits.length > 1) {
+        this.tileChoice = { q: tile.q, r: tile.r };
+        this.selectedTileKey = tileKey(tile.q, tile.r);
+        this.updateOverlays();
+        this.refresh();
+      } else if (ownCity?.owner === civId) this.selectCity(ownCity.id);
+      else if (ownUnits[0]) this.selectUnit(ownUnits[0].id);
+      else {
+        this.selectedUnitId = null;
+        this.selectedCityId = null;
+        this.selectedTileKey = tileKey(tile.q, tile.r);
+        this.updateOverlays();
+        this.refresh();
+      }
+      return;
+    }
     if (this.tilePurchase) {
       const city = getCity(this.state, this.tilePurchase.cityId);
       if (!city || city.owner !== this.state.humanCiv) { this.cancelTilePurchase(); return; }
@@ -1107,9 +1140,14 @@ export class GameApp {
     this.renderTileActions();
     this.renderPlacementBanner();
     if (this.state.winner || this.state.defeated) this.showVictory();
+    this.scheduleSpectatorTurn();
   }
 
   private renderTopbar(): void {
+    if (this.state.spectator) {
+      this.renderSpectatorTopbar();
+      return;
+    }
     const state = this.state;
     const civ = this.human;
     const livingHotSeatPlayers = (state.humanCivOrder ?? [state.humanCiv]).filter((id) => state.civs[id]?.alive);
@@ -1206,6 +1244,106 @@ export class GameApp {
     void diff;
   }
 
+  private renderSpectatorTopbar(): void {
+    const state = this.state;
+    clear(this.topbarStatus);
+    const followed = this.human;
+    const all = !!state.spectatorViewAll;
+    const left = el('div', { className: 'topbar-left' },
+      el('div', { className: 'civ-identity' },
+        el('span', { className: 'civ-dot', style: { background: all ? '#87909a' : followed.color } }),
+        el('div', { className: 'civ-id-text' },
+          el('strong', { text: all ? 'All civilizations' : `${civName(followed)} · Spectator` }),
+          el('span', { className: 'small muted', text: all ? 'Full map · civilization statistics hidden' : `${civLeader(followed)} · ${ERA_ICON[followed.era] ?? ''} ${eraLabel(followed.era)}` }),
+        ),
+      ),
+    );
+    const yields = el('div', { className: 'topbar-yields' });
+    if (all) {
+      for (const [name, glyph] of [['science', '🔬'], ['culture', '🎭'], ['faith', '🕊️'], ['gold', '🪙'], ['trade routes', '🛤️'], ['world', '🌍']]) {
+        yields.append(el('span', { className: 'yield-chip topbar-chip', title: name },
+          el('span', { className: 'yc-icon', text: glyph }), el('span', { className: 'yc-val', text: '?' })));
+      }
+    } else {
+      const y = civYields(state, followed);
+      const values: [string, number, string][] = [
+        ['science', y.science, YIELD_ICON.science], ['culture', y.culture, YIELD_ICON.culture],
+        ['faith', y.faithIncome, YIELD_ICON.faith], ['gold', y.goldIncome, YIELD_ICON.gold],
+        ['treasury', followed.gold, '🪙'], ['faith stored', followed.faith, '🕊️'],
+        ['trade routes', followed.tradeRoutes.length, '🛤️'],
+      ];
+      for (const [label, value, glyph] of values) yields.append(el('span', {
+        className: 'yield-chip topbar-chip', title: label,
+        style: { '--yc': YIELD_COLOR[label as keyof typeof YIELD_COLOR] ?? '#c2ad86' },
+      }, el('span', { className: 'yc-icon', text: glyph }), el('span', { className: 'yc-val', text: fmt(value, 1) })));
+    }
+    const follow = el('select', { className: 'select spectator-select', attrs: { 'aria-label': 'Nation to follow' }, onchange: (event) => {
+      const value = (event.target as HTMLSelectElement).value;
+      state.spectatorViewAll = value === 'all';
+      if (value !== 'all') state.humanCiv = Number(value);
+      this.selectedUnitId = null;
+      this.selectedCityId = null;
+      this.selectedTileKey = null;
+      this.updateOverlays();
+      this.focusInitial();
+      this.refresh();
+    } },
+      el('option', { text: '🌐 All · full map', attrs: { value: 'all' } }),
+      ...state.civs.filter((civ) => !civ.isCityState).map((civ) => el('option', {
+        text: `${civ.alive ? '👁️' : '☠️'} ${civName(civ)}`, attrs: { value: String(civ.id) },
+      })),
+    );
+    follow.value = all ? 'all' : String(state.humanCiv);
+    const hasHumanPlayers = (state.humanCivOrder?.length ?? 0) > 0;
+    const delay = el('select', { className: 'select spectator-select', attrs: { 'aria-label': 'Seconds between turns' }, onchange: (event) => {
+      state.spectatorAutoTurnSeconds = Number((event.target as HTMLSelectElement).value);
+      this.cancelSpectatorTimer();
+      this.scheduleSpectatorTurn();
+    } },
+      ...[0, 2, 5, 10, 20, 30, 60].map((seconds) => el('option', {
+        text: seconds === 0 ? 'Paused' : `${seconds}s / turn`, attrs: { value: String(seconds) },
+      })),
+    );
+    delay.value = String(state.spectatorAutoTurnSeconds ?? 5);
+    delay.disabled = hasHumanPlayers;
+    const right = el('div', { className: 'topbar-right spectator-controls' },
+      el('label', { className: 'field spectator-field' }, el('span', { text: 'Follow' }), follow),
+      el('label', { className: 'field spectator-field' }, el('span', { text: hasHumanPlayers ? 'Waiting for players' : 'Turn speed' }), delay),
+      el('div', { className: 'turn-box' }, el('div', { className: 'turn-num', text: String(state.turn) }), el('div', { className: 'turn-label', text: `/${state.turnLimit}` })),
+    );
+    this.topbarStatus.append(left, yields, right);
+  }
+
+  private cancelSpectatorTimer(): void {
+    if (this.spectatorTimer !== null) window.clearTimeout(this.spectatorTimer);
+    this.spectatorTimer = null;
+  }
+
+  private scheduleSpectatorTurn(): void {
+    if (!this.state.spectator || this.spectatorTimer !== null || this.busy || this.state.winner || this.state.defeated ||
+      (this.state.humanCivOrder?.length ?? 0) > 0 || (this.state.spectatorAutoTurnSeconds ?? 0) <= 0) return;
+    this.spectatorTimer = window.setTimeout(() => {
+      this.spectatorTimer = null;
+      if (!this.state.spectator || this.state.winner || this.state.defeated) return;
+      this.busy = true;
+      this.busyOverlay.classList.remove('hidden');
+      window.setTimeout(() => {
+        try {
+          advanceGameTurn(this.state);
+          autosave(this.state);
+        } catch (error) {
+          console.error(error);
+          this.state.spectatorAutoTurnSeconds = 0;
+          toast('Spectator simulation stopped because the turn could not be completed.', 'bad', 6000);
+        } finally {
+          this.busy = false;
+          this.busyOverlay.classList.add('hidden');
+          this.refresh();
+        }
+      }, 30);
+    }, Math.max(0, this.state.spectatorAutoTurnSeconds ?? 5) * 1000);
+  }
+
   private turnBlockers(): { congress: boolean; dedication: boolean; research: boolean; civic: boolean; production: boolean; policies: boolean } {
     const civ = this.human;
     const congress = !!this.state.worldCongressNobelProposal && !this.state.worldCongressNobelProposal.votes[civ.id];
@@ -1258,6 +1396,8 @@ export class GameApp {
   private renderToolbar(): void {
     const scroll = this.toolbar.scrollLeft;
     clear(this.toolbar);
+    if (this.state.spectator) { this.toolbar.classList.add('hidden'); return; }
+    this.toolbar.classList.remove('hidden');
     const civ = this.human;
     const needResearch = !civ.researching;
     const needCivic = !civ.civic;
@@ -1296,6 +1436,34 @@ export class GameApp {
 
   private renderTileActions(): void {
     clear(this.tileActions);
+    if (this.state.spectator) {
+      if (this.state.spectatorViewAll || !this.tileChoice) { this.tileActions.classList.add('hidden'); return; }
+      const { q, r } = this.tileChoice;
+      const units = unitsAt(this.state, q, r).filter((unit) => unit.owner === this.state.humanCiv);
+      const city = cityAt(this.state, q, r);
+      const showCity = city?.owner === this.state.humanCiv;
+      const rows: HTMLElement[] = [];
+      if (showCity) rows.push(el('button', {
+        className: 'tile-action-btn move', title: `Inspect ${city!.name}`, attrs: { 'aria-label': `Inspect city ${city!.name}` },
+        onclick: () => this.selectCity(city!.id),
+      }, span('', '🏛️')));
+      for (const unit of units) {
+        const def = UNIT_BY_ID[unit.type];
+        rows.push(el('button', {
+          className: 'tile-action-btn', title: `Inspect ${def?.name ?? 'unit'}`, attrs: { 'aria-label': `Inspect ${def?.name ?? 'unit'}` },
+          onclick: () => this.selectUnit(unit.id),
+        }, iconGlyph(unitDisplayIcon(unit.type, def?.class))));
+      }
+      rows.push(el('button', { className: 'tile-action-btn', title: 'Close', onclick: () => {
+        this.tileChoice = null;
+        this.updateOverlays();
+        this.refresh();
+      } }, span('', '✕')));
+      this.tileActions.classList.remove('hidden');
+      this.tileActions.append(...rows);
+      this.positionTileActions();
+      return;
+    }
     const attack = this.pendingAttack;
     this.tileActions.classList.toggle('attack-preview', !!attack);
     if (attack) {
@@ -1574,6 +1742,7 @@ export class GameApp {
 
   private renderUnitPanel(): void {
     clear(this.unitPanel);
+    if (this.state.spectator && this.state.spectatorViewAll) { this.unitPanel.classList.add('hidden'); return; }
     const unit = this.selectedUnitId !== null ? this.state.units.find((u) => u.id === this.selectedUnitId) : undefined;
     if (!unit) { this.unitPanel.classList.add('hidden'); return; }
     this.unitPanel.classList.remove('hidden');
@@ -1605,6 +1774,11 @@ export class GameApp {
         : null,
       unit.charges !== undefined ? el('div', { className: 'unit-stat' }, span('muted small', 'Charges'), el('strong', { text: String(unit.charges) })) : null,
     );
+    if (this.state.spectator) {
+      if (this.state.spectatorViewAll) { this.unitPanel.classList.add('hidden'); return; }
+      this.unitPanel.append(header, stats);
+      return;
+    }
     const march = unit.destination
       ? el('div', { className: 'unit-march' },
         span('', '🚩'),
@@ -2761,6 +2935,7 @@ export class GameApp {
 
   private renderCityPanel(): void {
     clear(this.cityPanel);
+    if (this.state.spectator && this.state.spectatorViewAll) { this.cityPanel.classList.add('hidden'); return; }
     const city = this.selectedCityId !== null ? getCity(this.state, this.selectedCityId) : undefined;
     if (!city || city.owner !== this.state.humanCiv || this.tilePurchase) { this.cityPanel.classList.add('hidden'); return; }
     this.cityPanel.classList.remove('hidden');
@@ -2791,6 +2966,11 @@ export class GameApp {
       el('div', { className: 'city-prod-title' }, el('strong', { text: item ? itemName(item) : 'Nothing' })),
       item ? bar(item.progress, Math.max(1, cost), 'bar bar-sm', '#e0a35c') : null,
     );
+    if (this.state.spectator) {
+      if (this.state.spectatorViewAll) { this.cityPanel.classList.add('hidden'); return; }
+      this.cityPanel.append(header, yields, growth, prod);
+      return;
+    }
     const actions = el('div', { className: 'city-compact-actions' },
       button('Manage City', 'btn btn-primary btn-sm', () => openCityPanel(this, city.id)),
       button('Buy Tiles', 'btn btn-sm', () => this.enterTilePurchase(city.id)),
@@ -2833,6 +3013,7 @@ export class GameApp {
 
   private renderTilePanel(): void {
     clear(this.tilePanel);
+    if (this.state.spectator && this.state.spectatorViewAll) { this.tilePanel.classList.add('hidden'); return; }
     if (this.selectedTileKey === null || this.pendingAttack || this.tilePurchase) {
       this.tilePanel.classList.add('hidden');
       return;
@@ -2976,6 +3157,7 @@ export class GameApp {
   // -------------------------------------------------------------------------
 
   endTurn(): void {
+    if (this.state.spectator) return;
     if (this.busy || this.state.winner || this.state.defeated) return;
     if (this.state.worldCongressNobelProposal && !this.state.worldCongressNobelProposal.votes[this.human.id]) { openDiplomacyPanel(this); return; }
     if (gameHasExpansion(this.state, 'riseAndFall') && this.human.dedicationPending) { this.openDedicationPicker(); return; }

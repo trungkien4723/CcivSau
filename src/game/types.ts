@@ -1920,6 +1920,12 @@ export interface GameState {
   humanCivOrder?: number[];
   /** Civilization currently controlled through the shared local interface. */
   humanCiv: number;
+  /** This client is observing an AI-only game and cannot issue game orders. */
+  spectator?: boolean;
+  /** Spectator view reveals the whole map and hides civilization statistics. */
+  spectatorViewAll?: boolean;
+  /** Auto-advance delay for AI-only spectator games; zero pauses the simulation. */
+  spectatorAutoTurnSeconds?: number;
   winner: { civ: number; type: VictoryType } | null;
   victoryTypes: SelectableVictoryType[];
   /** Persisted shared offer for each Great Person class. */
@@ -2023,6 +2029,8 @@ export interface NewGameOptions {
   turnLimit?: number;
   victoryTypes?: SelectableVictoryType[];
   humanCiv?: string;
+  spectator?: boolean;
+  spectatorAutoTurnSeconds?: number;
   /** Ordered civilization IDs for local hot-seat players; first entry is humanCiv. */
   humanCivs?: string[];
   humanLeaderVariantId?: string;

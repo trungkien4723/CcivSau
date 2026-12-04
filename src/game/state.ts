@@ -224,7 +224,7 @@ export function createGame(options: NewGameOptions = {}): GameState {
   const mapType = options.mapType ?? 'continents';
   const primaryHumanRequest = options.humanCiv === 'random' || options.humanCiv && CIV_BY_ID[options.humanCiv]
     ? options.humanCiv : 'rome';
-  const humanRequests = [primaryHumanRequest, ...(options.humanCivs ?? [])
+  const humanRequests = options.spectator ? [] : [primaryHumanRequest, ...(options.humanCivs ?? [])
     .filter((id, index) => !(index === 0 && id === primaryHumanRequest))].slice(0, 4);
   const requestedAiCivs = options.aiCivs ?? [];
   const reservedAiCivs = new Set(requestedAiCivs.filter((id) => id !== 'random' && !!CIV_BY_ID[id]));
@@ -243,8 +243,7 @@ export function createGame(options: NewGameOptions = {}): GameState {
     humanCivIds.push(civId);
     humanSlots.push({ civId, leaderVariant: index === 0 ? options.humanLeaderVariantId : options.humanLeaderVariantIds?.[index] });
   }
-  if (!humanCivIds.length) humanCivIds.push('rome');
-  const humanCivId = humanCivIds[0];
+  if (!humanCivIds.length && !options.spectator) humanCivIds.push('rome');
   const civCount = Math.max(requestedCivCount, humanCivIds.length);
   const width = options.width ?? Math.min(78, 34 + civCount * 3 + Math.floor(cityStateCount / 2) * 2);
   const height = options.height ?? Math.min(52, 24 + Math.floor(civCount * 1.4) + Math.floor(cityStateCount / 2));
@@ -372,6 +371,9 @@ export function createGame(options: NewGameOptions = {}): GameState {
     nextNotificationId: 1,
     humanCiv: 0,
     humanCivOrder: [],
+    spectator: !!options.spectator,
+    spectatorViewAll: false,
+    spectatorAutoTurnSeconds: options.spectatorAutoTurnSeconds ?? 5,
     winner: null,
     victoryTypes: [...new Set(options.victoryTypes ?? VICTORY_TYPES)]
       .filter((type) => type !== 'diplomatic' || ruleset === 'gatheringStorm'),
@@ -393,12 +395,12 @@ export function createGame(options: NewGameOptions = {}): GameState {
     state.civs.push(playerCiv);
     state.humanCivOrder!.push(playerCiv.id);
   }
-  const human = state.civs[0];
-  state.humanCiv = human.id;
-
   for (const civId of aiCivIds) {
     state.civs.push(makeCiv(state.civs.length, civId, false, false, undefined, leaderVariantByCiv.get(civId)));
   }
+  state.humanCiv = options.spectator
+    ? state.civs.find((civ) => !civ.isCityState)?.id ?? 0
+    : state.humanCivOrder![0] ?? state.civs[0]?.id ?? 0;
   const matchCityStatePool = cityStatesForMatch(ruleset, enabledContentPacks, new Set(majorCivIds));
   const csIds = rng.shuffle(matchCityStatePool.map((c) => c.id)).slice(0, Math.min(cityStateCount, matchCityStatePool.length));
   for (const csId of csIds) {
@@ -442,17 +444,20 @@ export function createGame(options: NewGameOptions = {}): GameState {
   for (const cs of state.civs.filter((c) => c.isCityState)) meetVisibleCivs(state, cs);
   for (const major of state.civs.filter((c) => !c.isCityState)) meetVisibleCivs(state, major);
 
-  const humanDef = CIV_BY_ID[human.civ];
-  state.notifications.push({
-    id: state.nextNotificationId++, turn: 1, civ: human.id,
-    text: `Welcome, ${humanDef?.leader ?? 'leader'}. Settle your capital and begin your journey.`,
-    type: 'info',
-  });
-  state.notifications.push({
-    id: state.nextNotificationId++, turn: 1, civ: human.id,
-    text: 'Select your Settler and found your first city. Research and production can be chosen in the city and technology panels.',
-    type: 'info',
-  });
+  const human = state.spectator ? undefined : state.civs[state.humanCiv];
+  if (human) {
+    const humanDef = CIV_BY_ID[human.civ];
+    state.notifications.push({
+      id: state.nextNotificationId++, turn: 1, civ: human.id,
+      text: `Welcome, ${humanDef?.leader ?? 'leader'}. Settle your capital and begin your journey.`,
+      type: 'info',
+    });
+    state.notifications.push({
+      id: state.nextNotificationId++, turn: 1, civ: human.id,
+      text: 'Select your Settler and found your first city. Research and production can be chosen in the city and technology panels.',
+      type: 'info',
+    });
+  }
 
   return state;
 }

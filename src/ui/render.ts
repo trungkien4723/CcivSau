@@ -104,6 +104,14 @@ export class MapRenderer {
     this.resize();
   }
 
+  private tileExplored(civ: Civ, key: string): boolean {
+    return !!this.state.spectatorViewAll || !!civ.explored[key];
+  }
+
+  private tileSeen(civ: Civ, key: string): boolean {
+    return !!this.state.spectatorViewAll || !!civ.visible[key];
+  }
+
   setState(state: GameState): void {
     this.state = state;
     this.lookupSource = null;
@@ -230,9 +238,9 @@ export class MapRenderer {
       backing.fillRect(0, 0, width, height);
       for (const tile of this.state.tiles) {
         const key = tileKey(tile.q, tile.r);
-        if (!human.explored[key]) continue;
+        if (!this.tileExplored(human, key)) continue;
         const point = hexToPixel(tile.q, tile.r, BASE_HEX);
-        const owner = tile.owner === human.id || human.visible[key] ? tile.owner : undefined;
+        const owner = tile.owner === human.id || this.tileSeen(human, key) ? tile.owner : undefined;
         this.hexPath(backing, x + point.x * scale, y + point.y * scale, BASE_HEX * scale + 0.25);
         backing.fillStyle = owner !== undefined ? this.state.civs[owner]?.color ?? TERRAIN_COLOR[tile.terrain] : TERRAIN_COLOR[tile.terrain];
         backing.fill();
@@ -316,7 +324,7 @@ export class MapRenderer {
         const s = this.worldToScreen(p.x, p.y);
         if (s.x < -hexSize * 2 || s.x > this.width + hexSize * 2 || s.y < -hexSize * 2 || s.y > this.height + hexSize * 2) continue;
         const key = tileKey(tile.q, tile.r);
-        visible.push({ tile, cx: s.x, cy: s.y, explored: !!human.explored[key], seen: !!human.visible[key] });
+        visible.push({ tile, cx: s.x, cy: s.y, explored: !!this.tileExplored(human, key), seen: !!this.tileSeen(human, key) });
       }
     }
     visible.sort((a, b) => a.tile.row - b.tile.row || a.tile.col - b.tile.col);
@@ -348,9 +356,9 @@ export class MapRenderer {
         if (!((tile.riverEdges ?? 0) & (1 << direction))) continue;
         const neighbor = getTile(state, tile.q + delta.q, tile.r + delta.r);
         const neighborKey = neighbor && tileKey(neighbor.q, neighbor.r);
-        const neighborSeen = !!(neighborKey && human.visible[neighborKey]);
+        const neighborSeen = !!(neighborKey && this.tileSeen(human, neighborKey));
         const neighborSharesEdge = !!((neighbor?.riverEdges ?? 0) & (1 << ((direction + 3) % 6)));
-        if (direction >= 3 && neighborSharesEdge && neighborKey && human.explored[neighborKey]) continue;
+        if (direction >= 3 && neighborSharesEdge && neighborKey && this.tileExplored(human, neighborKey)) continue;
         const i = hexCornerIndexForEdge(direction);
         const a = corners[i];
         const b = corners[(i + 1) % 6];
@@ -499,7 +507,8 @@ export class MapRenderer {
     }
     for (const v of visible) {
       if (!v.seen) continue;
-      const units = (unitsByTile.get(tileKey(v.tile.q, v.tile.r)) ?? []).filter((u) => unitVisibleToCiv(state, u, human.id));
+      const units = (unitsByTile.get(tileKey(v.tile.q, v.tile.r)) ?? []).filter((u) =>
+        state.spectatorViewAll || unitVisibleToCiv(state, u, human.id));
       if (units.length > 0) this.drawUnits(ctx, units, v.cx, v.cy, hexSize, zoom, human);
     }
     // Camps start with a guardian and a scout on the same tile. Draw their
