@@ -57,7 +57,7 @@ import { canDeclareWar, relationshipSummary, meetVisibleCivs } from '../game/dip
 import { TECH_BY_ID } from '../game/data/techs';
 import { autosave } from '../game/save';
 import { victoryName } from '../game/victory';
-import { tradeRouteCapacity, tradeRouteTargets, tradeRoutePath, routeYields } from '../game/trade';
+import { tradeRouteCapacity, tradeRouteOptions, routeYields } from '../game/trade';
 import { climateChangePoints, deforestationCO2Multiplier, globalCO2 } from '../game/climate';
 import {
   districtDisplayIcon, YIELD_COLOR, YIELD_ICON, improvementIcon, projectIcon,
@@ -2685,7 +2685,7 @@ export class GameApp {
     const civ = unit ? getCiv(this.state, unit.owner) : undefined;
     if (!unit || !origin || !civ) return;
     const hasCapacity = civ.tradeRoutes.length < tradeRouteCapacity(this.state, civ);
-    const targets = hasCapacity ? tradeRouteTargets(this.state, civ, origin) : [];
+    const targets = hasCapacity ? tradeRouteOptions(this.state, civ, origin) : [];
     const m = modal('Choose Trade Route Destination');
     if (!targets.length) {
       m.body.append(el('div', { className: 'empty-state', text: hasCapacity
@@ -2694,11 +2694,9 @@ export class GameApp {
       return;
     }
     const list = el('div', { className: 'option-list' });
-    for (const destination of targets) {
-      const routePath = tradeRoutePath(this.state, civ, origin, destination,
-        civ.civ === 'portugal' && destination.owner !== civ.id);
+    for (const { city: destination, path } of targets) {
       const routePreview = routeYields(this.state, civ, origin, destination,
-        routePath?.map(({ q, r }) => ({ q, r })));
+        path.map(({ q, r }) => ({ q, r })));
       const yieldText = Object.entries(routePreview.yields).filter(([, value]) => value)
         .map(([key, value]) => `${YIELD_ICON[key as keyof typeof YIELD_ICON] ?? key}${value > 0 ? '+' : ''}${value}`).join(' ');
       const owner = getCiv(this.state, destination.owner);

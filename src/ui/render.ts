@@ -1,7 +1,7 @@
 import type { City, Civ, GameState, Tile, Unit, UnitClass, Yields } from '../game/types';
 import { tileKey } from '../game/types';
 import { HEX_DIRS, hexCornerIndexForEdge, hexCorners, hexToPixel, pixelToHex } from '../game/hex';
-import { tileMap, getTile, cityAt, unitsAt, isWater, tileNeighbors, unitVisibleToCiv } from '../game/map';
+import { tileMap, getTile, isWater, tileNeighbors, unitVisibleToCiv } from '../game/map';
 import { tileYields } from '../game/yields';
 import { RESOURCE_BY_ID, NATURAL_WONDER_BY_ID } from '../game/data/terrain';
 import { UNIT_BY_ID } from '../game/data/units';
@@ -88,9 +88,9 @@ export class MapRenderer {
   dpr = 1;
   private tileLookup = new Map<string, Tile>();
   private lookupSource: Tile[] | null = null;
-  private anim = 0;
   private raf = 0;
   private dirty = true;
+  private started = false;
   private minimapLayer: HTMLCanvasElement | undefined;
   private minimapDirty = true;
   private minimapTransformCache?: { tiles: Tile[]; width: number; height: number; q: number; r: number; scale: number; x: number; y: number };
@@ -112,6 +112,12 @@ export class MapRenderer {
 
   invalidate(): void {
     this.dirty = true;
+    if (this.started && !this.raf) {
+      this.raf = requestAnimationFrame(() => {
+        this.raf = 0;
+        if (this.dirty) this.draw();
+      });
+    }
   }
 
   resize(): void {
@@ -268,17 +274,14 @@ export class MapRenderer {
   }
 
   start(): void {
-    const loop = () => {
-      this.anim += 1;
-      if (this.dirty || this.anim % 30 === 0) this.draw();
-      this.raf = requestAnimationFrame(loop);
-    };
-    cancelAnimationFrame(this.raf);
-    this.raf = requestAnimationFrame(loop);
+    this.started = true;
+    this.invalidate();
   }
 
   stop(): void {
+    this.started = false;
     cancelAnimationFrame(this.raf);
+    this.raf = 0;
   }
 
   draw(): void {
@@ -296,15 +299,38 @@ export class MapRenderer {
     ctx.fillRect(0, 0, this.width, this.height);
 
     // Visible tiles, back to front (top rows first).
+    const viewportHexes = [
+      this.screenToWorld(0, 0), this.screenToWorld(this.width, 0),
+      this.screenToWorld(0, this.height), this.screenToWorld(this.width, this.height),
+    ].map(({ x, y }) => pixelToHex(x, y, BASE_HEX));
+    const minQ = Math.min(...viewportHexes.map(({ q }) => q)) - 3;
+    const maxQ = Math.max(...viewportHexes.map(({ q }) => q)) + 3;
+    const minR = Math.min(...viewportHexes.map(({ r }) => r)) - 3;
+    const maxR = Math.max(...viewportHexes.map(({ r }) => r)) + 3;
     const visible: { tile: Tile; cx: number; cy: number; explored: boolean; seen: boolean }[] = [];
-    for (const tile of state.tiles) {
-      const p = hexToPixel(tile.q, tile.r, BASE_HEX);
-      const s = this.worldToScreen(p.x, p.y);
-      if (s.x < -hexSize * 2 || s.x > this.width + hexSize * 2 || s.y < -hexSize * 2 || s.y > this.height + hexSize * 2) continue;
-      const key = tileKey(tile.q, tile.r);
-      visible.push({ tile, cx: s.x, cy: s.y, explored: !!human.explored[key], seen: !!human.visible[key] });
+    for (let r = minR; r <= maxR; r++) {
+      for (let q = minQ; q <= maxQ; q++) {
+        const tile = map.get(tileKey(q, r));
+        if (!tile) continue;
+        const p = hexToPixel(tile.q, tile.r, BASE_HEX);
+        const s = this.worldToScreen(p.x, p.y);
+        if (s.x < -hexSize * 2 || s.x > this.width + hexSize * 2 || s.y < -hexSize * 2 || s.y > this.height + hexSize * 2) continue;
+        const key = tileKey(tile.q, tile.r);
+        visible.push({ tile, cx: s.x, cy: s.y, explored: !!human.explored[key], seen: !!human.visible[key] });
+      }
     }
     visible.sort((a, b) => a.tile.row - b.tile.row || a.tile.col - b.tile.col);
+
+    const citiesByTile = new Map<string, City>();
+    for (const city of state.cities) citiesByTile.set(tileKey(city.q, city.r), city);
+    const unitsByTile = new Map<string, Unit[]>();
+    for (const unit of state.units) {
+      if (unit.hp <= 0) continue;
+      const key = tileKey(unit.q, unit.r);
+      const occupants = unitsByTile.get(key);
+      if (occupants) occupants.push(unit);
+      else unitsByTile.set(key, [unit]);
+    }
 
     // Terrain, features and borders.
     for (const v of visible) {
@@ -468,12 +494,12 @@ export class MapRenderer {
     // Cities and units.
     for (const v of visible) {
       if (!v.explored) continue;
-      const city = cityAt(state, v.tile.q, v.tile.r);
+      const city = citiesByTile.get(tileKey(v.tile.q, v.tile.r));
       if (city) this.drawCity(ctx, city, v.cx, v.cy, hexSize, zoom);
     }
     for (const v of visible) {
       if (!v.seen) continue;
-      const units = unitsAt(state, v.tile.q, v.tile.r).filter((u) => unitVisibleToCiv(state, u, human.id));
+      const units = (unitsByTile.get(tileKey(v.tile.q, v.tile.r)) ?? []).filter((u) => unitVisibleToCiv(state, u, human.id));
       if (units.length > 0) this.drawUnits(ctx, units, v.cx, v.cy, hexSize, zoom, human);
     }
     // Camps start with a guardian and a scout on the same tile. Draw their
@@ -506,8 +532,8 @@ export class MapRenderer {
         ctx.lineWidth = 1.5;
         ctx.stroke();
       }
-      const city = cityAt(state, v.tile.q, v.tile.r);
-      const unit = unitsAt(state, v.tile.q, v.tile.r)[0];
+      const city = citiesByTile.get(key);
+      const unit = unitsByTile.get(key)?.[0];
       const targetCity = city && this.selection.attackCities.has(city.id);
       const targetUnit = unit && this.selection.attackUnits.has(unit.id);
       const targetDistrict = this.selection.attackDistricts.has(key);

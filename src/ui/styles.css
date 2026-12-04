@@ -82,6 +82,7 @@ a { color: var(--teal); }
   white-space: nowrap;
   user-select: none;
 }
+button[hidden] { display: none !important; }
 .btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.13); border-color: rgba(255, 255, 255, 0.35); }
 .btn:active:not(:disabled) { transform: translateY(1px); }
 .btn:disabled { opacity: 0.42; }

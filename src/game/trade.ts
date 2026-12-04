@@ -265,8 +265,13 @@ export function connectRomanCityToCapital(state: GameState, civ: Civ, city: City
   for (const tile of path) layRoadForCiv(state, tile, civ);
 }
 
-export function tradeRouteTargets(state: GameState, civ: Civ, fromCity: City): City[] {
-  const out: City[] = [];
+export interface TradeRouteOption {
+  city: City;
+  path: Tile[];
+}
+
+export function tradeRouteOptions(state: GameState, civ: Civ, fromCity: City): TradeRouteOption[] {
+  const out: TradeRouteOption[] = [];
   const portugalCoastalOrigin = civ.civ === 'portugal' && state.tiles.some((tile) => tile.q === fromCity.q && tile.r === fromCity.r &&
     (tile.terrain === 'coast' || tile.terrain === 'lake' || tileNeighbors(state, tile).some((neighbor) => ['coast', 'lake'].includes(neighbor.terrain))));
   for (const city of state.cities) {
@@ -275,7 +280,7 @@ export function tradeRouteTargets(state: GameState, civ: Civ, fromCity: City): C
     if (!path) continue;
     if (civ.tradeRoutes.some((route) => route.toCity === city.id)) continue;
     if (city.owner === civ.id) {
-      out.push(city);
+      out.push({ city, path });
       continue;
     }
     const other = getCiv(state, city.owner);
@@ -289,9 +294,13 @@ export function tradeRouteTargets(state: GameState, civ: Civ, fromCity: City): C
         (tile.district.type === 'harbor' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'harbor'));
       if (!portugalCoastalOrigin || !(coastalDestination || hasHarbor)) continue;
     }
-    out.push(city);
+    out.push({ city, path });
   }
   return out;
+}
+
+export function tradeRouteTargets(state: GameState, civ: Civ, fromCity: City): City[] {
+  return tradeRouteOptions(state, civ, fromCity).map(({ city }) => city);
 }
 
 export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: City, routePath?: { q: number; r: number }[]): {

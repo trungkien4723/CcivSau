@@ -29,7 +29,10 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   if (props.text !== undefined) node.textContent = props.text;
   if (props.html !== undefined) node.innerHTML = props.html;
   if (props.title) node.title = props.title;
-  if (props.disabled) (node as HTMLButtonElement).disabled = true;
+  if (props.disabled) {
+    (node as HTMLButtonElement).disabled = true;
+    if (tag === 'button') node.hidden = true;
+  }
   if (props.style) {
     for (const [k, v] of Object.entries(props.style)) {
       if (v === undefined || v === null) continue;

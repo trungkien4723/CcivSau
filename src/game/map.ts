@@ -818,6 +818,12 @@ export function computeVisibility(state: GameState, civId: number): void {
   const civ = getCiv(state, civId);
   if (!civ) return;
   civ.visible = {};
+  const cityCenterKeys = new Set(state.cities
+    .filter((city) => city.owner === civId)
+    .map((city) => tileKey(city.q, city.r)));
+  const exploredContinents = new Set(state.tiles
+    .filter((tile) => civ.explored[tileKey(tile.q, tile.r)] === 1)
+    .map((tile) => tile.continent));
   const blocksSight = (tile: Tile, observerHasVantage: boolean, sentry: boolean, ignoresWoods: boolean): boolean => {
     if (tile.terrain === 'mountain' || !!tile.naturalWonder) return true;
     const hasWoods = tile.feature === 'forest' || tile.feature === 'rainforest';
@@ -828,7 +834,7 @@ export function computeVisibility(state: GameState, civId: number): void {
   };
   const canSee = (origin: Tile, target: Tile, sentry = false, ignoresWoods = false): boolean => {
     if (origin.q === target.q && origin.r === target.r) return true;
-    const cityCenterVantage = state.cities.some((city) => city.owner === civId && city.q === origin.q && city.r === origin.r);
+    const cityCenterVantage = cityCenterKeys.has(tileKey(origin.q, origin.r));
     const encampmentVantage = origin.owner === civId && !!origin.district?.complete && !origin.district.pillaged &&
       (origin.district.type === 'encampment' || DISTRICT_BY_ID[origin.district.type]?.replaces === 'encampment');
     const observerHasVantage = !!origin.hills || cityCenterVantage || encampmentVantage;
@@ -847,9 +853,9 @@ export function computeVisibility(state: GameState, civId: number): void {
       const k = tileKey(tile.q, tile.r);
       civ.visible[k] = 1;
       if (!civ.explored[k]) {
-        const continentPreviouslyExplored = state.tiles.some((otherTile) => otherTile.continent === tile.continent &&
-          civ.explored[tileKey(otherTile.q, otherTile.r)] === 1);
+        const continentPreviouslyExplored = exploredContinents.has(tile.continent);
         civ.explored[k] = 1;
+        exploredContinents.add(tile.continent);
         if (normalAgeDedicationApplies(civ, 'hicSuntDracones') &&
             !continentPreviouslyExplored) {
           addEraScore(state, civ, 3, `Discovered a new continent for Hic Sunt Dracones (${tile.continent})`);
