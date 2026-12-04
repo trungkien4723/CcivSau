@@ -47,7 +47,7 @@ import { currentGreatPersonOffer } from './greatPersonOffers';
 import { grantArabiaLastProphetIfEligible } from './greatPeople';
 import { grantSwedenGreatPersonFavor } from './diplomaticFavor';
 import { founderBeliefReligions } from './beliefAccess';
-import { connectRomanCityToCapital } from './trade';
+import { connectRomanCityToCapital, tradeRouteCapacity } from './trade';
 import { archaeologicalMuseumCapacity, refreshGreatWorkCounts } from './greatWorks';
 import { updateWarWearinessAmenities } from './warWeariness';
 import { goldenAgeDedicationApplies, normalAgeDedicationApplies } from './dedications';
@@ -1009,6 +1009,12 @@ function mutuallyExclusiveBuildings(building: BuildingDef): string[] {
   return value ? Array.isArray(value) ? value : [value] : [];
 }
 
+function queuedTraderCount(state: GameState, civId: number): number {
+  return state.cities.filter((city) => city.owner === civId)
+    .flatMap((city) => city.production)
+    .filter((order) => order.kind === 'unit' && order.id === 'trader').length;
+}
+
 /** Shared queue validation so the UI and the action enforce the same rules. */
 export function productionQueueBlockerReason(state: GameState, city: City, item: ProductionItem, allowPlacementSelection = false): string | null {
   const blocker = productionBlockerReason(state, city, item);
@@ -1031,6 +1037,16 @@ export function productionQueueBlockerReason(state: GameState, city: City, item:
       const queued = city.production.filter((order) => order !== item && order.kind === 'unit' && order.id === 'archaeologist').length;
       if (active + queued >= maximum) {
         return `This Museum already supports its maximum of ${maximum} Archaeologist${maximum === 1 ? '' : 's'}.`;
+      }
+    }
+  }
+  if (item.kind === 'unit' && item.id === 'trader') {
+    const civ = getCiv(state, city.owner);
+    if (civ) {
+      const active = state.units.filter((unit) => unit.owner === civ.id && unit.type === 'trader').length;
+      const queued = queuedTraderCount(state, civ.id) - Number(city.production.includes(item));
+      if (active + queued >= tradeRouteCapacity(state, civ)) {
+        return `Trader capacity reached (${active + queued}/${tradeRouteCapacity(state, civ)}). Increase your Trade Route capacity before producing another Trader.`;
       }
     }
   }
@@ -1475,6 +1491,11 @@ export function unitBuildBlocker(
     return `${def.name} is obsolete; ${replacement?.name ?? 'its upgraded replacement'} is available.`;
   }
   if (!unitUnlocked(state, civ, def)) return 'Not yet unlocked.';
+  if (def.id === 'trader') {
+    const active = state.units.filter((unit) => unit.owner === civ.id && unit.type === 'trader').length;
+    const capacity = tradeRouteCapacity(state, civ);
+    if (active >= capacity) return `Trader capacity reached (${active}/${capacity}). Increase your Trade Route capacity before producing another Trader.`;
+  }
   if (def.domain === 'air' && !availableAircraftBase(state, city)) {
     return 'Requires an Aerodrome with an available aircraft slot.';
   }
@@ -3455,6 +3476,10 @@ export function buyWithGold(state: GameState, city: City, kind: 'unit' | 'buildi
     }
     const blocker = unitBuildBlocker(state, civ, def, city, false, formationSize ?? 1);
     if (blocker) return { ok: false, reason: blocker };
+    if (id === 'trader') {
+      const committed = state.units.filter((unit) => unit.owner === civ.id && unit.type === 'trader').length + queuedTraderCount(state, civ.id);
+      if (committed >= tradeRouteCapacity(state, civ)) return { ok: false, reason: `Trader capacity reached (${committed}/${tradeRouteCapacity(state, civ)}).` };
+    }
   } else {
     const building = BUILDING_BY_ID[id];
     if (id === 'floodBarrier') return { ok: false, reason: 'Flood Barriers cannot be purchased with Gold.' };
@@ -3519,6 +3544,10 @@ export function buyWithFaith(state: GameState, city: City, id: string, apostlePr
   if (id !== 'apostle' && apostlePromotion) return { ok: false, reason: 'This unit cannot take an Apostle promotion.' };
   const blocker = unitBuildBlocker(state, civ, def, city);
   if (blocker) return { ok: false, reason: blocker };
+  if (id === 'trader') {
+    const committed = state.units.filter((unit) => unit.owner === civ.id && unit.type === 'trader').length + queuedTraderCount(state, civ.id);
+    if (committed >= tradeRouteCapacity(state, civ)) return { ok: false, reason: `Trader capacity reached (${committed}/${tradeRouteCapacity(state, civ)}).` };
+  }
   const item: ProductionItem = { kind: 'unit', id, progress: 0 };
   const cost = purchaseCostFaith(state, city, item);
   if (civ.faith < cost) return { ok: false, reason: 'Not enough Faith.' };

@@ -418,11 +418,11 @@ export function resetUnitTurn(state: GameState, unit: Unit): void {
 }
 
 function isMovementEscort(state: GameState, unit: Unit): boolean {
-  const civ = getCiv(state, unit.owner);
-  return (unit.type === 'keshig' && civ?.civ === 'mongolia') || (unit.type === 'jong' && civ?.civ === 'indonesia');
+  const def = UNIT_BY_ID[unit.type];
+  return !!def && def.domain !== 'air' && !!(def.strength || def.rangedStrength || def.bombardStrength);
 }
 
-/** Copy an eligible unique escort's position and remaining movement to its paired unit. */
+/** Copy an escort's position and remaining movement to its linked units. */
 function syncMovementEscort(state: GameState, escort: Unit): void {
   if (!isMovementEscort(state, escort)) return;
   for (const passenger of state.units.filter((candidate) => candidate.escortedBy === escort.id)) {
@@ -465,20 +465,18 @@ export function syncMovementEscortMovement(state: GameState): void {
 
 export function movementEscortBlocker(state: GameState, escort: Unit, passenger: Unit): string | undefined {
   const passengerDef = UNIT_BY_ID[passenger.type];
-  if (!isMovementEscort(state, escort)) return 'Only Mongolia’s Keshig or Indonesia’s Jong can escort units.';
+  if (!isMovementEscort(state, escort)) return 'Choose a military unit to lead the escort formation.';
   if (passenger.id === escort.id || passenger.owner !== escort.owner || passenger.q !== escort.q || passenger.r !== escort.r) {
     return 'The unit to escort must be a friendly unit on the escort’s tile.';
   }
   const compatiblePassenger = !!passengerDef && (unitIsCivilian(passenger) || passengerDef.class === 'support' ||
     escort.type === 'jong' && passengerDef.domain === 'land');
   if (!compatiblePassenger) {
-    return escort.type === 'jong'
-      ? 'A Jong can escort civilian, Support, and land units.'
-      : 'A Keshig can escort civilian and Support units.';
+    return 'An escort can link to a civilian or Support unit.';
   }
   if (passenger.escortedBy !== undefined) return 'This unit is already in an escort formation.';
   const currentPassengers = state.units.filter((unit) => unit.id !== passenger.id && unit.escortedBy === escort.id);
-  if (escort.type === 'keshig') {
+  if (escort.type !== 'jong') {
     const passengerCategory = unitIsCivilian(passenger) ? 'civilian' : 'support';
     if (currentPassengers.some((unit) => (unitIsCivilian(unit) ? 'civilian' : 'support') === passengerCategory)) {
       return `This Keshig formation already has a ${passengerCategory} unit.`;

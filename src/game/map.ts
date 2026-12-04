@@ -148,7 +148,7 @@ export function isImpassable(tile: Tile): boolean {
 }
 
 /** Active Mountain Tunnel and Qhapaq Ñan portals. */
-function activeMountainPortals(state: GameState): Tile[] {
+export function activeMountainPortals(state: GameState): Tile[] {
   return state.tiles.filter((tile) => ['qhapaqNan', 'mountainTunnel'].includes(tile.improvement ?? '') && !tile.improvementPillaged);
 }
 
@@ -443,16 +443,19 @@ function canCrossForeignTerritory(state: GameState, unit: Unit, ownerId: number)
   const relation = visitor.diplomacy[ownerId];
   const def = UNIT_BY_ID[unit.type];
   const ignoresBorders = def?.class === 'trader' || def?.class === 'missionary' || !!unit.ignoresClosedBorders;
+  if (ignoresBorders) return true;
   if (owner.isCityState && !relation?.war) {
-    if (visitor.civ === 'portugal') return true;
     const envoyCount = effectiveEnvoyCount(state, visitor.id, ownerId);
     const isSuzerain = envoyCount >= 3 && state.civs.every((other) =>
       other.isCityState || !other.alive || other.id === visitor.id || effectiveEnvoyCount(state, other.id, ownerId) < envoyCount);
     if (isSuzerain || hasActivePolicy(visitor, 'gunboatDiplomacy')) return true;
+    // City-States do not negotiate Open Borders. Their territory is accessible
+    // only to their Suzerain (or through Gunboat Diplomacy), even before Early Empire.
+    return false;
   }
   // Borders close when their owner adopts Early Empire. Before that civic,
   // civilizations have not established closed borders yet.
-  return !!relation?.war || !!relation?.openBorders || !hasCivic(owner, 'earlyEmpire') || ignoresBorders;
+  return !!relation?.war || !!relation?.openBorders || !hasCivic(owner, 'earlyEmpire');
 }
 
 export function canEnterTile(state: GameState, unit: Unit, tile: Tile, ignoreUnits = false): boolean {

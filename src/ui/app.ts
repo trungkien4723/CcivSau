@@ -1150,6 +1150,14 @@ export class GameApp {
       el('span', { className: 'yc-icon', text: '🕊️' }),
       el('span', { className: 'yc-val', text: fmt(civ.faith) }),
     ));
+    const routeCapacity = tradeRouteCapacity(state, civ);
+    yields.append(el('span', {
+      className: 'yield-chip topbar-chip', style: { '--yc': '#b98b53' },
+      title: `${civ.tradeRoutes.length} active Trade Routes · capacity ${routeCapacity}`,
+    },
+    el('span', { className: 'yc-icon', text: '🛤️' }),
+    el('span', { className: 'yc-val', text: `${civ.tradeRoutes.length}/${routeCapacity}` }),
+    ));
     const co2 = globalCO2(state);
     const climatePoints = climateChangePoints(state);
     const deforestationPct = Math.round((deforestationCO2Multiplier(state) - 1) * 100);
@@ -1679,30 +1687,36 @@ export class GameApp {
       }
     }
     if (unit.escortedBy !== undefined) {
-      actions.append(button('↗ Release Escort', 'btn btn-sm', () => {
+      actions.append(button('🔗 Unlink', 'btn btn-sm', () => {
         const result = releaseMovementEscortAction(this.state, unit.id);
         if (!result.ok) toast(result.reason ?? 'Cannot release this escort.', 'bad');
         this.updateOverlays();
         this.refresh();
       }));
     } else {
-      const escort = unit.type === 'keshig' || unit.type === 'jong'
-        ? unit
-        : this.state.units.find((candidate) => candidate.owner === unit.owner && (candidate.type === 'keshig' || candidate.type === 'jong') &&
-          candidate.q === unit.q && candidate.r === unit.r && !movementEscortBlocker(this.state, candidate, unit));
-      const passenger = unit.type === 'keshig' || unit.type === 'jong'
+      const isCombatUnit = !!(def.strength || def.rangedStrength || def.bombardStrength) && def.domain !== 'air';
+      const escort = isCombatUnit ? unit : this.state.units.find((candidate) => {
+        const candidateDef = UNIT_BY_ID[candidate.type];
+        return candidate.owner === unit.owner && candidate.id !== unit.id && candidate.q === unit.q && candidate.r === unit.r &&
+          !!candidateDef && !!(candidateDef.strength || candidateDef.rangedStrength || candidateDef.bombardStrength) &&
+          candidateDef.domain !== 'air' && !movementEscortBlocker(this.state, candidate, unit);
+      });
+      const passenger = isCombatUnit
         ? this.state.units.find((candidate) => candidate.owner === unit.owner && candidate.id !== unit.id &&
           candidate.q === unit.q && candidate.r === unit.r && (unitIsCivilian(candidate) || UNIT_BY_ID[candidate.type]?.class === 'support') &&
           !movementEscortBlocker(this.state, unit, candidate))
         : escort ? unit : undefined;
       if (escort && passenger) {
         const escortBlocker = movementEscortBlocker(this.state, escort, passenger);
-        actions.append(button(`🛡 Escort ${UNIT_BY_ID[passenger.type]?.name ?? passenger.type}`, 'btn btn-sm', () => {
+        const uniqueEscort = escort.type === 'keshig' || escort.type === 'jong';
+        actions.append(button(`🔗 Link ${UNIT_BY_ID[passenger.type]?.name ?? passenger.type}`, 'btn btn-sm', () => {
           const result = formMovementEscortAction(this.state, escort.id, passenger.id);
           if (!result.ok) toast(result.reason ?? 'Cannot form this escort.', 'bad');
           this.updateOverlays();
           this.refresh();
-        }, { disabled: !!escortBlocker, title: escortBlocker ?? `Form an escort; the passenger inherits the ${escort.type === 'keshig' ? 'Keshig' : 'Jong'}’s movement each turn.` }));
+        }, { disabled: !!escortBlocker, title: escortBlocker ?? (uniqueEscort
+          ? `Link these units; the passenger inherits the ${escort.type === 'keshig' ? 'Keshig' : 'Jong'}’s movement each turn.`
+          : 'Link these units into an escort formation so they move together.') }));
       }
     }
     const formationReason = formationBlocker(this.state, unit);
@@ -2702,6 +2716,7 @@ export class GameApp {
     const hasCapacity = civ.tradeRoutes.length < tradeRouteCapacity(this.state, civ);
     const targets = hasCapacity ? tradeRouteOptions(this.state, civ, origin) : [];
     const m = modal('Choose Trade Route Destination');
+    m.body.append(el('div', { className: 'trade-route-capacity small', text: `Trade Routes in use: ${civ.tradeRoutes.length} / ${tradeRouteCapacity(this.state, civ)}` }));
     if (!targets.length) {
       m.body.append(el('div', { className: 'empty-state', text: hasCapacity
         ? 'No valid cities are in Trade Route range.'
@@ -2822,23 +2837,8 @@ export class GameApp {
     const unitsHere = unitsAt(this.state, tile.q, tile.r).filter((u) => unitVisibleToCiv(this.state, u, human.id));
     const enemy = unitsHere.find((u) => u.owner !== human.id);
     const city = tile.cityId !== undefined ? getCity(this.state, tile.cityId) : undefined;
-    const selected = this.selectedUnitId !== null ? this.state.units.find((u) => u.id === this.selectedUnitId) : undefined;
 
     this.tilePanel.classList.remove('hidden');
-
-    if (this.pendingMove && this.pendingMove.q === tile.q && this.pendingMove.r === tile.r && selected) {
-      const def = UNIT_BY_ID[selected.type];
-      const feature = tile.feature ? FEATURES[tile.feature]?.name : undefined;
-      const enemyOwner = enemy ? this.state.civs.find((civ) => civ.id === enemy.owner) : undefined;
-      const enemyLabel = enemy ? (enemy.owner < 0 ? 'Barbarian' : this.human.diplomacy[enemy.owner]?.war ? 'Enemy' : 'Foreign unit') : '';
-      const enemyLine = enemy ? el('div', { className: 'small' }, span('', `${enemyLabel}${enemyOwner ? ` · ${civName(enemyOwner)}` : ''} ${UNIT_BY_ID[enemy.type]?.name ?? 'unit'}: ${Math.round(enemy.hp)} HP`)) : null;
-      this.tilePanel.append(
-        el('div', { className: 'tile-head' }, el('strong', { text: `Move ${def?.name ?? 'unit'} to ${tile.terrain}${tile.hills ? ' hills' : ''}${feature ? ` · ${feature}` : ''}` })),
-        enemyLine ?? el('div'),
-        el('div', { className: 'small muted' }, span('', 'Tap the unit panel button to confirm.')),
-      );
-      return;
-    }
 
     if (!explored) {
       this.tilePanel.append(el('div', { className: 'tile-head' }, el('strong', { text: 'Unexplored' }), el('button', { className: 'icon-btn small', text: '✕', onclick: () => this.clearSelection() })),
@@ -2849,6 +2849,9 @@ export class GameApp {
     const y = tileYields(this.state, tile, human);
     const appeal = tileAppeal(this.state, tile);
     const owner = tile.owner !== undefined ? this.state.civs[tile.owner] : undefined;
+    const pendingMoveUnit = this.pendingMove?.q === tile.q && this.pendingMove.r === tile.r
+      ? this.state.units.find((unit) => unit.id === this.pendingMove?.unitId)
+      : undefined;
     const res = tile.resource ? RESOURCE_BY_ID[tile.resource] : undefined;
     const visibleRes = res && (!res.revealTech || hasTech(human, res.revealTech)) ? res : undefined;
     const droughtFoodProtected = !!city && this.state.tiles.some((candidate) => candidate.cityId === city.id && (
@@ -2864,6 +2867,7 @@ export class GameApp {
         ),
         el('button', { className: 'icon-btn small', text: '✕', onclick: () => this.clearSelection() }),
       ),
+      ...(pendingMoveUnit ? [el('div', { className: 'tile-move-notice small muted', text: `Move preview · ${UNIT_BY_ID[pendingMoveUnit.type]?.name ?? 'Unit'} · confirm from the unit panel.` })] : []),
       el('div', { className: 'tile-line' }, span('tile-ico', '✨'), span('', `Appeal ${appeal >= 0 ? '+' : ''}${appeal} (${appealLevel(appeal)})`)),
     ];
     if (tile.coastalLowland) rows.push(el('div', { className: 'tile-line' }, span('tile-ico', '🌊'), span('',

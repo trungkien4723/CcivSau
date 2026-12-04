@@ -325,7 +325,10 @@ export function deserializeGame(raw: string): GameState {
   for (const passenger of state.units) {
     if (passenger.escortedBy === undefined) continue;
     const escort = state.units.find((unit) => unit.id === passenger.escortedBy);
-    if (!escort || !(escort.type === 'keshig' || escort.type === 'jong') || escort.owner !== passenger.owner || escort.q !== passenger.q || escort.r !== passenger.r) {
+    const escortDef = escort ? UNIT_BY_ID[escort.type] : undefined;
+    if (!escort || !escortDef || escortDef.domain === 'air' ||
+        !(escortDef.strength || escortDef.rangedStrength || escortDef.bombardStrength) ||
+        escort.owner !== passenger.owner || escort.q !== passenger.q || escort.r !== passenger.r) {
       delete passenger.escortedBy;
     }
   }

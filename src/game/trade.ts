@@ -1,8 +1,8 @@
 import { hasActiveGovernment, hasGovernmentEffect, hasActivePolicy } from './government';
 import type { City, Civ, GameState, Tile, TradeRoute, Unit } from './types';
-import { addYields, advanceRoadTier, emptyYields, roadTierForEra, roadTierIndex, setRoadBaseTier } from './types';
+import { addYields, advanceRoadTier, emptyYields, roadTierForEra, roadTierIndex, setRoadBaseTier, tileKey } from './types';
 import { civMods, hasSuzerainBonus } from './mods';
-import { canEnterTile, canalPassageAllowed, getCiv, getTile, hasCivic, hasTech, isWater, movementPathNeighbors, mountainPortalsTraversed, tileMovementCost, tileNeighbors } from './map';
+import { activeMountainPortals, canEnterTile, canalPassageAllowed, getCiv, getTile, hasCivic, hasTech, isWater, movementPathNeighbors, mountainPortalsTraversed, tileMovementCost, tileNeighbors } from './map';
 import { grantRandomCivicBoost, grantRandomTechBoost, triggerBoost } from './boosts';
 import { gameSpeedCostMultiplier } from './speed';
 import { hexDistance } from './hex';
@@ -146,8 +146,26 @@ export function activeTradeRoutes(state: GameState, civ: Civ): number {
 }
 
 export function tradeRoutePath(state: GameState, civ: Civ, from: City, to: City, requireWater = false): Tile[] | null {
+  return tradeRoutePaths(state, civ, from, [to], requireWater).get(to.id) ?? null;
+}
+
+/** Find routes to many destinations in one map search, as used by the Trader picker. */
+function tradeRoutePaths(state: GameState, civ: Civ, from: City, destinations: City[], requireWater = false): Map<number, Tile[]> {
+  const paths = new Map<number, Tile[]>();
   const startTile = getTile(state, from.q, from.r);
-  if (!startTile) return null;
+  if (!startTile || destinations.length === 0) return paths;
+  const targetIds = new Set(destinations.map((city) => city.id));
+  const citiesByKey = new Map(state.cities.map((city) => [tileKey(city.q, city.r), city]));
+  const destinationByKey = new Map(destinations.map((city) => [tileKey(city.q, city.r), city]));
+  const ports = activeMountainPortals(state);
+  const portKeys = new Set(state.cities.map((city) => tileKey(city.q, city.r)));
+  for (const tile of state.tiles) {
+    const district = tile.district;
+    if (district?.complete && !district.pillaged &&
+        (district.type === 'canal' || district.type === 'harbor' || DISTRICT_BY_ID[district.type]?.replaces === 'harbor') ||
+        tile.wonder === 'panamaCanal') portKeys.add(tileKey(tile.q, tile.r));
+  }
+  const hasPort = (tile: Tile) => portKeys.has(tileKey(tile.q, tile.r));
   const trader: Unit = {
     id: -1, type: 'trader', owner: civ.id, q: from.q, r: from.r,
     hp: 100, moves: 2, maxMoves: 2, fortified: 0, fortifyTurns: 0,
@@ -198,16 +216,23 @@ export function tradeRoutePath(state: GameState, civ: Civ, from: City, to: City,
   const previous = new Map<string, string>();
   const nodes = new Map<string, Node>([[start.key, start]]);
   push(start);
-  let destinationKey: string | undefined;
 
   while (heap.length) {
     const current = pop()!;
     if (current.cost !== distance.get(current.key)) continue;
-    if (current.tile.q === to.q && current.tile.r === to.r && (!requireWater || current.hasWater)) {
-      destinationKey = current.key;
-      break;
+    const destination = destinationByKey.get(tileKey(current.tile.q, current.tile.r));
+    if (destination && targetIds.has(destination.id) && (!requireWater || current.hasWater)) {
+      const path: Tile[] = [];
+      for (let key: string | undefined = current.key; key; key = previous.get(key)) {
+        const node = nodes.get(key);
+        if (!node) break;
+        path.push(node.tile);
+      }
+      paths.set(destination.id, path.reverse());
+      targetIds.delete(destination.id);
+      if (!targetIds.size) break;
     }
-    for (const nextTile of movementPathNeighbors(state, current.tile)) {
+    for (const nextTile of movementPathNeighbors(state, current.tile, ports)) {
       if (!canEnterTile(state, trader, nextTile, true)) continue;
       if ((current.tile.district?.type === 'canal' || current.tile.wonder === 'panamaCanal' ||
           nextTile.district?.type === 'canal' || nextTile.wonder === 'panamaCanal') &&
@@ -216,12 +241,12 @@ export function tradeRoutePath(state: GameState, civ: Civ, from: City, to: City,
       const hasWater = current.hasWater || (requireWater && nextDomain === 'water');
       const changedDomain = current.domain !== nextDomain;
       if (changedDomain) {
-        if (!tradeRoutePort(state, current.tile) && !tradeRoutePort(state, nextTile)) continue;
+        if (!hasPort(current.tile) && !hasPort(nextTile)) continue;
       }
       let steps = (changedDomain ? 0 : current.steps) + 1;
       const limit = nextDomain === 'water' && civ.civ === 'portugal' ? 45 : nextDomain === 'water' ? 30 : 15;
       if (steps > limit) continue;
-      const city = state.cities.find((candidate) => candidate.q === nextTile.q && candidate.r === nextTile.r);
+      const city = citiesByKey.get(tileKey(nextTile.q, nextTile.r));
       if (city?.tradingPostOwners?.includes(civ.id)) steps = 0;
       const movementCost = tileMovementCost(state, trader, current.tile, nextTile);
       if (movementCost >= 999) continue;
@@ -236,23 +261,7 @@ export function tradeRoutePath(state: GameState, civ: Civ, from: City, to: City,
       push(next);
     }
   }
-
-  if (!destinationKey) return null;
-  const path: Tile[] = [];
-  for (let key: string | undefined = destinationKey; key; key = previous.get(key)) {
-    const node = nodes.get(key);
-    if (!node) return null;
-    path.push(node.tile);
-  }
-  return path.reverse();
-}
-
-function tradeRoutePort(state: GameState, tile: Tile): boolean {
-  if (state.cities.some((city) => city.q === tile.q && city.r === tile.r)) return true;
-  const district = tile.district;
-  return !!district?.complete && !district.pillaged &&
-    (district.type === 'canal' || district.type === 'harbor' || DISTRICT_BY_ID[district.type]?.replaces === 'harbor') ||
-    tile.wonder === 'panamaCanal';
+  return paths;
 }
 
 /** Rome connects a newly founded or conquered city to its Capital when in route range. */
@@ -271,18 +280,13 @@ export interface TradeRouteOption {
 }
 
 export function tradeRouteOptions(state: GameState, civ: Civ, fromCity: City): TradeRouteOption[] {
-  const out: TradeRouteOption[] = [];
+  const candidates: City[] = [];
   const portugalCoastalOrigin = civ.civ === 'portugal' && state.tiles.some((tile) => tile.q === fromCity.q && tile.r === fromCity.r &&
     (tile.terrain === 'coast' || tile.terrain === 'lake' || tileNeighbors(state, tile).some((neighbor) => ['coast', 'lake'].includes(neighbor.terrain))));
   for (const city of state.cities) {
     if (city.id === fromCity.id) continue;
-    const path = tradeRoutePath(state, civ, fromCity, city, civ.civ === 'portugal' && city.owner !== civ.id);
-    if (!path) continue;
     if (civ.tradeRoutes.some((route) => route.toCity === city.id)) continue;
-    if (city.owner === civ.id) {
-      out.push({ city, path });
-      continue;
-    }
+    if (city.owner === civ.id) { candidates.push(city); continue; }
     const other = getCiv(state, city.owner);
     if (!other || !other.alive) continue;
     if (civ.diplomacy[city.owner]?.war) continue;
@@ -294,9 +298,23 @@ export function tradeRouteOptions(state: GameState, civ: Civ, fromCity: City): T
         (tile.district.type === 'harbor' || DISTRICT_BY_ID[tile.district.type]?.replaces === 'harbor'));
       if (!portugalCoastalOrigin || !(coastalDestination || hasHarbor)) continue;
     }
-    out.push({ city, path });
+    candidates.push(city);
   }
-  return out;
+  const paths = new Map<number, Tile[]>();
+  if (civ.civ === 'portugal') {
+    for (const [requireWater, group] of [
+      [false, candidates.filter((city) => city.owner === civ.id)],
+      [true, candidates.filter((city) => city.owner !== civ.id)],
+    ] as const) {
+      for (const [id, path] of tradeRoutePaths(state, civ, fromCity, group, requireWater)) paths.set(id, path);
+    }
+  } else {
+    for (const [id, path] of tradeRoutePaths(state, civ, fromCity, candidates)) paths.set(id, path);
+  }
+  return candidates.flatMap((city) => {
+    const path = paths.get(city.id);
+    return path ? [{ city, path }] : [];
+  });
 }
 
 export function tradeRouteTargets(state: GameState, civ: Civ, fromCity: City): City[] {
@@ -583,22 +601,21 @@ export function establishTradeRoute(
   if (civ.tradeRoutes.length >= tradeRouteCapacity(state, civ)) {
     return { ok: false, reason: 'No spare trade route capacity.' };
   }
-  const targets = tradeRouteTargets(state, civ, fromCity);
+  const targets = tradeRouteOptions(state, civ, fromCity);
   if (targets.length === 0) return { ok: false, reason: 'No valid trade route destinations.' };
-  let toCity: City | undefined;
-  if (toCityId !== undefined) toCity = targets.find((c) => c.id === toCityId);
-  if (!toCity) {
+  let target = toCityId === undefined ? undefined : targets.find((option) => option.city.id === toCityId);
+  if (!target) {
     // Prefer foreign routes for their extra yields, then the largest city.
     targets.sort((a, b) => {
-      const fa = a.owner === owner ? 0 : 1;
-      const fb = b.owner === owner ? 0 : 1;
+      const fa = a.city.owner === owner ? 0 : 1;
+      const fb = b.city.owner === owner ? 0 : 1;
       if (fa !== fb) return fb - fa;
-      return b.pop - a.pop;
+      return b.city.pop - a.city.pop;
     });
-    toCity = targets[0];
+    target = targets[0];
   }
-  const tiles = tradeRoutePath(state, civ, fromCity, toCity, civ.civ === 'portugal' && toCity.owner !== owner);
-  if (!tiles) return { ok: false, reason: 'No valid path exists for this Trade Route.' };
+  const toCity = target.city;
+  const tiles = target.path;
   const routePath = tiles.map(({ q, r }) => ({ q, r }));
   const calc = routeYields(state, civ, fromCity, toCity, routePath);
   const route: TradeRoute = {
