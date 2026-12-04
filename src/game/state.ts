@@ -225,7 +225,7 @@ export function createGame(options: NewGameOptions = {}): GameState {
   const primaryHumanRequest = options.humanCiv === 'random' || options.humanCiv && CIV_BY_ID[options.humanCiv]
     ? options.humanCiv : 'rome';
   const humanRequests = options.spectator ? [] : [primaryHumanRequest, ...(options.humanCivs ?? [])
-    .filter((id, index) => !(index === 0 && id === primaryHumanRequest))].slice(0, 4);
+    .filter((id, index) => !(index === 0 && id === primaryHumanRequest))].slice(0, 8);
   const requestedAiCivs = options.aiCivs ?? [];
   const reservedAiCivs = new Set(requestedAiCivs.filter((id) => id !== 'random' && !!CIV_BY_ID[id]));
   const reservedHumanCivs = new Set(humanRequests.filter((id) => id !== 'random' && !!CIV_BY_ID[id]));

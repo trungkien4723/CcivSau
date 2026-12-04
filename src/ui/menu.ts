@@ -81,10 +81,10 @@ function loadSettings(): StoredSettings {
       : [];
     const cityStateCount = Math.min(Number.isFinite(parsed.cityStateCount) ? Math.max(0, Number(parsed.cityStateCount)) : DEFAULT_SETTINGS.cityStateCount,
       cityStateLimits(mapSize).max, cityStatesForGame(ruleset, enabledContentPacks).length);
-    const humanPlayerCount = Math.max(1, Math.min(4, Math.floor(Number(parsed.humanPlayerCount) || 1)));
+    const humanPlayerCount = Math.max(1, Math.min(8, Math.floor(Number(parsed.humanPlayerCount) || 1)));
     const civLimits = civilizationLimits(mapSize);
-    const civCount = Math.max(humanPlayerCount, Math.min(civLimits.max, Math.max(2,
-      Number.isFinite(parsed.civCount) ? Math.floor(Number(parsed.civCount)) : civLimits.default)));
+    const civCount = Math.max(humanPlayerCount, 2, Math.min(8,
+      Number.isFinite(parsed.civCount) ? Math.floor(Number(parsed.civCount)) : civLimits.default));
     const primaryCiv = parsed.humanCiv === 'random' || CIVS.some((civ) => civ.id === parsed.humanCiv)
       ? parsed.humanCiv! : DEFAULT_SETTINGS.humanCiv;
     const requestedHotSeatCivs = [primaryCiv, ...(Array.isArray(parsed.hotSeatCivs) ? parsed.hotSeatCivs.slice(1) : [])];
@@ -274,7 +274,6 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
         settings.hotSeatCivs[0] = 'random';
         settings.humanLeaderVariantId = 'random';
         civSelect.value = 'spectator';
-        roleSelect.value = 'spectator';
         setSpectator(true);
         renderCivs();
         renderInfo();
@@ -359,7 +358,7 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
     return input;
   };
 
-  const localPlayersSelect = addSelect('Local human players', String(settings.humanPlayerCount), [1, 2, 3, 4].map((count) => ({
+  const localPlayersSelect = addSelect('Local human players', String(settings.humanPlayerCount), Array.from({ length: 8 }, (_, index) => index + 1).map((count) => ({
     value: String(count), label: count === 1 ? '1 player' : `${count} players (Hot Seat)`,
   })), (value) => {
     settings.humanPlayerCount = Number(value);
@@ -368,7 +367,7 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
     while (settings.hotSeatCivs.length < settings.humanPlayerCount) {
       settings.hotSeatCivs.push('random');
     }
-    settings.civCount = Math.max(settings.civCount, settings.humanPlayerCount);
+    settings.civCount = Math.max(settings.civCount, settings.humanPlayerCount, 2);
     civCountInput.value = String(settings.civCount);
     renderHotSeatPlayers();
     renderAiPlayers();
@@ -383,7 +382,6 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
       settings.humanCiv = 'random';
       settings.hotSeatCivs[0] = 'random';
       settings.humanLeaderVariantId = 'random';
-      roleSelect.value = 'spectator';
       setSpectator(true);
       renderCivs();
       renderInfo();
@@ -450,7 +448,7 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
     for (let index = 0; index < settings.aiCivs.length; index++) {
       const current = settings.aiCivs[index];
       const usedByOthers = new Set([
-        ...settings.hotSeatCivs.slice(0, settings.humanPlayerCount),
+        ...(settings.spectator ? [] : settings.hotSeatCivs.slice(0, settings.humanPlayerCount)),
         ...settings.aiCivs.filter((_, otherIndex) => otherIndex !== index),
       ]);
       const select = el('select', {
@@ -474,22 +472,11 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
       ));
     }
   }
-  const roleSelect = el('select', { className: 'select', onchange: (event) => {
-    settings.spectator = (event.target as HTMLSelectElement).value === 'spectator';
-    civGrid.hidden = selectedInfo.hidden = localPlayersField.hidden = nationField.hidden = leaderField.hidden = hotSeatFields.hidden = settings.spectator;
-    renderAiPlayers();
-  } },
-    el('option', { text: 'Player', attrs: { value: 'player' } }),
-    el('option', { text: 'Spectator', attrs: { value: 'spectator' } }));
-  roleSelect.value = settings.spectator ? 'spectator' : 'player';
   function setSpectator(enabled: boolean): void {
     settings.spectator = enabled;
-    roleSelect.value = enabled ? 'spectator' : 'player';
     civGrid.hidden = selectedInfo.hidden = localPlayersField.hidden = nationField.hidden = leaderField.hidden = hotSeatFields.hidden = enabled;
     renderAiPlayers();
   }
-  roleSelect.onchange = () => setSpectator(roleSelect.value === 'spectator');
-  controls.prepend(el('label', { className: 'field' }, el('span', { text: 'Role' }), roleSelect));
   civGrid.hidden = selectedInfo.hidden = localPlayersField.hidden = nationField.hidden = leaderField.hidden = hotSeatFields.hidden = settings.spectator;
   function renderHotSeatPlayers(): void {
     hotSeatFields.innerHTML = '';
@@ -601,9 +588,9 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
     if (followedDefault) settings.cityStateCount = next.default;
     else settings.cityStateCount = Math.min(settings.cityStateCount, maxCityStates);
     if (followedCivDefault) settings.civCount = nextCivs.default;
-    else settings.civCount = Math.min(settings.civCount, nextCivs.max);
-    settings.civCount = Math.max(settings.civCount, settings.humanPlayerCount);
-    civCountInput.max = String(nextCivs.max);
+    else settings.civCount = Math.min(8, Math.max(2, settings.civCount));
+    settings.civCount = Math.max(settings.civCount, settings.humanPlayerCount, 2);
+    civCountInput.max = '8';
     civCountInput.value = String(settings.civCount);
     if (cityStateInput) {
       cityStateInput.max = String(maxCityStates);
@@ -611,10 +598,12 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
     }
     renderAiPlayers();
   });
-  const civLimits = civilizationLimits(settings.mapSize);
-  civCountInput = addNumber('Major civilizations', settings.civCount, 2, civLimits.max, (v) => {
-    settings.civCount = Math.max(settings.humanPlayerCount, Math.min(civilizationLimits(settings.mapSize).max, v));
+  civCountInput = addNumber('Total nations (2–8; spectator excluded)', settings.civCount, 2, 8, (v) => {
+    settings.civCount = Math.max(2, Math.min(8, Math.floor(v)));
+    settings.humanPlayerCount = Math.min(settings.humanPlayerCount, settings.civCount);
+    localPlayersSelect.value = String(settings.humanPlayerCount);
     civCountInput.value = String(settings.civCount);
+    renderHotSeatPlayers();
     renderAiPlayers();
   });
   controls.append(aiPlayerFields);
