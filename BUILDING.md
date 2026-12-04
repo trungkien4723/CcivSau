@@ -15,7 +15,7 @@ npm run build:apk
 
 The APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`. This debug APK is suitable for local installation. A public APK that can receive seamless upgrades must be signed with a persistent project-owned Android signing key.
 
-## Windows installer
+## Windows packages
 
 Build the Windows installer on Windows with Node.js 20:
 
@@ -25,6 +25,6 @@ npm install --no-save --package-lock=false electron@37 electron-builder@26
 npm run build:exe
 ```
 
-The NSIS installer is written to `artifacts/desktop/`. Code signing can be added with a Windows Authenticode certificate.
+The NSIS installer and a portable ZIP are written to `artifacts/desktop/`. Extract the ZIP anywhere and run `CcivSau.exe`; it does not install the game. Both packages can be run without administrator permissions. Code signing can be added with a Windows Authenticode certificate.
 
-The GitHub Actions workflow builds both targets and stores the resulting files as workflow artifacts. The web app remains available through the existing Cloudflare Pages deployment.
+The GitHub Actions workflow builds both Windows packages and the Android APK, then stores them as workflow artifacts. The web app remains available through the existing Cloudflare Pages deployment.

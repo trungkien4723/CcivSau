@@ -46,8 +46,17 @@ jobs:
       - run: npm ci
       - run: npm install --no-save --package-lock=false electron@37 electron-builder@26
       - run: npm run build:exe
+      - name: Name portable ZIP
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem artifacts/desktop -Filter '*.zip' | Select-Object -First 1
+          if (-not $zip) { throw 'Portable Windows ZIP was not produced' }
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          Move-Item $zip.FullName "artifacts/desktop/CcivSau-$version-Windows-Portable.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: civsau-windows-installer
-          path: artifacts/desktop/*.exe
+          name: civsau-windows-packages
+          path: |
+            artifacts/desktop/*.exe
+            artifacts/desktop/*.zip
           if-no-files-found: error
