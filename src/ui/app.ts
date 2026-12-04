@@ -15,7 +15,6 @@ import {
   activateGreatPersonAction, activateGreatWorkAction, airPillageAction, attackCityAction, attackDefensibleDistrictAction, attackUnitAction, buildImprovementAction, buildMilitaryRoadAction, canLiberateCityAction, canRazeCityAction, condemnHereticAction, convertAdjacentBarbariansAction, disbandAction, endTurnAction, formMilitaryFormationAction, formMovementEscortAction, releaseMovementEscortAction, liberateCityAction, razeCityAction, retireGreatGeneralAction, retireGreatGeneralForPromotionAction, retireGreatGeneralForCombatStrengthAction, retireGreatAdmiralAction, retireGreatAdmiralForPromotionAction, retireGreatAdmiralToCityStateAction, evangelizeBeliefAction, foundReligionWithProphetAction, harvestFeatureAction, harvestResourceAction, healReligiousUnitsAction, launchInquisitionAction, plantWoodsAction, pillageImprovementAction, removeHeresyAction, repairImprovementAction, royalSocietyAction, rockBandConcertAction, rushDistrictAction, rushEngineeringDistrictAction, rushWonderAction, theologicalCombatAction, upgradeUnitAction, excavateAntiquitySiteAction,
   establishTradeRouteAction, fortifyAction, sleepAction, wakeAction, foundCityAction, moveUnitAction, paradropUnitAction, promoteAction, rebaseAircraftAction, patrolAircraftAction,
   cityBombardAction, encampmentBombardAction, oppidumBombardAction, declareWarAction, purchaseCityTileAction,
-  greetAction, openBordersAction, tradeAgreementAction,
   setCityProductionAction, buyFaithDistrictAction, buyGoldDistrictAction, setCivicAction, setResearchAction, spreadReligionAction, designateNationalParkAction,
   unitActionView, selectDedicationsAction,
 } from '../game/actions';
@@ -58,7 +57,7 @@ import { canDeclareWar, relationshipSummary, meetVisibleCivs } from '../game/dip
 import { TECH_BY_ID } from '../game/data/techs';
 import { autosave } from '../game/save';
 import { victoryName } from '../game/victory';
-import { tradeRouteCapacity, tradeRouteTargets, routeYields } from '../game/trade';
+import { tradeRouteCapacity, tradeRouteTargets, tradeRoutePath, routeYields } from '../game/trade';
 import { climateChangePoints, deforestationCO2Multiplier, globalCO2 } from '../game/climate';
 import {
   districtDisplayIcon, YIELD_COLOR, YIELD_ICON, improvementIcon, projectIcon,
@@ -2696,8 +2695,11 @@ export class GameApp {
     }
     const list = el('div', { className: 'option-list' });
     for (const destination of targets) {
-      const preview = routeYields(this.state, civ, origin, destination).yields;
-      const yieldText = Object.entries(preview).filter(([, value]) => value)
+      const routePath = tradeRoutePath(this.state, civ, origin, destination,
+        civ.civ === 'portugal' && destination.owner !== civ.id);
+      const routePreview = routeYields(this.state, civ, origin, destination,
+        routePath?.map(({ q, r }) => ({ q, r })));
+      const yieldText = Object.entries(routePreview.yields).filter(([, value]) => value)
         .map(([key, value]) => `${YIELD_ICON[key as keyof typeof YIELD_ICON] ?? key}${value > 0 ? '+' : ''}${value}`).join(' ');
       const owner = getCiv(this.state, destination.owner);
       list.append(el('div', { className: 'option-row' },
@@ -2705,6 +2707,7 @@ export class GameApp {
         el('div', { className: 'option-main' },
           el('strong', { text: destination.name }),
           el('div', { className: 'small muted', text: `${destination.owner === civ.id ? 'Domestic' : owner?.leader ?? 'Foreign'} · ${destination.pop} population` }),
+          el('div', { className: 'small muted', text: `⏳ ${routePreview.turns} turns for a complete round trip` }),
           el('div', { className: 'small', text: yieldText }),
         ),
         button('Establish', 'btn btn-sm btn-primary', () => {
@@ -2979,10 +2982,19 @@ export class GameApp {
         const human = this.human;
         const y = civYields(this.state, human);
         toast(`Turn ${this.state.turn} · +${fmt(y.science, 1)} science · +${fmt(y.culture, 1)} culture · ${y.goldIncome >= 0 ? '+' : ''}${fmt(y.goldIncome, 1)} gold`, 'info', 3000);
-        const selected = this.selectedUnitId === null ? undefined : this.state.units.find((unit) => unit.id === this.selectedUnitId);
-        if (selected?.type === 'trader' && selected.tradeRouteId === undefined && selected.moves > 0) {
-          this.openTradeRoutePicker(selected.id);
-        } else if (this.state.units.some((u) => u.owner === human.id && u.moves > 0) && !this.selectedUnitId) this.selectNextUnit();
+        const completedRoute = this.state.notifications.slice(beforeNotes)
+          .find((notification) => notification.civ === human.id && notification.traderUnitId !== undefined);
+        const completedTrader = completedRoute?.traderUnitId === undefined
+          ? undefined
+          : this.state.units.find((unit) => unit.id === completedRoute.traderUnitId && unit.owner === human.id);
+        if (completedTrader?.tradeRouteId === undefined && completedTrader && completedTrader.moves > 0) {
+          this.selectUnit(completedTrader.id);
+        } else {
+          const selected = this.selectedUnitId === null ? undefined : this.state.units.find((unit) => unit.id === this.selectedUnitId);
+          if (selected?.type === 'trader' && selected.tradeRouteId === undefined && selected.moves > 0) {
+            this.openTradeRoutePicker(selected.id);
+          } else if (this.state.units.some((u) => u.owner === human.id && u.moves > 0) && !this.selectedUnitId) this.selectNextUnit();
+        }
       }
     }, 40);
   }
@@ -3037,26 +3049,6 @@ export class GameApp {
     );
     const actions = el('div', { className: 'meet-actions' });
     const close = () => { m.close(); this.refresh(); };
-    if (!other.isCityState) {
-      actions.append(
-        button(d?.greeted ? '👋 Greeted' : '👋 Greet', 'btn btn-primary', () => {
-          const r = greetAction(this.state, other.id);
-          if (!r.ok) toast(r.reason ?? 'Cannot greet.', 'bad');
-          close();
-        }, { disabled: !!d?.greeted }),
-        button('🤝 Trade Deal', 'btn btn-gold', () => {
-          const r = tradeAgreementAction(this.state, other.id);
-          if (!r.ok) toast(r.reason ?? 'Cannot trade.', 'bad');
-          else toast('Trade agreement signed.', 'good');
-          close();
-        }, { disabled: !d?.met || (d?.attitude ?? 0) < -10 }),
-        button('🧭 Open Borders', 'btn btn-ghost', () => {
-          const r = openBordersAction(this.state, other.id);
-          if (!r.ok) toast(r.reason ?? 'Cannot open borders.', 'bad');
-          close();
-        }, { disabled: !d?.met || (d?.attitude ?? 0) < 0 }),
-      );
-    }
     actions.append(button('Continue', 'btn btn-ghost', close));
     m.body.append(actions);
     this.refresh();

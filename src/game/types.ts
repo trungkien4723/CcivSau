@@ -1687,6 +1687,8 @@ export interface Notification {
   q?: number;
   r?: number;
   meetCiv?: number;
+  /** Trader whose Trade Route just completed, so the UI can prompt for its next route. */
+  traderUnitId?: number;
 }
 
 export interface Civ {

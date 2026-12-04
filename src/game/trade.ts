@@ -68,8 +68,17 @@ function layRoadForCiv(state: GameState, tile: Tile, civ: Civ): void {
   tile.roadOwner = civ.id;
 }
 
+function routeRoundTripTurnsForPathLength(pathLength: number): number {
+  return Math.max(2, 2 * Math.max(1, pathLength - 1));
+}
+
+export function tradeRouteDuration(state: GameState, pathLength: number): number {
+  const roundTripTurns = routeRoundTripTurnsForPathLength(pathLength);
+  return Math.ceil(tradeRouteMinimumDuration(state) / roundTripTurns) * roundTripTurns;
+}
+
 function routeRoundTripTurns(route: TradeRoute): number {
-  return Math.max(2, 2 * Math.max(1, (route.path?.length ?? 1) - 1));
+  return routeRoundTripTurnsForPathLength(route.path?.length ?? 1);
 }
 
 function estimatedRouteTurnsLeft(state: GameState, route: TradeRoute): number {
@@ -136,7 +145,7 @@ export function activeTradeRoutes(state: GameState, civ: Civ): number {
   return civ.tradeRoutes.length;
 }
 
-function tradeRoutePath(state: GameState, civ: Civ, from: City, to: City, requireWater = false): Tile[] | null {
+export function tradeRoutePath(state: GameState, civ: Civ, from: City, to: City, requireWater = false): Tile[] | null {
   const startTile = getTile(state, from.q, from.r);
   if (!startTile) return null;
   const trader: Unit = {
@@ -530,7 +539,7 @@ export function routeYields(state: GameState, civ: Civ, fromCity: City, toCity: 
   if (civ.civ === 'portugal' && !domestic) {
     for (const key of Object.keys(y) as Array<keyof typeof y>) y[key] *= 1.5;
   }
-  return { yields: y, turns: 30, domestic };
+  return { yields: y, turns: routePath ? tradeRouteDuration(state, routePath.length) : 30, domestic };
 }
 
 function religiousCommunityRouteGoldBetween(state: GameState, civ: Civ, origin: City, destination: City): number {
@@ -670,6 +679,7 @@ export function processTradeRoutes(state: GameState): void {
           state.notifications.push({
             id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
             text: `Trade route from ${from?.name ?? 'a lost city'} has ended.`, type: 'gold',
+            ...(routeCompleted && trader ? { traderUnitId: trader.id } : {}),
           });
         }
       }
