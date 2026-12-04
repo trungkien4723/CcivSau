@@ -29,7 +29,8 @@ function citizensExertedBy(civ: Civ, source: City, target: City): number {
   const distance = hexDistance(source.q, source.r, target.q, target.r);
   if (distance > LOYALTY_PRESSURE_RADIUS) return 0;
   // A Capital's extra citizen pressure is unaffected by the civilization's Age.
-  const breadAndCircuses = source.production[0]?.kind === 'project' && source.production[0].id === 'breadAndCircuses' ? 0.5 : 0;
+  // Bread and Circuses adds one citizen-equivalent of pressure per citizen.
+  const breadAndCircuses = source.production[0]?.kind === 'project' && source.production[0].id === 'breadAndCircuses' ? 1 : 0;
   const basePerCitizen = agePressureFactor(civ) + breadAndCircuses + (source.isCapital ? 1 : 0);
   const distanceFactor = Math.floor(256 - 25.6 * distance) / 256;
   return source.pop * basePerCitizen * distanceFactor;
@@ -151,6 +152,10 @@ export function loyaltyPerTurn(state: GameState, city: City): number {
         state.cities.find((candidate) => candidate.id === tile.cityId)?.owner === owner.id)) result += 2;
   if (state.tiles.some((tile) => tile.cityId === city.id && tile.district?.type === 'governmentPlaza' &&
       tile.district.complete && !tile.district.pillaged)) result += 8;
+  const hasMonument = city.buildings.includes('monument') && !city.pillagedBuildings?.includes('monument') ||
+    state.tiles.some((tile) => tile.cityId === city.id && tile.district?.complete && !tile.district.pillaged &&
+      tile.district.buildings.includes('monument') && !tile.district.pillagedBuildings?.includes('monument'));
+  if (hasMonument) result += 1;
   if (governorForCity(state, city.id)?.civ.id === owner.id) result += 8;
   for (const mapuche of mapucheToquiInfluencers(state, city)) result += mapuche.id === owner.id ? 4 : -4;
   const audienceChamber = state.cities.some((ownedCity) => ownedCity.owner === owner.id &&
@@ -165,6 +170,10 @@ export function loyaltyPerTurn(state: GameState, city: City): number {
   if (state.cities.some((governorCity) => governorCity.id !== city.id && governorCity.owner === owner.id &&
       hexDistance(governorCity.q, governorCity.r, city.q, city.r) <= 9 &&
       hasGovernorPromotion(state, governorCity.id, 'victor', 'garrisonCommander'))) result += 4;
+  if (state.cities.some((governorCity) => governorCity.id !== city.id && governorCity.owner === owner.id &&
+      hexDistance(governorCity.q, governorCity.r, city.q, city.r) <= 9 &&
+      hasGovernorPromotion(state, governorCity.id, 'amani', 'prestige'))) result += 2;
+  if (governorForCity(state, city.id)?.civ.id === owner.id && hasActivePolicy(owner, 'praetorium')) result += 2;
   const garrison = state.units.find((unit) => unit.owner === city.owner && unit.q === city.q && unit.r === city.r &&
     ((UNIT_BY_ID[unit.type]?.strength ?? 0) > 0 || (UNIT_BY_ID[unit.type]?.rangedStrength ?? 0) > 0 ||
       (UNIT_BY_ID[unit.type]?.bombardStrength ?? 0) > 0));
@@ -178,6 +187,7 @@ export function loyaltyPerTurn(state: GameState, city: City): number {
   const ownerReligion = state.religions.find((religion) => religion.founder === owner.id);
   if (ownerReligion && city.religion !== null) result += city.religion === ownerReligion.id ? 3 : -3;
   result += amenityLoyalty(state, city);
+  if (cityStats(state, city).foodSurplus < 0) result -= 4;
   if (city.occupiedBy !== undefined && state.civs.some((civ) => civ.id === city.occupiedBy && civ.alive)) {
     result += cityHasGarrisonedMilitaryUnit(state, city) ? 0 : -5;
   }
@@ -205,6 +215,15 @@ export function loyaltyPerTurn(state: GameState, city: City): number {
       .reduce((sum, civ) => sum + (civ.envoysSent[owner.id] ?? 0), 0);
   }
   return result;
+}
+
+/** Approximate turns until a city with a continuing negative Loyalty rate revolts. */
+export function loyaltyTurnsToRevolt(state: GameState, city: City): number | undefined {
+  const loyalty = city.loyalty ?? 100;
+  if (city.owner === -2 || loyalty <= 0) return undefined;
+  const perTurn = loyaltyPerTurn(state, city);
+  if (perTurn >= 0) return undefined;
+  return Math.max(1, Math.ceil(loyalty / -perTurn));
 }
 
 function makeFreeCity(state: GameState, city: City, formerOwner: Civ): void {

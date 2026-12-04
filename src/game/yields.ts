@@ -2032,6 +2032,8 @@ export function cityStats(state: GameState, city: City): CityStats {
       if (bid === 'university') greatPeople.scientist += 1;
     }
   }
+  if (gameHasExpansion(state, 'riseAndFall') && (city.loyalty ?? 100) >= 100 &&
+      buildings.includes('monument') && !isBuildingPillaged(state, city, 'monument')) y.culture += 1;
   if (civ?.civ === 'khmer' && buildings.includes('prasat')) {
     y.culture += city.pop * 0.5;
     if (hasTech(civ, 'flight')) tourism += city.pop >= 20 ? 20 : city.pop >= 10 ? 10 : 0;

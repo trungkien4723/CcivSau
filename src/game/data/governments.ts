@@ -384,6 +384,10 @@ export const POLICIES: PolicyDef[] = [
     desc: '+100% Theater Square district adjacency bonuses.',
   },
   {
+    id: 'praetorium', requiresRuleset: 'riseAndFall', name: 'Praetorium', era: 'classical', slot: 'diplomatic', civic: 'recordedHistory', obsoleteCivic: 'socialMedia',
+    desc: 'Governors provide +2 Loyalty per turn to their city.',
+  },
+  {
     id: 'naturalPhilosophy', name: 'Natural Philosophy', era: 'classical', slot: 'economic', civic: 'recordedHistory', obsoleteByPolicy: 'fiveYearPlan',
     desc: '+100% Campus district adjacency bonuses.',
   },

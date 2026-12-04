@@ -12,7 +12,7 @@ import {
   openReligionPanel, openResearchPanel, openSavePanel,
 } from './panels';
 import {
-  activateGreatPersonAction, activateGreatWorkAction, airPillageAction, attackCityAction, attackDefensibleDistrictAction, attackUnitAction, buildImprovementAction, buildMilitaryRoadAction, canLiberateCityAction, canRazeCityAction, condemnHereticAction, convertAdjacentBarbariansAction, disbandAction, endTurnAction, formMilitaryFormationAction, formMovementEscortAction, releaseMovementEscortAction, liberateCityAction, razeCityAction, retireGreatGeneralAction, retireGreatGeneralForPromotionAction, retireGreatGeneralForCombatStrengthAction, retireGreatAdmiralAction, retireGreatAdmiralForPromotionAction, retireGreatAdmiralToCityStateAction, evangelizeBeliefAction, foundReligionWithProphetAction, harvestFeatureAction, harvestResourceAction, healReligiousUnitsAction, launchInquisitionAction, plantWoodsAction, pillageImprovementAction, removeHeresyAction, repairImprovementAction, royalSocietyAction, rockBandConcertAction, rushDistrictAction, rushEngineeringDistrictAction, rushWonderAction, theologicalCombatAction, upgradeUnitAction, excavateAntiquitySiteAction,
+  activateGreatPersonAction, activateGreatWorkAction, airPillageAction, alertAction, attackCityAction, attackDefensibleDistrictAction, attackUnitAction, buildImprovementAction, buildMilitaryRoadAction, canLiberateCityAction, canRazeCityAction, condemnHereticAction, convertAdjacentBarbariansAction, disbandAction, endTurnAction, formMilitaryFormationAction, formMovementEscortAction, releaseMovementEscortAction, liberateCityAction, razeCityAction, retireGreatGeneralAction, retireGreatGeneralForPromotionAction, retireGreatGeneralForCombatStrengthAction, retireGreatAdmiralAction, retireGreatAdmiralForPromotionAction, retireGreatAdmiralToCityStateAction, evangelizeBeliefAction, foundReligionWithProphetAction, harvestFeatureAction, harvestResourceAction, healReligiousUnitsAction, launchInquisitionAction, plantWoodsAction, pillageImprovementAction, removeHeresyAction, repairImprovementAction, royalSocietyAction, rockBandConcertAction, rushDistrictAction, rushEngineeringDistrictAction, rushWonderAction, theologicalCombatAction, upgradeUnitAction, excavateAntiquitySiteAction,
   establishTradeRouteAction, fortifyAction, sleepAction, wakeAction, foundCityAction, moveUnitAction, paradropUnitAction, promoteAction, rebaseAircraftAction, patrolAircraftAction,
   cityBombardAction, encampmentBombardAction, oppidumBombardAction, declareWarAction, purchaseCityTileAction,
   setCityProductionAction, buyFaithDistrictAction, buyGoldDistrictAction, setCivicAction, setResearchAction, spreadReligionAction, designateNationalParkAction,
@@ -2255,10 +2255,18 @@ export class GameApp {
         this.refresh();
       };
       actions.append(button('🛡️ Fortify', 'btn btn-sm', () => fortify(false)));
+      if (UNIT_BY_ID[unit.type]?.strength || UNIT_BY_ID[unit.type]?.rangedStrength || UNIT_BY_ID[unit.type]?.bombardStrength) {
+        actions.append(button('🔔 Alert', 'btn btn-sm', () => {
+          const result = alertAction(this.state, unit.id);
+          if (!result.ok) toast(result.reason ?? 'Cannot place unit on Alert.', 'bad');
+          this.updateOverlays();
+          this.refresh();
+        }, { title: 'Fortify here and wake automatically when a hostile unit enters this unit’s sight.' }));
+      }
       if (unit.hp < 100) actions.append(button('❤️ Fortify Until Healed', 'btn btn-sm', () => fortify(true)));
     }
-    if (unit.sleeping) {
-      actions.append(button('☀️ Wake', 'btn btn-sm', () => {
+    if (unit.sleeping || unit.alerting) {
+      actions.append(button(unit.alerting ? '🔔 Cancel Alert' : '☀️ Wake', 'btn btn-sm', () => {
         const result = wakeAction(this.state, unit.id);
         if (!result.ok) toast(result.reason ?? 'Cannot wake unit.', 'bad');
         this.updateOverlays();

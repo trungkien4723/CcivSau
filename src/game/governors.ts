@@ -13,6 +13,7 @@ export const GOVERNOR_PROMOTIONS: GovernorPromotionDefinition[] = [
   { id: 'capouAgha', governorId: 'ibrahim', name: 'Capou Agha', description: 'When established in a foreign Capital, its owner’s Grievances against you decay 1 faster per turn.', requires: ['serasker'] },
   { id: 'grandVizier', governorId: 'ibrahim', name: 'Grand Vizier', description: 'When established in a foreign Capital, its owner’s cities exert no Loyalty pressure on your cities.', requires: [], anyOf: ['khassOdaBashi', 'capouAgha'] },
   { id: 'emissary', governorId: 'amani', name: 'Emissary', description: 'Other cities within 9 tiles that you do not own lose 2 Loyalty per turn.', requires: ['messenger'] },
+  { id: 'prestige', governorId: 'amani', name: 'Prestige', description: 'Your other cities within 9 tiles gain +2 Loyalty per turn.', requires: ['messenger'] },
   { id: 'affluence', governorId: 'amani', name: 'Affluence', description: 'While established in a City-State, gain a copy of its Luxury resources.', requires: ['messenger'] },
   { id: 'localInformants', governorId: 'amani', name: 'Local Informants', description: 'Enemy Spies operate 3 levels below normal in this city.', requires: ['emissary'] },
   { id: 'foreignInvestor', governorId: 'amani', name: 'Foreign Investor', description: 'While established in a City-State, accumulate its Strategic resources; gain double while its Suzerain.', requires: ['affluence'] },

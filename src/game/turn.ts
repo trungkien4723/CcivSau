@@ -7,7 +7,7 @@ import { processPendingByzantineTagma, processResearch, processWorldEraTransitio
 import { processReligion, religiousTourism, religiousTourismForCity } from './religion';
 import { processTradeRoutes } from './trade';
 import { processDiplomacy, meetVisibleCivs, syncSuzerainWars } from './diplomacy';
-import { advanceUnitDestination, resetUnitTurn, syncMovementEscortMovement, unitMaintenanceCost } from './units';
+import { advanceUnitDestination, resetUnitTurn, syncMovementEscortMovement, unitMaintenanceCost, wakeAlertedUnits } from './units';
 import { checkVictory, scoreCiv } from './victory';
 import { aiTurn, barbarianTurn, spawnBarbarians } from './ai';
 import { computeVisibility, getCiv, hasCivic, hasTech, shareAllianceVisibility } from './map';
@@ -307,6 +307,7 @@ export function endTurn(state: GameState): void {
     if (civ.alive) computeVisibility(state, civ.id);
   }
   shareAllianceVisibility(state);
+  wakeAlertedUnits(state);
   // First contact: any civilization now visible is formally met.
   for (const civ of state.civs) {
     if (civ.alive) meetVisibleCivs(state, civ);

@@ -2130,6 +2130,7 @@ export function unitAwaitsOrders(unit: Unit): boolean {
 }
 
 export function sleepUnit(unit: Unit): void {
+  delete unit.alerting;
   unit.sleeping = true;
   unit.moves = 0;
   unit.destination = undefined;
@@ -2138,20 +2139,52 @@ export function sleepUnit(unit: Unit): void {
 
 export function wakeUnit(unit: Unit): void {
   unit.sleeping = false;
+  delete unit.alerting;
+  // Keep the fortification bonus, but remove the order that suppresses actions.
+  if (unit.fortifyOrder === 'hold') unit.fortifyOrder = undefined;
 }
 
 export function clearUnitFortification(unit: Unit): void {
+  delete unit.alerting;
   unit.fortified = 0;
   unit.fortifyTurns = 0;
   unit.fortifyOrder = undefined;
 }
 
 export function fortifyUnit(unit: Unit, untilHealed = false): void {
+  delete unit.alerting;
   if (!unit.fortified) unit.fortifyTurns = 0;
   unit.fortified = 1;
   unit.fortifyOrder = untilHealed ? 'heal' : 'hold';
   unit.moves = 0;
   unit.destination = undefined;
+}
+
+export function alertUnit(state: GameState, unit: Unit): boolean {
+  if (!canFortifyUnit(state, unit)) return false;
+  fortifyUnit(unit);
+  unit.alerting = true;
+  return true;
+}
+
+/** Wake alerting units after the new turn's vision has been recalculated. */
+export function wakeAlertedUnits(state: GameState): void {
+  for (const unit of state.units) {
+    if (!unit.alerting || unit.hp <= 0) continue;
+    const civ = getCiv(state, unit.owner);
+    const def = UNIT_BY_ID[unit.type];
+    if (!civ || !def) continue;
+    const visibleHostile = state.units.some((other) => other.owner !== unit.owner && other.hp > 0 &&
+      (other.owner === -1 || isAtWar(state, unit.owner, other.owner)) &&
+      hexDistance(unit.q, unit.r, other.q, other.r) <= (def?.sight ?? 1) && unitVisibleToCiv(state, other, unit.owner));
+    if (!visibleHostile) continue;
+    wakeUnit(unit);
+    if (civ.isHuman) state.notifications.push({
+      id: state.nextNotificationId++, turn: state.turn, civ: civ.id,
+      text: `${UNIT_BY_ID[unit.type]?.name ?? unit.type} detected a hostile unit and needs orders.`,
+      type: 'war', q: unit.q, r: unit.r,
+    });
+  }
 }
 
 export function disbandUnit(state: GameState, unit: Unit): void {

@@ -11,7 +11,7 @@ import {
   attackTargets, canAttackCity, canAttackDefensibleDistrict, canAttackUnit, canTheologicalCombat, combatPrediction, encampmentBombardTargets, oppidumBombardTargets, resolveAirPillage, resolveCityBombard, resolveCityCombat, resolveDefensibleDistrictCombat, resolveEncampmentBombard, resolveOppidumBombard, resolveTheologicalCombat, resolveUnitCombat, type CombatResult, type UnitAttackMode,
 } from './combat';
 import {
-  buildImprovement, canConvertAdjacentBarbarians, canHarvestFeature, canHarvestResource, canHealReligiousUnits, canRushDistrictWithBuilder, canRushEngineeringDistrict, canRushWonderWithBuilder, canUseRoyalSociety, useRoyalSociety, convertAdjacentBarbarians, canManuallyDisbandUnit, disbandUnit, establishRouteWithUnit, canFortifyUnit, fortifyUnit, sleepUnit, wakeUnit, foundCityWithUnit, healReligiousUnits,
+  buildImprovement, canConvertAdjacentBarbarians, canHarvestFeature, canHarvestResource, canHealReligiousUnits, canRushDistrictWithBuilder, canRushEngineeringDistrict, canRushWonderWithBuilder, canUseRoyalSociety, useRoyalSociety, convertAdjacentBarbarians, canManuallyDisbandUnit, disbandUnit, establishRouteWithUnit, canFortifyUnit, fortifyUnit, alertUnit, sleepUnit, wakeUnit, foundCityWithUnit, healReligiousUnits,
   harvestFeature, harvestResource, moveUnit, plantWoods, canPlantWoods, promoteUnit, repairPillagedImprovement, spreadReligionWithUnit, unitUpgradeInfos, upgradeUnit, validImprovementsForTile,
   buildMilitaryRoute, canBuildMilitaryRoad, canBuildRailroad, canCondemnHeretic, canPillage, canRepairPillagedTile, condemnHeretic, pillageImprovement, rushDistrictWithBuilder, rushEngineeringDistrict, rushWonderWithBuilder, paradropUnit, canParadropTo, formMovementEscort, releaseMovementEscort,
   canExcavateAntiquitySite, excavateAntiquitySite, rebaseAircraftUnit, patrolAircraftUnit,
@@ -285,6 +285,13 @@ export function fortifyAction(state: GameState, unitId: number, untilHealed = fa
   return { ok: true };
 }
 
+export function alertAction(state: GameState, unitId: number): ActionResult {
+  const unit = ownUnit(state, unitId);
+  if (!unit) return { ok: false, reason: 'No such unit.' };
+  if (!alertUnit(state, unit)) return { ok: false, reason: 'This unit cannot go on Alert now.' };
+  return { ok: true };
+}
+
 export function sleepAction(state: GameState, unitId: number): ActionResult {
   const unit = ownUnit(state, unitId);
   if (!unit) return { ok: false, reason: 'No such unit.' };
@@ -295,7 +302,7 @@ export function sleepAction(state: GameState, unitId: number): ActionResult {
 
 export function wakeAction(state: GameState, unitId: number): ActionResult {
   const unit = ownUnit(state, unitId);
-  if (!unit?.sleeping) return { ok: false, reason: 'This unit is not sleeping.' };
+  if (!unit || !unit.sleeping && !unit.alerting) return { ok: false, reason: 'This unit is not sleeping or on Alert.' };
   wakeUnit(unit);
   return { ok: true };
 }

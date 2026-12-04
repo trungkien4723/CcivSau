@@ -26,6 +26,7 @@ import {
   faithBuildingPurchaseAvailable, faithUnitPurchaseAvailable, apostlePromotionOptions,
 } from '../game/cities';
 import { cityStats, cityBuildings, cityDistricts, civYields, cityDefenseStrength, tileCanBeWorkedByCiv } from '../game/yields';
+import { loyaltyPerTurn, loyaltyTurnsToRevolt } from '../game/loyalty';
 import { findUnitSpawnTile } from '../game/spawn';
 import { formationProductionBlocker } from '../game/formations';
 import {
@@ -227,7 +228,13 @@ export function openCityPanel(app: GameApp, cityId: number): void {
       statBox('Population', `${live.pop}`, `Growth in ${st.turnsToGrow > 0 ? `${st.turnsToGrow} turns` : '—'}`, bar(live.food, st.growthNeeded, 'bar bar-sm', '#9bd36a')),
       statBox('Housing', `${st.housing}`, live.pop >= st.housing ? 'Growth capped' : live.pop >= st.housing - 1 ? 'Growth slowed' : 'Comfortable', bar(live.pop, st.housing, 'bar bar-sm', '#63c6e8')),
       statBox('Amenities', `${st.amenities}`, `Needs ${st.amenitiesNeeded}${live.warWearinessAmenities ? ` · −${live.warWearinessAmenities} War Weariness` : ''}`, bar(st.amenities, Math.max(1, st.amenitiesNeeded), 'bar bar-sm', '#c98ce8')),
-      ...(gameHasExpansion(state, 'riseAndFall') ? [statBox('Loyalty', `${Math.round(st.loyalty)}`, `${signed(st.loyaltyPerTurn, 1)}/turn${live.occupiedBy !== undefined ? ' · Occupied' : ''}`, bar(st.loyalty, 100, 'bar bar-sm', '#e6b450'))] : []),
+      ...(gameHasExpansion(state, 'riseAndFall') ? (() => {
+        const rate = loyaltyPerTurn(state, live);
+        const revoltTurns = loyaltyTurnsToRevolt(state, live);
+        const outlook = revoltTurns ? `⚠ Revolt in about ${revoltTurns} turn${revoltTurns === 1 ? '' : 's'}` : rate < 0 ? 'Loyalty falling' : 'Stable';
+        const detail = `${signed(rate, 1)}/turn · ${outlook}${live.occupiedBy !== undefined ? ' · Occupied' : ''}`;
+        return [statBox(revoltTurns ? 'Loyalty · At risk' : 'Loyalty', `${Math.round(st.loyalty)}`, detail, bar(st.loyalty, 100, 'bar bar-sm', revoltTurns ? '#ed665f' : '#e6b450'))];
+      })() : []),
     );
     if ((live.powerDemand ?? 0) > 0 || (live.powerSupplied ?? 0) > 0) {
       const demand = live.powerDemand ?? 0;

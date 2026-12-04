@@ -1429,6 +1429,8 @@ export interface Unit {
   fortifyOrder?: 'hold' | 'heal';
   /** Persistent Sleep order; the unit receives movement each turn but is skipped by auto-order prompts. */
   sleeping?: boolean;
+  /** Alert order: fortified and automatically woken when a hostile unit enters sight. */
+  alerting?: boolean;
   hasAttacked: boolean;
   /** Fighter is deployed over the map on a persistent Patrol mission. */
   airPatrolling?: boolean;
