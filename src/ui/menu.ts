@@ -83,9 +83,12 @@ function loadSettings(): StoredSettings {
     const civLimits = civilizationLimits(mapSize);
     const civCount = Math.max(humanPlayerCount, Math.min(civLimits.max, Math.max(2,
       Number.isFinite(parsed.civCount) ? Math.floor(Number(parsed.civCount)) : civLimits.default)));
-    const primaryCiv = CIVS.some((civ) => civ.id === parsed.humanCiv) ? parsed.humanCiv! : DEFAULT_SETTINGS.humanCiv;
-    const hotSeatCivs = [primaryCiv, ...(Array.isArray(parsed.hotSeatCivs) ? parsed.hotSeatCivs : [])]
-      .filter((id, index, all): id is string => typeof id === 'string' && CIVS.some((civ) => civ.id === id) && all.indexOf(id) === index)
+    const primaryCiv = parsed.humanCiv === 'random' || CIVS.some((civ) => civ.id === parsed.humanCiv)
+      ? parsed.humanCiv! : DEFAULT_SETTINGS.humanCiv;
+    const requestedHotSeatCivs = [primaryCiv, ...(Array.isArray(parsed.hotSeatCivs) ? parsed.hotSeatCivs.slice(1) : [])];
+    const hotSeatCivs = requestedHotSeatCivs
+      .filter((id, index, all): id is string => typeof id === 'string' && (id === 'random' || CIVS.some((civ) => civ.id === id)) &&
+        (id === 'random' || all.indexOf(id) === index))
       .slice(0, humanPlayerCount);
     while (hotSeatCivs.length < humanPlayerCount) {
       const next = CIVS.find((civ) => !hotSeatCivs.includes(civ.id));
@@ -95,6 +98,11 @@ function loadSettings(): StoredSettings {
     const hotSeatLeaderVariantIds = Array.isArray(parsed.hotSeatLeaderVariantIds)
       ? parsed.hotSeatLeaderVariantIds.slice(0, humanPlayerCount).map((id) => typeof id === 'string' ? id : undefined)
       : [];
+    if (primaryCiv === 'random') hotSeatLeaderVariantIds[0] = 'random';
+    for (let player = 1; player < humanPlayerCount; player++) {
+      if (hotSeatCivs[player] === 'random') hotSeatLeaderVariantIds[player] = 'random';
+      else if (hotSeatLeaderVariantIds[player] === 'random') hotSeatLeaderVariantIds[player] = undefined;
+    }
     const aiCivs = normalizeAiCivs(parsed.aiCivs, hotSeatCivs, civCount - humanPlayerCount);
     return {
       ...DEFAULT_SETTINGS, ...parsed, mapSize, disasterIntensity, ruleset, enabledContentPacks, enabledModIds, civCount,
@@ -112,6 +120,7 @@ function normalizeAiCivs(selected: unknown, humanCivs: string[], count: number):
   const unavailable = new Set(humanCivs);
   const chosen: string[] = [];
   if (Array.isArray(selected)) for (const id of selected) {
+    if (id === 'random') { chosen.push(id); continue; }
     if (typeof id === 'string' && CIVS.some((civ) => civ.id === id) && !unavailable.has(id) && !chosen.includes(id)) {
       chosen.push(id);
       unavailable.add(id);
@@ -245,6 +254,22 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
   let leaderSelect: HTMLSelectElement | undefined;
   const renderCivs = () => {
     civGrid.innerHTML = '';
+    civGrid.append(el('button', {
+      className: `civ-card random-civ-card ${settings.humanCiv === 'random' ? 'selected' : ''}`,
+      onclick: () => {
+        settings.humanCiv = 'random';
+        settings.hotSeatCivs[0] = 'random';
+        settings.humanLeaderVariantId = 'random';
+        civSelect.value = 'random';
+        renderHotSeatPlayers();
+        renderAiPlayers();
+        refreshLeaderOptions();
+        renderCivs();
+        renderInfo();
+      },
+    }, el('div', { className: 'civ-flag big', text: '🎲' }),
+    el('div', { className: 'civ-card-body' }, el('div', { className: 'civ-card-name', text: 'Random Nation' }),
+      el('div', { className: 'civ-card-leader', text: 'Random leader' }))));
     for (const civ of CIVS) {
       const ability = civAbilityForRuleset(civ.id, settings.ruleset);
       const selected = settings.humanCiv === civ.id;
@@ -277,10 +302,16 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
 
   const selectedInfo = el('div', { className: 'selected-civ-info' });
   const renderInfo = () => {
-    const civ = CIVS.find((c) => c.id === settings.humanCiv) ?? CIVS[0];
+    const civ = CIVS.find((c) => c.id === settings.humanCiv);
+    selectedInfo.innerHTML = '';
+    if (settings.humanCiv === 'random' || !civ) {
+      selectedInfo.append(el('div', { className: 'civ-flag big', text: '🎲' }),
+        el('div', {}, el('h2', { text: 'Random Nation' }),
+          el('div', { className: 'ability-line', text: 'A nation and leader will be chosen when the game starts.' })));
+      return;
+    }
     const leader = selectedLeader(civ);
     const ability = civAbilityForRuleset(civ.id, settings.ruleset);
-    selectedInfo.innerHTML = '';
     selectedInfo.append(
       el('div', { className: 'civ-flag big', style: { '--civ-color': civ.color }, text: civ.adjective.charAt(0) }),
       el('div', {},
@@ -330,10 +361,10 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
     renderHotSeatPlayers();
     renderAiPlayers();
   });
-  const civSelect = addSelect('Nation', settings.humanCiv, CIVS.map((c) => ({ value: c.id, label: c.name })), (v) => {
+  const civSelect = addSelect('Nation', settings.humanCiv, [{ value: 'random', label: '🎲 Random Nation' }, ...CIVS.map((c) => ({ value: c.id, label: c.name }))], (v) => {
     settings.humanCiv = v;
     settings.hotSeatCivs[0] = v;
-    settings.humanLeaderVariantId = undefined;
+    settings.humanLeaderVariantId = v === 'random' ? 'random' : undefined;
     renderHotSeatPlayers();
     renderAiPlayers();
     refreshLeaderOptions();
@@ -342,7 +373,13 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
   });
   const makeLeaderSelect = (civId: string, value: string | undefined, onChange: (id: string | undefined) => void) => {
     const select = el('select', { className: 'select', onchange: (event) => onChange((event.target as HTMLSelectElement).value || undefined) });
-    const civ = CIVS.find((entry) => entry.id === civId) ?? CIVS[0];
+    const civ = CIVS.find((entry) => entry.id === civId);
+    if (civId === 'random' || !civ) {
+      select.append(el('option', { text: '🎲 Random leader', attrs: { value: 'random' } }));
+      select.value = 'random';
+      select.disabled = true;
+      return select;
+    }
     for (const choice of leaderChoices(civ)) {
       const option = el('option', { text: `${choice.leader} — ${choice.leaderTitle}`, attrs: { value: choice.id } });
       if (choice.id === (value ?? '')) option.selected = true;
@@ -360,9 +397,9 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
   controls.append(leaderField);
   const refreshLeaderOptions = () => {
     if (!leaderSelect) return;
-    const civ = CIVS.find((c) => c.id === settings.humanCiv) ?? CIVS[0];
-    const choices = leaderChoices(civ);
-    if (!choices.some((choice) => choice.id === settings.humanLeaderVariantId)) settings.humanLeaderVariantId = undefined;
+    const civ = CIVS.find((c) => c.id === settings.humanCiv);
+    if (settings.humanCiv === 'random' || !civ) settings.humanLeaderVariantId = 'random';
+    else if (!leaderChoices(civ).some((choice) => choice.id === settings.humanLeaderVariantId)) settings.humanLeaderVariantId = undefined;
     leaderSelect.replaceWith(makeLeaderSelect(settings.humanCiv, settings.humanLeaderVariantId, (id) => {
       settings.humanLeaderVariantId = id;
       renderCivs();
@@ -394,6 +431,8 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
           renderAiPlayers();
         },
       });
+      select.append(el('option', { text: '🎲 Random Nation', attrs: { value: 'random' } }));
+      if (current === 'random') select.value = 'random';
       for (const civ of CIVS) {
         if (usedByOthers.has(civ.id)) continue;
         const option = el('option', { text: civ.name, attrs: { value: civ.id } });
@@ -408,24 +447,28 @@ function showSetup(parent: HTMLElement, initial: StoredSettings, opts: MenuOptio
   }
   function renderHotSeatPlayers(): void {
     hotSeatFields.innerHTML = '';
-    const usedCivs = new Set([settings.humanCiv]);
+    const usedCivs = new Set(settings.humanCiv === 'random' ? [] : [settings.humanCiv]);
     for (let player = 1; player < settings.humanPlayerCount; player++) {
-      if (usedCivs.has(settings.hotSeatCivs[player])) {
-        settings.hotSeatCivs[player] = CIVS.find((civ) => !usedCivs.has(civ.id))?.id ?? settings.hotSeatCivs[player];
+      const nation = settings.hotSeatCivs[player];
+      if (nation !== 'random' && usedCivs.has(nation)) {
+        settings.hotSeatCivs[player] = CIVS.find((civ) => !usedCivs.has(civ.id))?.id ?? nation;
       }
-      usedCivs.add(settings.hotSeatCivs[player]);
+      if (settings.hotSeatCivs[player] !== 'random') usedCivs.add(settings.hotSeatCivs[player]);
+      if (settings.hotSeatCivs[player] === 'random') settings.hotSeatLeaderVariantIds[player] = 'random';
+      else if (settings.hotSeatLeaderVariantIds[player] === 'random') settings.hotSeatLeaderVariantIds[player] = undefined;
     }
     for (let player = 1; player < settings.humanPlayerCount; player++) {
       const nationSelect = el('select', {
         className: 'select',
         onchange: (event) => {
           settings.hotSeatCivs[player] = (event.target as HTMLSelectElement).value;
-          settings.hotSeatLeaderVariantIds[player] = undefined;
+          settings.hotSeatLeaderVariantIds[player] = settings.hotSeatCivs[player] === 'random' ? 'random' : undefined;
           renderHotSeatPlayers();
           renderAiPlayers();
         },
       });
-      const usedByOthers = new Set(settings.hotSeatCivs.filter((_, index) => index !== player));
+      const usedByOthers = new Set(settings.hotSeatCivs.filter((id, index) => index !== player && id !== 'random'));
+      nationSelect.append(el('option', { text: '🎲 Random Nation', attrs: { value: 'random' } }));
       for (const civ of CIVS) {
         if (usedByOthers.has(civ.id)) continue;
         const option = el('option', { text: civ.name, attrs: { value: civ.id } });

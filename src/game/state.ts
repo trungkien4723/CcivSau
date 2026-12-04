@@ -222,27 +222,66 @@ export function createGame(options: NewGameOptions = {}): GameState {
   const cityStatePool = cityStatesForGame(ruleset, enabledContentPacks);
   const cityStateCount = Math.max(0, Math.min(cityStatePool.length, options.cityStateCount ?? 12));
   const mapType = options.mapType ?? 'continents';
-  const humanCivId = options.humanCiv && CIV_BY_ID[options.humanCiv] ? options.humanCiv : 'rome';
-  const humanCivIds = [...new Set([humanCivId, ...(options.humanCivs ?? [])])]
-    .filter((id) => !!CIV_BY_ID[id]).slice(0, 4);
-  if (humanCivIds[0] !== humanCivId) humanCivIds.unshift(humanCivId);
+  const primaryHumanRequest = options.humanCiv === 'random' || options.humanCiv && CIV_BY_ID[options.humanCiv]
+    ? options.humanCiv : 'rome';
+  const humanRequests = [primaryHumanRequest, ...(options.humanCivs ?? [])
+    .filter((id, index) => !(index === 0 && id === primaryHumanRequest))].slice(0, 4);
+  const requestedAiCivs = options.aiCivs ?? [];
+  const reservedAiCivs = new Set(requestedAiCivs.filter((id) => id !== 'random' && !!CIV_BY_ID[id]));
+  const reservedHumanCivs = new Set(humanRequests.filter((id) => id !== 'random' && !!CIV_BY_ID[id]));
+  const humanSlots: { civId: string; leaderVariant?: string }[] = [];
+  const humanCivIds: string[] = [];
+  for (let index = 0; index < humanRequests.length; index++) {
+    const request = humanRequests[index];
+    let civId: string | undefined;
+    if (request === 'random') {
+      const available = CIVS.filter((civ) => !humanCivIds.includes(civ.id) && !reservedHumanCivs.has(civ.id) &&
+        !reservedAiCivs.has(civ.id));
+      if (available.length) civId = rng.pick(available).id;
+    } else if (CIV_BY_ID[request] && !humanCivIds.includes(request)) civId = request;
+    if (!civId) continue;
+    humanCivIds.push(civId);
+    humanSlots.push({ civId, leaderVariant: index === 0 ? options.humanLeaderVariantId : options.humanLeaderVariantIds?.[index] });
+  }
+  if (!humanCivIds.length) humanCivIds.push('rome');
+  const humanCivId = humanCivIds[0];
   const civCount = Math.max(requestedCivCount, humanCivIds.length);
   const width = options.width ?? Math.min(78, 34 + civCount * 3 + Math.floor(cityStateCount / 2) * 2);
   const height = options.height ?? Math.min(52, 24 + Math.floor(civCount * 1.4) + Math.floor(cityStateCount / 2));
-  const requestedAiCivs = [...new Set((options.aiCivs ?? []).filter((id) => !!CIV_BY_ID[id] && !humanCivIds.includes(id)))];
   const aiSlots = civCount - humanCivIds.length;
-  const aiCivIds = [
-    ...requestedAiCivs.slice(0, aiSlots),
-    ...rng.shuffle(CIVS.filter((civ) => !humanCivIds.includes(civ.id) && !requestedAiCivs.includes(civ.id)).map((civ) => civ.id))
-      .slice(0, Math.max(0, aiSlots - requestedAiCivs.length)),
-  ];
+  for (const humanId of humanCivIds) reservedAiCivs.delete(humanId);
+  const randomAiPool = rng.shuffle(CIVS.filter((civ) => !humanCivIds.includes(civ.id) && !reservedAiCivs.has(civ.id)));
+  const aiCivIds: string[] = [];
+  for (const request of requestedAiCivs.slice(0, aiSlots)) {
+    if (request === 'random') {
+      const candidate = randomAiPool.pop();
+      if (candidate) aiCivIds.push(candidate.id);
+    } else if (CIV_BY_ID[request] && !humanCivIds.includes(request) && !aiCivIds.includes(request)) {
+      aiCivIds.push(request);
+    }
+  }
+  while (aiCivIds.length < aiSlots) {
+    const candidate = randomAiPool.pop();
+    if (!candidate) break;
+    aiCivIds.push(candidate.id);
+  }
   const humanLeaderVariantByCiv = new Map<string, string>();
-  for (const civId of humanCivIds) {
-    const humanIndex = (options.humanCivs ?? []).indexOf(civId);
-    const requestedLeader = civId === humanCivId ? options.humanLeaderVariantId
-      : humanIndex >= 0 ? options.humanLeaderVariantIds?.[humanIndex] : undefined;
-    if (CIV_BY_ID[civId]?.alternateLeaders?.some((leader) => leader.id === requestedLeader) && requestedLeader) {
+  const usedLeaderVariantIdsForHumans = new Set(humanSlots.flatMap(({ civId, leaderVariant }) =>
+    leaderVariant && leaderVariant !== 'random' && CIV_BY_ID[civId]?.alternateLeaders?.some((leader) => leader.id === leaderVariant)
+      ? [leaderVariant] : []));
+  for (const { civId, leaderVariant: requestedLeader } of humanSlots) {
+    const alternateLeaders = CIV_BY_ID[civId]?.alternateLeaders ?? [];
+    if (requestedLeader === 'random') {
+      const randomLeaderChoices: (string | undefined)[] = [undefined, ...alternateLeaders
+        .filter((leader) => !usedLeaderVariantIdsForHumans.has(leader.id)).map((leader) => leader.id)];
+      const chosenLeader = rng.pick(randomLeaderChoices);
+      if (chosenLeader) {
+        humanLeaderVariantByCiv.set(civId, chosenLeader);
+        usedLeaderVariantIdsForHumans.add(chosenLeader);
+      }
+    } else if (alternateLeaders.some((leader) => leader.id === requestedLeader) && requestedLeader) {
       humanLeaderVariantByCiv.set(civId, requestedLeader);
+      usedLeaderVariantIdsForHumans.add(requestedLeader);
     }
   }
   // Alternate leader selection must happen before map generation so persona-
