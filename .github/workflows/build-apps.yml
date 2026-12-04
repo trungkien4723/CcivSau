@@ -46,13 +46,13 @@ jobs:
       - run: npm ci
       - run: npm install --no-save --package-lock=false electron@37 electron-builder@26
       - run: npm run build:exe
-      - name: Name portable ZIP
+      - name: Create portable ZIP
         shell: pwsh
         run: |
-          $zip = Get-ChildItem artifacts/desktop -Filter '*.zip' | Select-Object -First 1
-          if (-not $zip) { throw 'Portable Windows ZIP was not produced' }
+          $appDirectory = 'artifacts/desktop/win-unpacked'
+          if (-not (Test-Path "$appDirectory/CcivSau.exe")) { throw 'Unpacked Windows app was not produced' }
           $version = (Get-Content package.json | ConvertFrom-Json).version
-          Move-Item $zip.FullName "artifacts/desktop/CcivSau-$version-Windows-Portable.zip"
+          Compress-Archive -Path "$appDirectory/*" -DestinationPath "artifacts/desktop/CcivSau-$version-Windows-Portable.zip" -CompressionLevel Optimal
       - uses: actions/upload-artifact@v4
         with:
           name: civsau-windows-packages
