@@ -11,7 +11,7 @@ import { GREAT_PERSON_BY_ID } from './data/greatPeople';
 import { RESOURCE_BY_ID } from './data/terrain';
 import { hexDistance } from './hex';
 import {
-  availableBuildingsForCity, availableDistrictsForCity, availableProjectsForCity, availableUnitsForCiv,
+  availableBuildingsForCity, availableDistrictsForCity, availableProjectsForCity, availableUnitsForCiv, cityIsBesieged,
   bestSettleSpot, buyWithFaith, buyWithGold, canFoundCity, districtCountForCity, findDistrictTile, findWonderTile, productionCost,
   hasDistrict, maxDistricts, productionPerTurn, purchaseCostFaith, purchaseCostGold, queueItem, unitBuildBlocker, wonderAvailable,
 } from './cities';
@@ -28,8 +28,8 @@ import {
   formMovementEscort, movementEscortBlocker, releaseMovementEscort,
 } from './units';
 import {
-  canEnterTile, cityAt, findPath, findPathToAdjacent, getCiv, getTile, isAtWar, isWater, mountainsShareRange, tileDistance,
-  tileNeighbors, unitsAt,
+  canEnterTile, cityAt, findPath, findPathToAdjacent, getCiv, getTile, isAtWar, isImpassable, isTileInEnemyZoneOfControl,
+  isWater, mountainsShareRange, tileDistance, tileNeighbors, unitsAt, type PathResult,
 } from './map';
 import {
   availableCivics, availableTechs, startCivic, startResearch,
@@ -275,13 +275,33 @@ function aiWarRallyCity(state: GameState, civ: Civ, targetCivId: number): City |
 function aiWarFrontReady(state: GameState, civ: Civ, targetCivId: number): boolean {
   const city = aiWarRallyCity(state, civ, targetCivId);
   if (!city) return false;
-  const army = militaryUnits(state, civ);
-  const required = Math.min(army.length, Math.max(3, Math.ceil(army.length * 0.3)));
+  const army = militaryUnits(state, civ).filter((unit) => UNIT_BY_ID[unit.type]?.domain === 'land');
+  // A Domination-focused leader commits its prepared land force when the
+  // civilizations meet; waiting for units to cross closed borders before
+  // declaring can strand the army in a long pre-war staging loop.
+  if (civ.aiVictoryGoal === 'domination') return army.length >= 3;
   // Before war, the opponent's borders make its city-adjacent tiles illegal
   // destinations. Measure arrival at the nearest staging ring instead of
   // requiring a path onto a foreign tile that cannot legally be entered yet.
+  const stagingRange = 4;
+  const required = Math.min(army.length, Math.max(3, Math.ceil(army.length * 0.3)));
   return army.length >= required && army.filter((unit) =>
-    hexDistance(unit.q, unit.r, city.q, city.r) <= 4).length >= required;
+    hexDistance(unit.q, unit.r, city.q, city.r) <= stagingRange).length >= required;
+}
+
+function aiWarStagingPath(state: GameState, unit: Unit, targetCivId: number, targetCity: City): PathResult | undefined {
+  const candidates = state.tiles.filter((tile) => tile.owner !== targetCivId &&
+    (tile.q !== targetCity.q || tile.r !== targetCity.r) &&
+    hexDistance(tile.q, tile.r, targetCity.q, targetCity.r) <= 8 &&
+    !state.units.some((occupant) => occupant.id !== unit.id && occupant.q === tile.q && occupant.r === tile.r))
+    .sort((a, b) => hexDistance(a.q, a.r, targetCity.q, targetCity.r) - hexDistance(b.q, b.r, targetCity.q, targetCity.r) ||
+      hexDistance(unit.q, unit.r, a.q, a.r) - hexDistance(unit.q, unit.r, b.q, b.r) || a.q - b.q || a.r - b.r);
+  for (const tile of candidates.slice(0, 24)) {
+    if (tile.q === unit.q && tile.r === unit.r) continue;
+    const path = findPath(state, unit, tile.q, tile.r);
+    if (path?.tiles.length) return path;
+  }
+  return undefined;
 }
 
 function nearestBarbCamp(state: GameState, civ: Civ, unit: Unit, from: Tile): Tile | undefined {
@@ -341,6 +361,45 @@ function attackWhileAble(state: GameState, unit: Unit): boolean {
   return attacked;
 }
 
+/** Ranged attackers must path to an open firing hex, since enemy cities and units block their center tile. */
+function moveRangedToAttackRange(state: GameState, unit: Unit, targetQ: number, targetR: number, range: number): boolean {
+  const here = getTile(state, unit.q, unit.r);
+  const target = getTile(state, targetQ, targetR);
+  if (!here || !target || unit.moves <= 0) return false;
+  const targetCity = state.cities.find((city) => city.q === targetQ && city.r === targetR);
+  const firingHexes = state.tiles.filter((tile) => tileDistance(tile, target) > 0 &&
+    tileDistance(tile, target) <= range)
+    .sort((a, b) => tileDistance(here, a) - tileDistance(here, b) || a.q - b.q || a.r - b.r);
+  // Prefer a reachable hex with legal line of fire. Merely being in range is
+  // insufficient when hills, woods, or mountains block ranged sight; without
+  // this check artillery can keep shuffling between unusable firing positions.
+  const canFireFrom = (tile: Tile): boolean => {
+    if (!targetCity) return true;
+    const oldQ = unit.q;
+    const oldR = unit.r;
+    const oldMoves = unit.moves;
+    const oldMoved = unit.movedThisTurn;
+    unit.q = tile.q;
+    unit.r = tile.r;
+    // Evaluate whether the position can fire once the unit has settled there.
+    unit.moves = unit.maxMoves;
+    unit.movedThisTurn = false;
+    const legal = canAttackCity(state, unit, targetCity);
+    unit.q = oldQ;
+    unit.r = oldR;
+    unit.moves = oldMoves;
+    unit.movedThisTurn = oldMoved;
+    return legal;
+  };
+  const legalFiringHexes = firingHexes.filter(canFireFrom);
+  for (const tile of legalFiringHexes.length > 0 ? legalFiringHexes : firingHexes) {
+    if (tile.q === unit.q && tile.r === unit.r) continue;
+    const path = findPath(state, unit, tile.q, tile.r);
+    if (path?.tiles.length && moveAlongPath(state, unit, path.tiles)) return true;
+  }
+  return false;
+}
+
 function moveAndAttack(state: GameState, unit: Unit, targetQ: number, targetR: number): boolean {
   const tile = getTile(state, unit.q, unit.r);
   const target = getTile(state, targetQ, targetR);
@@ -366,21 +425,71 @@ function moveAndAttack(state: GameState, unit: Unit, targetQ: number, targetR: n
   const dist = tileDistance(tile, target);
   const range = isRangedUnit(unit) ? (def.range ?? 2) : 1;
   if (dist <= range && attackWhileAble(state, unit)) return true;
-  if (dist <= range) return false;
+  if (dist <= range && !isRangedUnit(unit)) return false;
   if (isRangedUnit(unit)) {
-    // Move into range.
-    moveToward(state, unit, targetQ, targetR);
+    // Move into an open firing hex; the enemy city or unit itself is blocked.
+    moveRangedToAttackRange(state, unit, targetQ, targetR, range);
     const attacked = (unit.moves > 0 || !unit.hasAttacked) && attackWhileAble(state, unit);
     return acted(attacked);
   }
   // Melee: keep one movement point for the attack.
-  const budget = Math.max(0, unit.moves - 1);
+  const budget = unit.moves > 1 ? unit.moves - 1 : unit.moves;
   if (budget > 0) {
     const path = findPathToAdjacent(state, unit, targetQ, targetR);
-    if (path && path.tiles.length > 0) moveAlongPath(state, unit, path.tiles);
+    if (path && path.tiles.length > 0) {
+      const fullMovement = unit.moves;
+      unit.moves = budget;
+      if (!moveAlongPath(state, unit, path.tiles)) {
+        // Rough terrain can cost two Movement points for the first step. If
+        // preserving an attack point would leave the unit stalled, spend its
+        // full allowance to close the distance and attack next turn.
+        unit.moves = fullMovement;
+        moveAlongPath(state, unit, path.tiles);
+      }
+    }
   }
   const attacked = (unit.moves > 0 || !unit.hasAttacked) && attackWhileAble(state, unit);
   return acted(attacked);
+}
+
+/** Find a reachable, unoccupied gap in a hostile city's siege ring. */
+function dominationSiegeRingGap(state: GameState, unit: Unit, city: City): PathResult | null | undefined {
+  const def = UNIT_BY_ID[unit.type];
+  const here = getTile(state, unit.q, unit.r);
+  const center = getTile(state, city.q, city.r);
+  const home = state.cities.find((candidate) => candidate.owner === unit.owner && candidate.isCapital) ??
+    state.cities.find((candidate) => candidate.owner === unit.owner);
+  if (!def || unit.moves <= 0 || !['melee', 'antiCavalry', 'cavalry', 'navalMelee', 'navalRanged', 'navalRaider'].includes(def.class) ||
+      !here || def.cavalryRole === 'ranged' || hexDistance(unit.q, unit.r, city.q, city.r) > 8 ||
+      !center || !home || hexDistance(home.q, home.r, city.q, city.r) <= 14 || cityIsBesieged(state, city)) return undefined;
+  const ring = tileNeighbors(state, center).filter((tile) => !isImpassable(tile));
+  // A unit already occupying the perimeter contributes to the siege. Keep it
+  // there instead of retargeting it to another gap on the next turn.
+  if (ring.some((tile) => tile.q === unit.q && tile.r === unit.r)) return undefined;
+  const assignedByOthers = new Set(state.units.filter((other) => other.owner === unit.owner && other.id !== unit.id &&
+    other.destination && hexDistance(other.destination.q, other.destination.r, city.q, city.r) === 1)
+    .map((other) => `${other.destination!.q},${other.destination!.r}`));
+  const candidates = ring.filter((tile) => {
+    if (!tile || isImpassable(tile) || (def.domain === 'sea') !== isWater(tile)) return false;
+    if (state.units.some((other) => other.id !== unit.id && other.q === tile.q && other.r === tile.r)) return false;
+    if (assignedByOthers.has(`${tile.q},${tile.r}`)) return false;
+    const domain = isWater(tile) ? 'sea' : 'land';
+    return !isTileInEnemyZoneOfControl(state, city.owner, tile, domain);
+  }).sort((a, b) => tileDistance(here, a) - tileDistance(here, b) || a.q - b.q || a.r - b.r);
+  let destination = unit.destination && candidates.find((tile) =>
+    tile.q === unit.destination!.q && tile.r === unit.destination!.r);
+  if (!destination) {
+    unit.destination = undefined;
+    for (const tile of candidates) {
+      const path = findPath(state, unit, tile.q, tile.r);
+      if (path?.tiles.length) {
+        destination = tile;
+        unit.destination = { q: tile.q, r: tile.r };
+        break;
+      }
+    }
+  }
+  return destination ? findPath(state, unit, destination.q, destination.r) : undefined;
 }
 
 function chooseBestMilitaryUnit(state: GameState, civ: Civ, city: City): UnitDef | undefined {
@@ -397,6 +506,7 @@ function chooseBestMilitaryUnit(state: GameState, civ: Civ, city: City): UnitDef
   const siegeShare = army.length ? siegeCount / army.length : 0;
   const meleeShare = army.length ? meleeCount / army.length : 0;
   const atWar = Object.values(civ.diplomacy).some((d) => d.war);
+  const conquestFocus = civ.aiVictoryGoal === 'domination';
   const cityProduction = Math.max(1, cityStats(state, city).yields.production);
   const score = (def: UnitDef) => {
     const ranged = (def.rangedStrength ?? def.bombardStrength ?? 0) > 0;
@@ -410,8 +520,17 @@ function chooseBestMilitaryUnit(state: GameState, civ: Civ, city: City): UnitDef
     const turns = cost / cityProduction;
     return strength + eraIndex(def.era) * 3 + roleBonus - Math.max(0, turns - 5) * 1.6;
   };
-  avail.sort((a, b) => score(b) - score(a) || a.id.localeCompare(b.id));
-  return avail[0];
+  let candidates = avail;
+  if ((atWar || conquestFocus) && meleeShare < 0.35) {
+    const meleeOptions = avail.filter((unit) => (unit.strength ?? 0) > 0 &&
+      !(unit.rangedStrength ?? unit.bombardStrength ?? 0) && unit.class !== 'siege');
+    if (meleeOptions.length) candidates = meleeOptions;
+  } else if ((atWar || conquestFocus) && siegeShare >= 0.35) {
+    const nonSiegeOptions = avail.filter((unit) => unit.class !== 'siege');
+    if (nonSiegeOptions.length) candidates = nonSiegeOptions;
+  }
+  candidates.sort((a, b) => score(b) - score(a) || a.id.localeCompare(b.id));
+  return candidates[0];
 }
 
 function aiBuildingScore(state: GameState, civ: Civ, city: City, building: NonNullable<(typeof BUILDING_BY_ID)[string]>): number {
@@ -555,6 +674,33 @@ function aiCityProduction(state: GameState, civ: Civ, city: City, highestCityPro
   if (projectedMilitary < minimumFieldForce) {
     const defender = chooseBestMilitaryUnit(state, civ, city);
     if (defender && queueItem(state, city, { kind: 'unit', id: defender.id, progress: 0 })) return;
+  }
+
+  // A land-only Domination force cannot close or fight through the sea gaps
+  // around a coastal original capital. Build a small naval component during
+  // that campaign instead of allowing the generic land-unit score to consume
+  // every military commitment.
+  if (atWar && civ.aiVictoryGoal === 'domination') {
+    const target = state.cities.filter((candidate) => candidate.originalCapital && candidate.owner !== civ.id &&
+      civ.diplomacy[candidate.owner]?.war)
+      .sort((a, b) => hexDistance(city.q, city.r, a.q, a.r) - hexDistance(city.q, city.r, b.q, b.r))[0];
+    const center = target && getTile(state, target.q, target.r);
+    const seaGaps = center ? tileNeighbors(state, center).filter(isWater).length : 0;
+    const navalCommitments = state.units.filter((unit) => unit.owner === civ.id && UNIT_BY_ID[unit.type]?.domain === 'sea').length +
+      cities.reduce((count, ownedCity) => {
+        const order = ownedCity.production[0];
+        return count + Number(order?.kind === 'unit' && UNIT_BY_ID[order.id]?.domain === 'sea');
+      }, 0);
+    const navalTarget = Math.min(2, seaGaps);
+    if (navalTarget > navalCommitments) {
+      const naval = availableUnitsForCiv(state, civ)
+        .filter((unit) => ['navalMelee', 'navalRaider', 'navalRanged'].includes(unit.class) &&
+          !unit.faithCost && !unitBuildBlocker(state, civ, unit, city))
+        .sort((a, b) => Number(b.class === 'navalMelee') - Number(a.class === 'navalMelee') ||
+          ((b.strength ?? 0) + (b.rangedStrength ?? 0) * 0.7) - ((a.strength ?? 0) + (a.rangedStrength ?? 0) * 0.7) ||
+          a.id.localeCompare(b.id))[0];
+      if (naval && queueItem(state, city, { kind: 'unit', id: naval.id, progress: 0 })) return;
+    }
   }
 
   // Settlers early; Provision allows them without reducing the city below its current population.
@@ -1200,6 +1346,57 @@ function aiPurchaseVictoryUnits(state: GameState, civ: Civ): void {
 function aiMilitary(state: GameState, civ: Civ, unit: Unit, traceDecision?: AIUnitDecisionTrace): void {
   const here = getTile(state, unit.q, unit.r);
   if (!here) return;
+  const rallyTargetCode = civ.flags[AI_WAR_RALLY_TARGET_FLAG];
+  const rallyTargetId = rallyTargetCode === undefined ? -1 : rallyTargetCode - 1;
+  const rallyTarget = state.civs.find((candidate) => candidate.id === rallyTargetId);
+  const rallyRelation = civ.diplomacy[rallyTargetId];
+  if (civ.aiVictoryGoal === 'domination' && rallyTarget?.alive && rallyRelation?.met &&
+      !rallyRelation.war && !rallyRelation.friendship && unit.moves > 0) {
+    const targetCity = aiWarRallyCity(state, civ, rallyTargetId);
+    const army = militaryUnits(state, civ);
+    if (targetCity && army.length >= 3) {
+      const army = militaryUnits(state, civ).filter((candidate) => UNIT_BY_ID[candidate.type]?.domain === 'land');
+      const needed = Math.min(army.length, 3);
+      const ready = army.filter((candidate) => hexDistance(candidate.q, candidate.r, targetCity.q, targetCity.r) <= 4).length;
+      if (ready < needed) {
+        // Count units already sent this turn that are still travelling, so the
+        // army moves no more than the required staging force each turn.
+        const alreadyTravelling = army.filter((candidate) => candidate.movedThisTurn &&
+          hexDistance(candidate.q, candidate.r, targetCity.q, targetCity.r) > 4).length;
+        const remainingRalliers = Math.max(0, needed - ready - alreadyTravelling);
+        const home = state.cities.find((city) => city.owner === civ.id && city.isCapital) ??
+          state.cities.find((city) => city.owner === civ.id);
+        const reserveCount = Math.min(army.length - needed, Math.max(2, Math.ceil(state.cities.filter((city) => city.owner === civ.id).length * 0.5)));
+        const homeGuardIds = new Set(home ? army.slice().sort((a, b) =>
+          hexDistance(a.q, a.r, home.q, home.r) - hexDistance(b.q, b.r, home.q, home.r) || a.id - b.id)
+          .slice(0, reserveCount).map((candidate) => candidate.id) : []);
+        const rallyCandidates = army.filter((candidate) => !homeGuardIds.has(candidate.id) &&
+          UNIT_BY_ID[candidate.type]?.domain === 'land' && candidate.escortedBy === undefined &&
+          !candidate.movedThisTurn &&
+          !state.tiles.some((tile) => tile.barbCamp && hexDistance(candidate.q, candidate.r, tile.q, tile.r) <= 3))
+          .sort((a, b) => Number(UNIT_BY_ID[b.type]?.class === 'siege') - Number(UNIT_BY_ID[a.type]?.class === 'siege') ||
+            hexDistance(a.q, a.r, targetCity.q, targetCity.r) -
+            hexDistance(b.q, b.r, targetCity.q, targetCity.r) || a.id - b.id)
+          .filter((candidate) => hexDistance(candidate.q, candidate.r, targetCity.q, targetCity.r) > 4)
+          .slice(0, remainingRalliers);
+        if (rallyCandidates.some((candidate) => candidate.id === unit.id)) {
+          const path = aiWarStagingPath(state, unit, rallyTargetId, targetCity);
+          if (path?.tiles.length && moveAlongPath(state, unit, path.tiles)) {
+            traceDecision?.('gather-for-domination', { q: targetCity.q, r: targetCity.r });
+          } else {
+            unit.moves = 0;
+            unit.movedThisTurn = true;
+            traceDecision?.(path ? 'gather-for-domination-stalled' : 'gather-for-domination-no-path',
+              { q: targetCity.q, r: targetCity.r });
+          }
+          return;
+        }
+        if (army.some((candidate) => candidate.id === unit.id) && remainingRalliers > 0 && rallyCandidates.length === 0) {
+          traceDecision?.('gather-for-domination-no-eligible-units', { q: targetCity.q, r: targetCity.r });
+        }
+      }
+    }
+  }
   if (civ.leaderVariantId === 'qinUnifier' && canConvertAdjacentBarbarians(state, unit)) {
     convertAdjacentBarbarians(state, unit);
     traceDecision?.('convert-barbarian-before-camp');
@@ -1242,7 +1439,18 @@ function aiMilitary(state: GameState, civ: Civ, unit: Unit, traceDecision?: AIUn
       return;
     }
   }
-  if (unit.hp < 45 || (unit.hp < 55 && nearbyCamp && !campSupport)) {
+  const conquestCapital = civ.aiVictoryGoal === 'domination'
+    ? state.cities.filter((city) => city.originalCapital && city.owner !== civ.id && civ.diplomacy[city.owner]?.war)
+      .sort((a, b) => hexDistance(unit.q, unit.r, a.q, a.r) - hexDistance(unit.q, unit.r, b.q, b.r) || a.id - b.id)[0]
+    : undefined;
+  const atConquestFront = !!conquestCapital && hexDistance(unit.q, unit.r, conquestCapital.q, conquestCapital.r) <= 4;
+  if (conquestCapital && canAttackCity(state, unit, conquestCapital)) {
+    resolveCityCombat(state, unit, conquestCapital);
+    traceDecision?.('domination-capital-strike', { q: conquestCapital.q, r: conquestCapital.r });
+    return;
+  }
+  const retreatThreshold = atConquestFront ? 20 : 45;
+  if (unit.hp < retreatThreshold || (unit.hp < 55 && nearbyCamp && !campSupport && !atConquestFront)) {
     const nearest = nearestOwnCity(state, civ, here, unit);
     if (nearest) {
       const nt = getTile(state, nearest.q, nearest.r);
@@ -1344,6 +1552,22 @@ function aiMilitary(state: GameState, civ: Civ, unit: Unit, traceDecision?: AIUn
 
   const wars = Object.values(civ.diplomacy).filter((d) => d.war).length;
   if (wars > 0) {
+    if (civ.aiVictoryGoal === 'domination') {
+      const targetCity = state.cities.filter((city) => city.originalCapital && city.owner !== civ.id &&
+        civ.diplomacy[city.owner]?.war)
+        .sort((a, b) => hexDistance(unit.q, unit.r, a.q, a.r) - hexDistance(unit.q, unit.r, b.q, b.r) || a.id - b.id)[0];
+      if (targetCity) {
+        const siegeGap = dominationSiegeRingGap(state, unit, targetCity);
+        if (siegeGap && moveAlongPath(state, unit, siegeGap.tiles)) {
+          traceDecision?.('domination-siege-ring', { q: targetCity.q, r: targetCity.r });
+          return;
+        }
+      }
+      if (targetCity && moveAndAttack(state, unit, targetCity.q, targetCity.r)) {
+        traceDecision?.('domination-capital-assault', { q: targetCity.q, r: targetCity.r });
+        return;
+      }
+    }
     // Choose a military objective by value and travel cost. Counting friendly
     // units already near an objective nudges reinforcements toward the same
     // front while leaving room to intercept immediate threats.
@@ -1832,8 +2056,9 @@ function aiDiplomacy(state: GameState, civ: Civ, observeTrade?: AITradeObserver,
     const target = state.civs.find((candidate) => candidate.id === targetId);
     const relation = civ.diplomacy[targetId];
     const started = civ.flags[AI_WAR_RALLY_STARTED_FLAG] ?? state.turn;
+    const rallyTimeout = civ.aiVictoryGoal === 'domination' ? 36 : 12;
     if (!target?.alive || !relation?.met || relation.war || relation.friendship ||
-        (relation.peaceTurns ?? 0) > 0 || state.turn - started > 12 ||
+        (relation.peaceTurns ?? 0) > 0 || state.turn - started > rallyTimeout ||
         Object.values(civ.diplomacy).some((entry) => entry.war)) clearAIWarRally(civ);
   }
   let wars = 0;
@@ -1873,7 +2098,8 @@ function aiDiplomacy(state: GameState, civ: Civ, observeTrade?: AITradeObserver,
       if (d.warTurns >= 6) {
         const rng = new RNG(state.rngState);
         const otherStrength = militaryStrength(state, other);
-        const losing = myStrength < otherStrength * 0.9;
+        const losingThreshold = civ.aiVictoryGoal === 'domination' ? 0.65 : 0.9;
+        const losing = myStrength < otherStrength * losingThreshold;
         const roll = rng.next();
         state.rngState = rng.state;
         const enemyCities = state.cities.filter((city) => city.owner === other.id);
@@ -1911,7 +2137,7 @@ function aiDiplomacy(state: GameState, civ: Civ, observeTrade?: AITradeObserver,
                 });
               }
             }
-          } else if (d.warTurns > 24) {
+        } else if (d.warTurns > (civ.aiVictoryGoal === 'domination' ? 240 : 24)) {
             makePeace(state, civ.id, other.id);
             wars--;
           } else {
@@ -2103,21 +2329,26 @@ function aiDiplomacy(state: GameState, civ: Civ, observeTrade?: AITradeObserver,
           deal.resourceId === entry.resourceId && deal.turnsRemaining > 0));
       if (option && createLuxuryResourceDeal(state, other.id, civ.id, option.resourceId).ok) magnificenceLuxuryDealMade = true;
     }
-    if (!d.friendship && attitude >= (martial ? 32 : commercial ? 18 : 24) &&
+    const conquestIntent = civ.aiVictoryGoal === 'domination';
+    if (!conquestIntent && !d.friendship && attitude >= (martial ? 32 : commercial ? 18 : 24) &&
         myStrength < otherStrength * (martial ? 1.25 : 1.8)) {
       declareFriendship(state, civ.id, other.id);
     }
     const aggressionThreshold = martial ? -15 : -30;
-    const strengthRatio = martial ? 1.2 : commercial ? 1.7 : 1.5;
+    const strengthRatio = conquestIntent ? 0.45 : martial ? 1.2 : commercial ? 1.7 : 1.5;
     const rallyingForThisCiv = civ.flags[AI_WAR_RALLY_TARGET_FLAG] === other.id + 1;
     if (wars < 2 && !d.friendship && myStrength > otherStrength * strengthRatio &&
-        (rallyingForThisCiv || attitude < aggressionThreshold && roll < (martial ? 0.12 : 0.04))) {
+        (conquestIntent || rallyingForThisCiv || attitude < aggressionThreshold && roll < (martial ? 0.12 : 0.04))) {
       const myCapital = state.cities.find((c) => c.owner === civ.id);
       const theirCapital = state.cities.find((c) => c.owner === other.id);
       if (myCapital && theirCapital) {
         const a = getTile(state, myCapital.q, myCapital.r);
         const b = getTile(state, theirCapital.q, theirCapital.r);
-        if (a && b && tileDistance(a, b) < 14) {
+        // Domination cannot make progress if distant opponents are excluded
+        // before war starts; this especially blocked edge-to-edge capitals on
+        // Continents. Other victory goals retain the local-war distance gate.
+        const engagementRange = conquestIntent ? state.width + state.height : 14;
+        if (a && b && tileDistance(a, b) < engagementRange) {
           if (civ.civ === 'india' && civ.leaderVariantId === 'chandragupta') {
             if (canDeclareTerritorialExpansionWar(state, civ.id, other.id).ok) {
               if (declarePreparedWar(other, 'territorialExpansion')) wars++;

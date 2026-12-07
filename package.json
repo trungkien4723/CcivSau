@@ -1,6 +1,6 @@
 {
   "name": "ccivsau",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "description": "CcivSau — an independent open-source turn-based 4X strategy game.",
   "license": "GPL-3.0-or-later",
