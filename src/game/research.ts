@@ -398,6 +398,14 @@ export function completeTech(state: GameState, civ: Civ, techId: string, overflo
   const repeatable = isRepeatableTech(techId);
   const firstCompletion = !hasTech(civ, techId);
   if (!firstCompletion && !repeatable) return;
+  // Navigation research can make a previously unreachable settlement route
+  // viable. Wake stranded AI Settlers immediately instead of leaving them
+  // asleep until the generic 20-turn retry timer expires.
+  if (firstCompletion && ['shipbuilding', 'cartography'].includes(techId)) {
+    for (const unit of state.units) {
+      if (unit.owner === civ.id && unit.type === 'settler') delete unit.aiSettleRetryTurn;
+    }
+  }
   const sejongFirstTechOfEra = firstCompletion && civ.civ === 'korea' && civ.leaderVariantId === 'sejong' &&
     t.era !== 'ancient' && (t.era !== 'future' || gameHasExpansion(state, 'gatheringStorm')) &&
     !hasResearchFromEra(civ, t.era, 'tech');

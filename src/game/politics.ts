@@ -7,6 +7,10 @@ import { scanBoosts } from './boosts';
 import { addEraScore } from './research';
 import { gameHasExpansion, rulesetIncludes } from './ruleset';
 import { gameSpeedDef } from './speed';
+import { cityStats } from './yields';
+import { UNIT_BY_ID } from './data/units';
+import { DISTRICT_BY_ID } from './data/districts';
+import { getSuzerain } from './mods';
 
 /**
  * Approximation of the Civ VI policy reconfiguration quote. The public game
@@ -119,13 +123,143 @@ export function unlockedPolicies(state: GameState, civ: Civ, governmentId = civ.
   return POLICIES.filter((policy) => policyIsAvailable(state, civ, policy, governmentId));
 }
 
-function policyScore(p: PolicyDef): number {
-  let score = 0;
-  if (p.mods) {
-    for (const v of Object.values(p.mods)) if (typeof v === 'number') score += Math.abs(v);
+interface PolicyScoringContext {
+  cities: ReturnType<typeof cityStats>[];
+  cityCount: number;
+  cityYields: ReturnType<typeof cityStats>['yields'];
+  weights: { food: number; production: number; gold: number; science: number; culture: number; faith: number };
+  army: number;
+  needSettlers: boolean;
+  needBuilders: boolean;
+  atWar: boolean;
+  amenityDeficits: number;
+  housingDeficits: number;
+  tradeRoutes: number;
+  internationalTradeRoutes: number;
+  suzerainedCityStates: number;
+  specialtyDistricts: number;
+  theaterBuildings: number;
+  hasKnownBarbarianCamp: boolean;
+  campusCount: number;
+  holySiteCount: number;
+  industrialZoneCount: number;
+}
+
+function policyScoringContext(state: GameState, civ: Civ): PolicyScoringContext {
+  const cities = state.cities.filter((city) => city.owner === civ.id);
+  const cityStatsForEmpire = cities.map((city) => cityStats(state, city));
+  const cityYields = cityStatsForEmpire.reduce((sum, stats) => ({
+    food: sum.food + stats.yields.food, production: sum.production + stats.yields.production,
+    gold: sum.gold + stats.yields.gold, science: sum.science + stats.yields.science,
+    culture: sum.culture + stats.yields.culture, faith: sum.faith + stats.yields.faith,
+  }), { food: 0, production: 0, gold: 0, science: 0, culture: 0, faith: 0 });
+  const districtsByType = new Map<string, Set<number>>();
+  for (const tile of state.tiles) {
+    if (tile.owner !== civ.id || !tile.cityId || !tile.district?.complete || tile.district.pillaged) continue;
+    const type = DISTRICT_BY_ID[tile.district.type]?.replaces ?? tile.district.type;
+    const citiesWithDistrict = districtsByType.get(type) ?? new Set<number>();
+    citiesWithDistrict.add(tile.cityId);
+    districtsByType.set(type, citiesWithDistrict);
   }
+  const internationalTradeRoutes = civ.tradeRoutes.filter((route) =>
+    state.cities.find((city) => city.id === route.toCity)?.owner !== civ.id).length;
+  const suzerainedCityStates = state.civs.filter((other) => other.isCityState && getSuzerain(state, other.id) === civ.id).length;
+  const army = state.units.filter((unit) => {
+    if (unit.owner !== civ.id) return false;
+    const cls = UNIT_BY_ID[unit.type]?.class;
+    return !!cls && !['settler', 'builder', 'trader', 'missionary', 'naturalist', 'archaeologist', 'greatPerson', 'rockBand', 'spy'].includes(cls) && unit.type !== 'militaryEngineer';
+  }).length;
+  const settlerCommitments = state.units.filter((unit) => unit.owner === civ.id && unit.type === 'settler').length +
+    cities.reduce((count, city) => count + city.production.filter((item) => item.kind === 'unit' && item.id === 'settler').length, 0);
+  const desiredCities = Math.min(10, 6 + Math.floor(eraIndex(civ.era) * 1.2));
+  const needSettlers = cities.length + settlerCommitments < desiredCities;
+  const builders = state.units.filter((unit) => unit.owner === civ.id && unit.type === 'builder').length;
+  const needBuilders = builders < Math.max(1, Math.ceil(cities.length * 0.6));
+  const atWar = Object.values(civ.diplomacy).some((relation) => relation.war);
+  const weights = { food: 1.1, production: 1.6, gold: 1.0, science: 1.5, culture: 1.6, faith: 0.8 };
+  if (civ.aiVictoryGoal === 'science') weights.science += 0.8;
+  if (civ.aiVictoryGoal === 'culture') weights.culture += 0.8;
+  if (civ.aiVictoryGoal === 'religion') weights.faith += 0.8;
+  return {
+    cities: cityStatsForEmpire, cityCount: cities.length, cityYields, weights, army,
+    needSettlers, needBuilders, atWar,
+    amenityDeficits: cityStatsForEmpire.filter((stats) => stats.amenities < stats.amenitiesNeeded).length,
+    housingDeficits: cityStatsForEmpire.filter((stats, index) => stats.housing <= cities[index].pop + 1).length,
+    tradeRoutes: civ.tradeRoutes.length,
+    internationalTradeRoutes, suzerainedCityStates,
+    specialtyDistricts: cityStatsForEmpire.reduce((sum, stats) => sum + stats.specialtyDistricts, 0),
+    theaterBuildings: cityStatsForEmpire.reduce((sum, stats) => sum + stats.buildings.filter((id) =>
+      ['amphitheater', 'artMuseum', 'archaeologicalMuseum', 'broadcastCenter'].includes(id)).length, 0),
+    hasKnownBarbarianCamp: state.tiles.some((tile) => tile.barbCamp && civ.explored[`${tile.q},${tile.r}`]),
+    campusCount: districtsByType.get('campus')?.size ?? 0,
+    holySiteCount: districtsByType.get('holySite')?.size ?? 0,
+    industrialZoneCount: districtsByType.get('industrialZone')?.size ?? 0,
+  };
+}
+
+function policyScore(civ: Civ, p: PolicyDef, context: PolicyScoringContext): number {
+  const { cities, cityCount, cityYields, weights, army, needSettlers, needBuilders, atWar,
+    amenityDeficits, housingDeficits, tradeRoutes, internationalTradeRoutes, suzerainedCityStates,
+    specialtyDistricts, theaterBuildings, hasKnownBarbarianCamp, campusCount,
+    holySiteCount, industrialZoneCount } = context;
+  const perTurnValue = (key: keyof typeof weights) => cityYields[key] * weights[key];
+  const mods = p.mods ?? {};
+  let score = 0;
+  score += (mods.cityFood ?? 0) * cityCount * weights.food;
+  score += (mods.cityProduction ?? 0) * cityCount * weights.production;
+  score += (mods.cityGold ?? 0) * cityCount * weights.gold;
+  score += (mods.cityScience ?? 0) * cityCount * weights.science;
+  score += (mods.cityCulture ?? 0) * cityCount * weights.culture;
+  score += (mods.cityFaith ?? 0) * cityCount * weights.faith;
+  score += (mods.foodPct ?? 0) * perTurnValue('food') / 100;
+  score += (mods.productionPct ?? 0) * perTurnValue('production') / 100;
+  score += (mods.goldPct ?? 0) * perTurnValue('gold') / 100;
+  score += (mods.sciencePct ?? 0) * perTurnValue('science') / 100;
+  score += (mods.culturePct ?? 0) * perTurnValue('culture') / 100;
+  score += (mods.faithPct ?? 0) * perTurnValue('faith') / 100;
+  score += (mods.empireGold ?? 0) * weights.gold;
+  score += (mods.empireScience ?? 0) * weights.science;
+  score += (mods.empireCulture ?? 0) * weights.culture;
+  score += (mods.empireFaith ?? 0) * weights.faith;
+  score += -(mods.maintenance ?? 0) * army * 1.2;
+  score += (mods.amenities ?? 0) * (amenityDeficits ? amenityDeficits * 3 : cityCount * 0.25);
+  score += (mods.housing ?? 0) * housingDeficits * 1.5;
+  score += (mods.housingEmpireWide ?? 0) * cityCount * 0.5;
+  score += (mods.populationAllCurrentCities ?? 0) * cityCount * 0.5;
+  score += (mods.settlerProductionPct ?? 0) * (needSettlers ? 0.2 : -0.08);
+  score += (mods.builderProductionPct ?? 0) * (needBuilders ? 0.12 : -0.05);
+  score += (mods.militaryUnitProductionPct ?? 0) * (atWar || army < cities.length ? 0.12 : -0.04);
+  score += (mods.unitProductionPct ?? 0) * (atWar || army < cities.length ? 0.1 : -0.03);
+  score += (mods.combat ?? 0) * (atWar ? 1.5 : army < cities.length ? 0.5 : 0.08);
+  score += (mods.vsBarbarians ?? 0) * (hasKnownBarbarianCamp ? 0.9 : 0.1);
+  score += (mods.tradeGold ?? 0) * Math.max(1, tradeRoutes);
+  score += (mods.tradeScience ?? 0) * tradeRoutes * weights.science;
+  score += (mods.tradeCulture ?? 0) * tradeRoutes * weights.culture;
+  score += (mods.tradeFaith ?? 0) * tradeRoutes * weights.faith;
+  score += (mods.culturePerSpecialtyDistrict ?? 0) * cities.reduce((sum, stats) => sum + stats.specialtyDistricts, 0) * weights.culture;
+  if (p.id === 'colonization' && needSettlers) score += 16;
+  if (p.id === 'isolationism' && needSettlers) score -= 40;
+  if (p.id === 'ilkum' && needBuilders) score += 8;
+  if (p.id === 'agoge' && army < Math.max(2, cities.length)) score += 6;
+  if (p.id === 'maneuver' && army < Math.max(2, cities.length) && !atWar) score += 3;
+  if (p.id === 'naturalPhilosophy') score += campusCount * weights.science * 2;
+  if (p.id === 'craftsmen') score += industrialZoneCount * weights.production * 2;
+  if (p.id === 'scripture' && (civ.aiVictoryGoal === 'religion' || civ.religion)) score += holySiteCount * weights.faith * 2;
+  if (p.id === 'meritocracy') score += specialtyDistricts * weights.culture;
+  if (p.id === 'tradeConfederation') score += internationalTradeRoutes * (weights.culture + weights.science);
+  if (p.id === 'marketEconomy') score += internationalTradeRoutes * (2 * weights.culture + 2 * weights.science + weights.gold);
+  if (p.id === 'ecommerce') score += tradeRoutes * (2 * weights.production + 5 * weights.gold);
+  if (p.id === 'collectiveActivism') score += suzerainedCityStates * cityYields.culture * 0.05;
+  if (p.id === 'internationalSpaceAgency') score += suzerainedCityStates * cityYields.science * 0.05;
+  if (p.id === 'grandOpera') score += theaterBuildings * weights.culture * 1.5;
+  if (p.id === 'rationalism') score += campusCount * weights.science * 1.5;
+  if (p.id === 'monasticism') score += (holySiteCount ? cityYields.science * 0.75 : 0) - cityYields.culture * 0.4;
+  if (p.id === 'inquisition') score += civ.religion ? -cityYields.science * 0.35 : -20;
+  if (p.id === 'godKing' && !civ.pantheon) score += 3;
+
   const eraOrder = ['ancient', 'classical', 'medieval', 'renaissance', 'industrial', 'modern', 'atomic', 'information', 'future'];
-  score += eraOrder.indexOf(p.era) * 2;
+  // Era is only a tie-breaker; current empire needs should drive card choices.
+  score += eraOrder.indexOf(p.era) * 0.1;
   return score;
 }
 
@@ -144,9 +278,19 @@ export function assignedPolicySlots(state: GameState, civ: Civ, policyIds = civ.
   return assignments;
 }
 
-export function assignPolicies(state: GameState, civ: Civ): void {
+export function assignPolicies(state: GameState, civ: Civ, force = false): void {
   const slots = policySlots(state, civ);
-  const avail = unlockedPolicies(state, civ, civ.government).sort((a, b) => policyScore(b) - policyScore(a));
+  const available = unlockedPolicies(state, civ, civ.government);
+  const optionsSignature = `${civ.government ?? ''}:${available.map((policy) => policy.id).sort().join(',')}`;
+  const lastEvaluation = civ.aiPolicyEvaluationTurn;
+  if (!force && civ.aiPolicyOptionsSignature === optionsSignature && lastEvaluation !== undefined &&
+      state.turn - lastEvaluation < 5) return;
+  const context = policyScoringContext(state, civ);
+  const scored = available.map((policy) => ({
+    policy, score: policyScore(civ, policy, context),
+  }));
+  scored.sort((a, b) => b.score - a.score || a.policy.id.localeCompare(b.policy.id));
+  const avail = scored.map((entry) => entry.policy);
   const chosen: PolicyDef[] = [];
   for (const slot of slots.filter((slot) => slot !== 'wildcard')) {
     const index = avail.findIndex((policy) => policy.slot === slot);
@@ -157,6 +301,8 @@ export function assignPolicies(state: GameState, civ: Civ): void {
   const changed = policyIds.length !== civ.policies.length || policyIds.some((id, index) => id !== civ.policies[index]);
   if (changed && !unlockPolicyReconfiguration(state, civ).ok) return;
   civ.policies = policyIds;
+  civ.aiPolicyEvaluationTurn = state.turn;
+  civ.aiPolicyOptionsSignature = optionsSignature;
 }
 
 
@@ -211,7 +357,7 @@ export function adoptGovernment(state: GameState, civ: Civ, governmentId: string
   // Human players choose the new government's cards in the policy panel.
   // The Civ VI AI may auto-fill because it has no interactive selection flow.
   if (civ.isHuman) civ.policies = [];
-  else assignPolicies(state, civ);
+  else assignPolicies(state, civ, true);
   scanBoosts(state, civ.id);
   if (civ.isHuman) {
     state.notifications.push({

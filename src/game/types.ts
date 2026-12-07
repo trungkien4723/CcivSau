@@ -1444,6 +1444,10 @@ export interface Unit {
   hasMovedThisTurn?: boolean;
   movedThisTurn?: boolean;
   destination?: { q: number; r: number };
+  /** AI Settlers retain their selected founding site between turns. */
+  aiSettleTarget?: { q: number; r: number };
+  /** Back off twenty turns after proving that no legal site is currently reachable. */
+  aiSettleRetryTurn?: number;
   barbarianHomeCamp?: { q: number; r: number };
   barbarianScoutTargetCityId?: number;
   barbarianReturningToCamp?: boolean;
@@ -1723,6 +1727,11 @@ export interface Civ {
   strategicStockpile: Record<string, number>;
   researching: string | null;
   researchGoal?: string | null;
+  /** Strategic victory plan chosen by the AI and retained across turns/saves. */
+  aiVictoryGoal?: SelectableVictoryType;
+  /** Turn and unlocked-card signature used to avoid rescoring AI policies every single turn. */
+  aiPolicyEvaluationTurn?: number;
+  aiPolicyOptionsSignature?: string;
   researchProgress: number;
   scienceOverflow: number;
   techProgress: Record<string, number>;

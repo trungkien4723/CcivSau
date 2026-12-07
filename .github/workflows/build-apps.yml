@@ -4,9 +4,10 @@ on:
   workflow_dispatch:
   push:
     branches: [master]
+    tags: ['v*']
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   android:
@@ -60,3 +61,17 @@ jobs:
             artifacts/desktop/*.exe
             artifacts/desktop/*.zip
           if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Publish GitHub release with app builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release-assets/* --title "CcivSau $GITHUB_REF_NAME" --generate-notes

@@ -6,8 +6,10 @@ import { civDisplayName } from '../src/game/state';
 const state = createGame({
   seed: Number(process.argv[2] ?? 12345),
   civCount: Number(process.argv[3] ?? 6),
-  cityStateCount: 6,
-  difficulty: 'prince',
+  cityStateCount: Number(process.argv[5] ?? 6),
+  width: process.argv[6] ? Number(process.argv[6]) : undefined,
+  height: process.argv[7] ? Number(process.argv[7]) : undefined,
+  difficulty: process.argv[8] ?? 'prince',
 });
 // Autoplay every civilization.
 for (const civ of state.civs) civ.isHuman = false;

@@ -76,6 +76,19 @@ export function canPerformRockBandConcert(state: GameState, unit: Unit): boolean
     !(unit.rockBandConcertTiles ?? []).includes(tileKey(unit.q, unit.r));
 }
 
+/** Reachable concert locations exposed to the AI, using the same venue rules as the player action. */
+export function rockBandConcertTargets(state: GameState, unit: Unit): Array<{ tile: NonNullable<ReturnType<typeof getTile>>; tourism: number }> {
+  if (unit.type !== 'rockBand') return [];
+  const used = new Set(unit.rockBandConcertTiles ?? []);
+  const targets: Array<{ tile: NonNullable<ReturnType<typeof getTile>>; tourism: number }> = [];
+  for (const tile of state.tiles) {
+    if (tile.owner === undefined || tile.owner === unit.owner || used.has(tileKey(tile.q, tile.r))) continue;
+    const venue = concertVenue(state, { ...unit, q: tile.q, r: tile.r, moves: Math.max(1, unit.moves) });
+    if (venue) targets.push({ tile, tourism: venue.tourism });
+  }
+  return targets;
+}
+
 export function performRockBandConcert(state: GameState, unit: Unit): { ok: boolean; reason?: string; tourism?: number; disbanded?: boolean } {
   if (!canPerformRockBandConcert(state, unit)) {
     return { ok: false, reason: 'This Rock Band needs movement and a valid foreign concert venue it has not used before.' };

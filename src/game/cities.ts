@@ -3992,11 +3992,19 @@ export function liberateCity(state: GameState, city: City, liberatorId: number):
   return { ok: true };
 }
 
-export function bestSettleSpot(state: GameState, civ: Civ, fromQ: number, fromR: number, radius = 12): Tile | null {
+export function bestSettleSpot(
+  state: GameState,
+  civ: Civ,
+  fromQ: number,
+  fromR: number,
+  radius = 12,
+  reachable?: (tile: Tile) => boolean,
+): Tile | null {
   const from = getTile(state, fromQ, fromR);
   if (!from) return null;
   let best: Tile | null = null;
   let bestScore = -Infinity;
+  const reachableCandidates: { tile: Tile; score: number }[] = [];
   for (const t of state.tiles) {
     if (tileDistance(from, t) > radius) continue;
     const check = canFoundCity(state, civ.id, t.q, t.r);
@@ -4040,9 +4048,26 @@ export function bestSettleSpot(state: GameState, civ: Civ, fromQ: number, fromR:
       return ct ? tileDistance(ct, t) : 99;
     }), 99);
     score += Math.min(nearestCity, 8) * 1.5;
-    if (score > bestScore) {
+    if (reachable) reachableCandidates.push({ tile: t, score });
+    else if (score > bestScore) {
       bestScore = score;
       best = t;
+    }
+  }
+  if (reachable) {
+    reachableCandidates.sort((a, b) => b.score - a.score);
+    // Check additional candidates when the top-ranked sites are inaccessible.
+    // A fixed top-64 cutoff stranded Settlers for the rest of the game when
+    // nearby high-scoring land was behind closed borders or impassable terrain.
+    // The incremental batches keep the common case cheap while allowing the
+    // search to reach lower-ranked but genuinely reachable settlement sites.
+    // The AI stores the chosen destination on the Settler; bound fallback
+    // path searches so a heavily blocked Settler cannot dominate turn time.
+    const searchLimit = Math.min(256, reachableCandidates.length);
+    for (let offset = 0; offset < searchLimit; offset += 64) {
+      for (const candidate of reachableCandidates.slice(offset, offset + 64)) {
+        if (reachable(candidate.tile)) return candidate.tile;
+      }
     }
   }
   return best;

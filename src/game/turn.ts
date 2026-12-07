@@ -9,7 +9,7 @@ import { processTradeRoutes } from './trade';
 import { processDiplomacy, meetVisibleCivs, syncSuzerainWars } from './diplomacy';
 import { advanceUnitDestination, resetUnitTurn, syncMovementEscortMovement, unitMaintenanceCost, wakeAlertedUnits } from './units';
 import { checkVictory, scoreCiv } from './victory';
-import { aiTurn, barbarianTurn, spawnBarbarians } from './ai';
+import { aiTurn, barbarianTurn, spawnBarbarians, type AIPeaceObserver, type AITradeObserver, type AIUnitObserver } from './ai';
 import { computeVisibility, getCiv, hasCivic, hasTech, shareAllianceVisibility } from './map';
 import { scanBoosts } from './boosts';
 import { assignPolicies, policySlots } from './politics';
@@ -212,7 +212,10 @@ function resetBarbarianUnit(state: GameState, unit: Unit): void {
   resetUnitTurn(state, unit);
 }
 
-export function endTurn(state: GameState): void {
+export type AITurnObserver = (phase: 'before' | 'after', state: GameState, civ: Civ) => void;
+
+export function endTurn(state: GameState, observeAITurn?: AITurnObserver, observeAITrade?: AITradeObserver,
+  observeAIUnit?: AIUnitObserver, observeAIPeace?: AIPeaceObserver): void {
   if (state.winner || state.defeated) return;
   // Free Government/policy reconfiguration opportunities expire when the
   // human ends the turn. New opportunities produced by Civic/building/Wonder
@@ -224,7 +227,9 @@ export function endTurn(state: GameState): void {
   for (const civ of state.civs) {
     if (!civ.alive) continue;
     if (!civ.isHuman) {
-      aiTurn(state, civ);
+      observeAITurn?.('before', state, civ);
+      aiTurn(state, civ, observeAITrade, observeAIUnit, observeAIPeace);
+      observeAITurn?.('after', state, civ);
       // AI gets its one decision window above; unused free changes expire
       // before any new Civic completions in this economy phase.
       civ.freePolicyChangeAvailable = false;

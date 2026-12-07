@@ -1,6 +1,6 @@
 {
   "name": "ccivsau",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "CcivSau — an independent open-source turn-based 4X strategy game.",
   "license": "GPL-3.0-or-later",
@@ -11,7 +11,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 0.0.0.0",
     "test": "vitest run",
-    "sim": "npx vite-node scripts/sim.ts",
+    "sim": "node scripts/run-vite-ts.mjs /scripts/sim.ts",
+    "sim:benchmark": "node scripts/run-vite-ts.mjs /scripts/ai-benchmark.ts",
     "build:apk": "npm run build && cap sync android && cd android && ./gradlew assembleDebug",
     "build:exe": "npm run build && electron-builder --win nsis --x64 --publish never",
     "deploy": "npm run build && npx wrangler pages deploy dist --project-name civsau --branch main"
