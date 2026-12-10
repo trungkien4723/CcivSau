@@ -313,7 +313,10 @@ function preferredAITechGoal(state: GameState, civ: Civ, goal: SelectableVictory
     return spaceGoals.find(viable) ?? (viable('writing') ? 'writing' : undefined);
   }
   if (goal === 'culture') {
-    return ['writing', 'radio', 'computers', 'flight'].find(viable);
+    // Flight converts several improvement yields into Tourism, including
+    // yields from civ-specific improvements. Reach that broad Tourism unlock
+    // before the global Computers multiplier once Radio is complete.
+    return ['writing', 'radio', 'flight', 'computers'].find(viable);
   }
   if (goal === 'religion') return ['astrology', 'writing', 'education'].find(viable);
   if (goal === 'domination') {

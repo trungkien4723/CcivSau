@@ -61,6 +61,28 @@ The recorded targets now include city and building IDs, so the next paired
 replays can check whether unique replacement buildings and blocked queue states
 are handled as intended. The Culture victory gate remains open.
 
+### Unique Theater buildings and Flight route screen (2026-12-11)
+
+On a Culture-only Prince/Online game, seed **424242**, with Māori, America,
+France, and Brazil, the shared planner selected Māori's `Marae` replacement and
+America's `Art Museum` rather than silently treating replacement buildings as
+missing. At turn **180**, Māori had a Marae in Hamilton at **139.7/150**
+Production; America had one Museum, **42 Tourism/turn**, and **8 Great Works**.
+America was researching Education on the route to Radio. No civilization won.
+
+After changing the Culture Technology order to pursue Flight before Computers
+once Radio is complete, the same seed reached turn **210** with **32 cities**
+and no winner. America had **5 Museums**, **58 Tourism/turn**, **10 Great
+Works**, **11 visiting tourists**, and **26% Culture progress**; France had 1
+Museum and **18 Tourism/turn**. Māori's planner still targeted Marae, with the
+current target in Napier. America was still researching Mass Production toward
+Radio, so this run did not reach the decision where Flight can displace
+Computers. The Tourism target reorder remains unverified in a live tech
+transition; the roster also provides no evidence yet that Māori's Marae
+Tourism from features has started. The benchmark now counts Marae and Film
+Studio through their declared `replaces` metadata when reporting Theater
+building milestones.
+
 A second matched screen used seed **606060**, the same four-civ roster, and
 turn 120. Culture planning produced **8 tourism/turn and 2 Great Works** for
 Brazil, while the control produced none; the other three civs produced no

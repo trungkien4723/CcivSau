@@ -9,6 +9,7 @@ import { canEnterTile, findPath, findPathToAdjacent, getTile, reachableTiles, ti
 import { tileKey, type SelectableVictoryType } from '../src/game/types';
 import { declareWar, ensureDiplomacy } from '../src/game/diplomacy';
 import { UNIT_BY_ID } from '../src/game/data/units';
+import { BUILDING_BY_ID } from '../src/game/data/buildings';
 import { CIV_BY_ID } from '../src/game/data/civs';
 import { bestAttackOption, civFieldStrengthEstimate } from '../src/game/combat';
 import { canHarvestFeature, validImprovementsForTile } from '../src/game/units';
@@ -1315,10 +1316,12 @@ for (const seed of seeds) {
         visitingTourists: visitingTourists(state, civ),
         theaterSquares: state.tiles.filter((tile) => tile.owner === civ.id && tile.district?.complete &&
           (DISTRICT_BY_ID[tile.district.type]?.replaces ?? tile.district.type) === 'theaterSquare').length,
-        amphitheaters: cities.filter((city) => cityBuildings(state, city).includes('amphitheater')).length,
+        amphitheaters: cities.filter((city) => cityBuildings(state, city).some((id) =>
+          id === 'amphitheater' || BUILDING_BY_ID[id]?.replaces === 'amphitheater')).length,
         museums: cities.reduce((count, city) => count + Number(cityBuildings(state, city).some((id) =>
           ['artMuseum', 'archaeologicalMuseum'].includes(id))), 0),
-        broadcastCenters: cities.filter((city) => cityBuildings(state, city).includes('broadcastCenter')).length,
+        broadcastCenters: cities.filter((city) => cityBuildings(state, city).some((id) =>
+          id === 'broadcastCenter' || BUILDING_BY_ID[id]?.replaces === 'broadcastCenter')).length,
         naturalists: state.units.filter((unit) => unit.owner === civ.id && unit.type === 'naturalist').length,
         rockBands: state.units.filter((unit) => unit.owner === civ.id && unit.type === 'rockBand').length,
         rivalTourism: state.civs.filter((other) => other.alive && !other.isCityState && other.id !== civ.id)
