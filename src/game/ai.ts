@@ -1292,7 +1292,24 @@ function prioritizeScienceProject(state: GameState, civ: Civ, city: City,
 }
 
 type AICultureTheaterPlan = { cityId: number; buildingId: string };
-const AI_CULTURE_THEATER_BUILDINGS = ['amphitheater', 'artMuseum', 'archaeologicalMuseum', 'broadcastCenter'] as const;
+const AI_CULTURE_THEATER_BUILDINGS = ['amphitheater', 'marae', 'artMuseum', 'archaeologicalMuseum',
+  'broadcastCenter', 'filmStudio'] as const;
+
+function cultureBuildingBaseId(buildingId: string): string {
+  const replacement = BUILDING_BY_ID[buildingId]?.replaces;
+  return replacement === 'amphitheater' || replacement === 'broadcastCenter' ? replacement : buildingId;
+}
+
+function hasCultureBuilding(civ: Civ, buildings: Set<string>, baseId: string): boolean {
+  return buildings.has(baseId) || uniqueBuildingIds(civ).some((id) =>
+    BUILDING_BY_ID[id]?.replaces === baseId && buildings.has(id));
+}
+
+function cultureBuildingForCity(state: GameState, civ: Civ, city: City, baseId: string): string {
+  const replacement = uniqueBuildingIds(civ).find((id) => BUILDING_BY_ID[id]?.replaces === baseId &&
+    productionQueueBlockerReason(state, city, { kind: 'building', id, progress: 0 }) === null);
+  return replacement ?? baseId;
+}
 
 function bestCultureTheaterBuildingPlan(state: GameState, civ: Civ): AICultureTheaterPlan | undefined {
   if (civ.aiVictoryGoal !== 'culture' || civ.flags.disableCultureTheaterPlan) {
@@ -1304,14 +1321,16 @@ function bestCultureTheaterBuildingPlan(state: GameState, civ: Civ): AICultureTh
   const cachedBuilding = AI_CULTURE_THEATER_BUILDINGS[(civ.flags.aiCultureTheaterBuilding ?? 0) - 1];
   if (cachedCityId >= 0 && cachedBuilding) {
     const cachedCity = state.cities.find((candidate) => candidate.id === cachedCityId && candidate.owner === civ.id);
-    if (cachedCity && hasDistrict(state, cachedCity, 'theaterSquare') &&
-        !cityBuildings(state, cachedCity).includes(cachedBuilding)) {
+    const cachedBuildings = cachedCity && new Set(cityBuildings(state, cachedCity));
+    if (cachedCity && cachedBuildings && hasDistrict(state, cachedCity, 'theaterSquare') &&
+        !hasCultureBuilding(civ, cachedBuildings, cultureBuildingBaseId(cachedBuilding))) {
       return { cityId: cachedCity.id, buildingId: cachedBuilding };
     }
   }
   delete civ.flags.aiCultureTheaterCity;
   delete civ.flags.aiCultureTheaterBuilding;
   const cities = state.cities.filter((candidate) => candidate.owner === civ.id);
+  const expansionStillNeeded = cities.length < desiredAICityCount(civ);
   const cityBuildingsById = new Map(cities.map((city) => [city.id, new Set(city.buildings)]));
   const theaterCities = new Set<number>();
   for (const tile of state.tiles) {
@@ -1324,28 +1343,53 @@ function bestCultureTheaterBuildingPlan(state: GameState, civ: Civ): AICultureTh
   }
   const candidates = cities.flatMap((candidate) => {
     if (!theaterCities.has(candidate.id)) return [];
+    const currentOrder = candidate.production[0];
+    if (currentOrder?.kind === 'unit' && (currentOrder.id === 'builder' ||
+        currentOrder.id === 'settler' && expansionStillNeeded)) return [];
     const built = cityBuildingsById.get(candidate.id)!;
     const queue = candidate.production;
     const queuedBuilding = queue.find((item) => item.kind === 'building' &&
-      ['amphitheater', 'artMuseum', 'archaeologicalMuseum', 'broadcastCenter'].includes(item.id));
+      AI_CULTURE_THEATER_BUILDINGS.includes(item.id as typeof AI_CULTURE_THEATER_BUILDINGS[number]));
     let next: string | undefined;
     if (queuedBuilding) next = queuedBuilding.id;
-    else if (!built.has('amphitheater')) next = 'amphitheater';
+    else if (!hasCultureBuilding(civ, built, 'amphitheater')) {
+      next = cultureBuildingForCity(state, civ, candidate, 'amphitheater');
+    }
     else if (!built.has('artMuseum') && !built.has('archaeologicalMuseum')) {
       const artMuseum: import('./types').ProductionItem = { kind: 'building', id: 'artMuseum', progress: 0 };
       next = productionQueueBlockerReason(state, candidate, artMuseum) === null ? 'artMuseum' : 'archaeologicalMuseum';
       if (next === 'archaeologicalMuseum' && productionQueueBlockerReason(state, candidate,
           { kind: 'building', id: next, progress: 0 }) !== null) return [];
-    } else if (!built.has('broadcastCenter')) next = 'broadcastCenter';
+    } else if (!hasCultureBuilding(civ, built, 'broadcastCenter')) {
+      next = cultureBuildingForCity(state, civ, candidate, 'broadcastCenter');
+    }
     if (!next) return [];
     const queuedIndex = queue.findIndex((item) => item.kind === 'building' && item.id === next);
     if (queuedIndex < 0 && productionQueueBlockerReason(state, candidate,
         { kind: 'building', id: next, progress: 0 }) !== null) return [];
-    const stage = next === 'amphitheater' ? 0 : next === 'artMuseum' || next === 'archaeologicalMuseum' ? 1 : 2;
+    const baseId = cultureBuildingBaseId(next);
+    const stage = baseId === 'amphitheater' ? 0 : baseId === 'artMuseum' || baseId === 'archaeologicalMuseum' ? 1 : 2;
     return [{ city: candidate, buildingId: next, stage, queuedIndex }];
-  }).sort((a, b) => a.stage - b.stage || Number(b.queuedIndex >= 0) - Number(a.queuedIndex >= 0) ||
+  }).sort((a, b) => Number(b.queuedIndex >= 0) - Number(a.queuedIndex >= 0) ||
     cityStats(state, b.city).yields.production - cityStats(state, a.city).yields.production || a.city.id - b.city.id);
-  const target = candidates[0];
+  const completedAmphitheaters = [...cityBuildingsById.values()].filter((buildings) =>
+    hasCultureBuilding(civ, buildings, 'amphitheater')).length;
+  const completedMuseums = [...cityBuildingsById.values()].filter((buildings) =>
+    buildings.has('artMuseum') || buildings.has('archaeologicalMuseum')).length;
+  const completedBroadcastCenters = [...cityBuildingsById.values()].filter((buildings) =>
+    hasCultureBuilding(civ, buildings, 'broadcastCenter')).length;
+  // Secure one of each major tourism milestone before spending production on
+  // every Theater Square's Amphitheater. Otherwise the planner can keep adding
+  // early Great Work slots and never finish the first Museum or Broadcast
+  // Center, even after their unlocks are available.
+  const firstMilestone = completedAmphitheaters === 0
+    ? candidates.filter((candidate) => cultureBuildingBaseId(candidate.buildingId) === 'amphitheater')
+    : completedMuseums === 0
+      ? candidates.filter((candidate) => ['artMuseum', 'archaeologicalMuseum'].includes(cultureBuildingBaseId(candidate.buildingId)))
+      : completedBroadcastCenters === 0
+        ? candidates.filter((candidate) => cultureBuildingBaseId(candidate.buildingId) === 'broadcastCenter')
+        : [];
+  const target = (firstMilestone.length > 0 ? firstMilestone : candidates)[0];
   if (!target) return undefined;
   const buildingCode = AI_CULTURE_THEATER_BUILDINGS.indexOf(target.buildingId as typeof AI_CULTURE_THEATER_BUILDINGS[number]) + 1;
   civ.flags.aiCultureTheaterCity = target.city.id + 1;

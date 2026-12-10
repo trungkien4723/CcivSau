@@ -41,6 +41,26 @@ major. This is one paired seed, changed some downstream AI choices, and
 produced no Museums or victory. Keep the commitment provisional and expand the
 paired sample before accepting it as a net AI improvement.
 
+### Culture milestone follow-up: turn 210 (2026-12-11)
+
+Continued the same Culture-only seed **987654** and fixed Brazil/France/Greece/
+Kongo roster with the first-Museum milestone, protected-queue filtering, and
+benchmark target telemetry enabled. At turn **210**, France and Greece each had
+**2 completed Museums**; Brazil and Kongo had none. They had respectively
+**36** and **25 Tourism/turn**, with **6** and **7 Great Works**. Brazil and
+Kongo had not yet completed Humanism; their active Civic was still on that
+unlock. Culture progress was **8%** for Brazil, **5%** France, and **3%** each
+for Greece and Kongo. No one won. The empire reached **34 cities** (8.5 mean),
+20.25 mean Technologies and 22.25 mean Civics; unit control remained
+**3,082/3,109** useful actions with no repeated no-op orders.
+
+This extended match shows Museum completion after the delayed Humanism unlock,
+and some tourism pressure turning into foreign tourists; it is not a controlled
+comparison of the new milestone ordering, and it does not show a Culture win.
+The recorded targets now include city and building IDs, so the next paired
+replays can check whether unique replacement buildings and blocked queue states
+are handled as intended. The Culture victory gate remains open.
+
 A second matched screen used seed **606060**, the same four-civ roster, and
 turn 120. Culture planning produced **8 tourism/turn and 2 Great Works** for
 Brazil, while the control produced none; the other three civs produced no

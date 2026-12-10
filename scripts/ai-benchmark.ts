@@ -1302,6 +1302,9 @@ for (const seed of seeds) {
       plan: civ.aiVictoryGoal,
       victoryProgress: progress,
       ...(civ.aiVictoryGoal === 'culture' ? { culturePlan: {
+        plannedBuilding: ['amphitheater', 'marae', 'artMuseum', 'archaeologicalMuseum', 'broadcastCenter', 'filmStudio']
+          [(civ.flags.aiCultureTheaterBuilding ?? 0) - 1] ?? null,
+        plannedCity: state.cities.find((city) => city.id === (civ.flags.aiCultureTheaterCity ?? 0) - 1)?.name ?? null,
         tourismPerTurn: Number(yields.tourism.toFixed(1)),
         accumulatedTourism: Number(civ.tourism.toFixed(1)),
         greatWorks: civ.greatWorks,
