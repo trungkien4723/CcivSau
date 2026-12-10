@@ -1,5 +1,24 @@
 # AI benchmark and completion gates
 
+## Victory-goal Great Person affinity trial (2026-12-10)
+
+The goal scorer now includes Great Person point types from a civilization's
+unique Districts and Buildings as an early signal: Scientist points favor
+Science, Writer/Artist/Musician points favor Culture, Prophet points favor
+Religion, General points favor Domination, and Merchant points favor
+Diplomatic Victory. This uses declared unique infrastructure data, not
+civilization-name checks. It does not yet model leader-specific victory
+profiles, and these preferences are only a bias; live yields, military state,
+and victory progress still affect the goal scores.
+
+Paired 10-seed, 6-major + 6-city-state, Prince, turn-1/turn-30 snapshots
+changed the selected goals from 53 Science / 6 Domination / 1 Culture to
+50 Science / 7 Domination / 2 Culture / 1 Religion. The three goal changes
+were Sweden to Culture, Khmer to Religion, and Mongolia to Domination. None of
+the AIs changed goals between turn 1 and turn 30. This is a small improvement
+in recognizing unique infrastructure, not evidence of victory competence;
+actual victory outcomes and leader-specific profiles remain open.
+
 ## Scope
 
 “Comparable to Civ VI” means reliable, purposeful play across economic, research, unit, combat, and diplomacy systems. It does not mean reproducing Firaxis's private implementation. Difficulty bonuses are not counted as strategic skill.

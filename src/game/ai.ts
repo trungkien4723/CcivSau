@@ -161,19 +161,37 @@ function uniqueVictoryBias(state: GameState, civ: Civ): Record<'science' | 'cult
     bias.religion += (values.faith ?? 0) * 0.4;
     bias.diplomatic += (values.gold ?? 0) * 0.2;
   };
+  // Unique infrastructure can specialize a civilization through Great Person
+  // generation even when its tile yields are neutral. Treat those points as
+  // an early capability signal so the victory planner sees, for example,
+  // a Prophet-focused Holy Site or a culture-focused Theater Square before
+  // the empire has accumulated enough output for the yield scorer to notice.
+  const greatPersonBias = (points?: Partial<Record<string, number>>) => {
+    if (!points) return;
+    bias.science += (points.scientist ?? 0) * 0.45;
+    bias.culture += ((points.writer ?? 0) + (points.artist ?? 0) + (points.musician ?? 0)) * 0.45;
+    bias.religion += (points.prophet ?? 0) * 0.65;
+    bias.domination += (points.general ?? 0) * 0.2;
+    bias.diplomatic += (points.merchant ?? 0) * 0.15;
+  };
   const districtIds = [civDef.uniqueDistrict, ...(civDef.additionalUniqueDistricts ?? [])]
     .filter((id): id is DistrictType => !!id);
   for (const id of districtIds) {
     const unique = DISTRICT_BY_ID[id];
     if (!unique) continue;
     yieldBias(unique.yields);
+    greatPersonBias(unique.greatPeople);
   }
   const improvementIds = [civDef.uniqueImprovement, ...(civDef.additionalUniqueImprovements ?? [])]
     .filter((id): id is string => !!id);
   for (const id of improvementIds) yieldBias(IMPROVEMENT_BY_ID[id]?.yields);
   const buildingIds = [civDef.uniqueBuilding, civDef.leaderUniqueBuilding, ...(civDef.additionalUniqueBuildings ?? [])]
     .filter((id): id is string => !!id);
-  for (const id of buildingIds) yieldBias(BUILDING_BY_ID[id]?.yields);
+  for (const id of buildingIds) {
+    const unique = BUILDING_BY_ID[id];
+    yieldBias(unique?.yields);
+    greatPersonBias(unique?.greatPeople);
+  }
 
   // Many implemented civilization abilities are represented as structured
   // Mods. Fold those declared effects into the same goal dimensions so an
