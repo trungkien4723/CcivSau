@@ -33,6 +33,7 @@ export interface RenderSelection {
   attackDistricts: Set<string>;
   airPillageTiles: Set<string>;
   placementTiles: Set<string>;
+  placementInvalidTiles: Set<string>;
   placementYields: Map<string, Yields>;
   buyingTiles: boolean;
   showGrid: boolean;
@@ -80,7 +81,7 @@ export class MapRenderer {
   camera: Camera = { x: 0, y: 0, zoom: 1 };
   selection: RenderSelection = {
     unitId: null, cityId: null, tileKey: null, hoverKey: null,
-    moveTiles: new Set(), paradropTiles: new Set(), rebaseTiles: new Set(), patrolTiles: new Set(), rangeTiles: new Set(), attackUnits: new Set(), attackCities: new Set(), attackDistricts: new Set(), airPillageTiles: new Set(), placementTiles: new Set(), placementYields: new Map(),
+    moveTiles: new Set(), paradropTiles: new Set(), rebaseTiles: new Set(), patrolTiles: new Set(), rangeTiles: new Set(), attackUnits: new Set(), attackCities: new Set(), attackDistricts: new Set(), airPillageTiles: new Set(), placementTiles: new Set(), placementInvalidTiles: new Set(), placementYields: new Map(),
     buyingTiles: false, showGrid: true, showYields: false, showBorders: true,
   };
   width = 1;
@@ -487,6 +488,18 @@ export class MapRenderer {
         ctx.fill();
         ctx.strokeStyle = this.selection.buyingTiles ? '#f4cd72' : 'rgba(150,255,170,0.9)';
         ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    }
+    if (this.selection.placementInvalidTiles.size > 0) {
+      for (const v of visible) {
+        const key = tileKey(v.tile.q, v.tile.r);
+        if (!v.explored || !this.selection.placementInvalidTiles.has(key)) continue;
+        this.hexPath(ctx, v.cx, v.cy, hexSize * 0.9);
+        ctx.fillStyle = 'rgba(226, 67, 67, 0.28)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 105, 105, 0.96)';
+        ctx.lineWidth = 2.5;
         ctx.stroke();
       }
     }

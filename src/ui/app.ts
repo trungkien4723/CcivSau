@@ -580,6 +580,7 @@ export class GameApp {
     sel.attackDistricts = new Set();
     sel.airPillageTiles = new Set();
     sel.placementTiles = new Set();
+    sel.placementInvalidTiles = new Set();
     sel.placementYields = new Map();
     sel.buyingTiles = !!this.tilePurchase;
     if (this.state.spectator) {
@@ -647,12 +648,15 @@ export class GameApp {
           const ok = this.placement.kind === 'district'
             ? districtPlacementValid(this.state, city, t, this.placement.id as never)
             : wonderPlacementValid(this.state, city, t, WONDER_BY_ID[this.placement.id]);
+          const key = tileKey(t.q, t.r);
           if (ok) {
-            const key = tileKey(t.q, t.r);
             sel.placementTiles.add(key);
             if (this.placement.kind === 'district') {
               sel.placementYields.set(key, previewDistrictAdjacencyYields(this.state, city, t, this.placement.id as DistrictType));
             }
+          } else if (this.placement.kind === 'district' && t.cityId === city.id &&
+              tileKey(t.q, t.r) !== tileKey(city.q, city.r)) {
+            sel.placementInvalidTiles.add(key);
           }
         }
       }
@@ -3154,8 +3158,10 @@ export class GameApp {
     const legalTileCount = this.renderer.selection.placementTiles.size;
     this.placementBanner.append(
       el('span', { className: 'placement-text', text: legalTileCount
-        ? `Place ${name} for ${city?.name ?? 'city'} · ${legalTileCount} legal tiles highlighted. District badges show adjacency yields.`
-        : `No legal tiles for ${name} in ${city?.name ?? 'city'} yet. It must fit this city's owned territory and terrain rules.` }),
+        ? this.placement.kind === 'district'
+          ? `Place ${name} for ${city?.name ?? 'city'} · Green: valid · Red: blocked · ${legalTileCount} valid tiles. Badges show adjacency yields.`
+          : `Place ${name} for ${city?.name ?? 'city'} · ${legalTileCount} legal tiles highlighted.`
+        : `No legal tiles for ${name} in ${city?.name ?? 'city'} yet. Red tiles are blocked by ownership, terrain, or district rules.` }),
       button('Cancel', 'btn btn-sm btn-ghost', () => this.cancelPlacement()),
     );
   }

@@ -124,15 +124,23 @@ export function claimInitialCityTiles(state: GameState, city: City): void {
   center.owner = city.owner;
   updateRoadTerritoryTier(center, getCiv(state, city.owner)?.civ === 'persia');
   center.cityId = city.id;
-  let claimed = state.tiles.filter((tile) =>
+  const alreadyClaimed = state.tiles.filter((tile) =>
     tile.cityId === city.id && (tile.q !== city.q || tile.r !== city.r) &&
     tileDistance(tile, center) <= 3,
   ).length;
-  const extraRussiaTiles = getCiv(state, city.owner)?.civ === 'russia' ? 5 : 0;
+  let claimed = alreadyClaimed;
+  const isRussia = getCiv(state, city.owner)?.civ === 'russia';
+  const targetClaims = 6 + (isRussia ? 5 : 0);
   for (const pos of hexSpiral(city.q, city.r, 3).slice(1)) {
-    if (claimed >= 6 + extraRussiaTiles) break;
+    if (claimed >= targetClaims) break;
     const tile = getTile(state, pos.q, pos.r);
     if (!tile || tile.owner !== undefined || tile.cityId !== undefined || cityAt(state, tile.q, tile.r)) continue;
+    // In the base game a new city starts by claiming the six adjacent plots.
+    // The old radius-three loop spilled into distant land whenever an adjacent
+    // plot was already owned, making a fresh settlement look much larger than
+    // it should. Russia's five Mother Russia bonus plots may extend beyond
+    // that first ring.
+    if (!isRussia && tileDistance(tile, center) !== 1) continue;
     tile.owner = city.owner;
     updateRoadTerritoryTier(tile, getCiv(state, city.owner)?.civ === 'persia');
     tile.cityId = city.id;
