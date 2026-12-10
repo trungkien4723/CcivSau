@@ -697,6 +697,11 @@ function nearestEnemyCity(state: GameState, civ: Civ, from: Tile): City | undefi
   return best;
 }
 
+function cityHasNavalAccess(state: GameState, city: City): boolean {
+  const center = getTile(state, city.q, city.r);
+  return !!center && tileNeighbors(state, center).some(isWater);
+}
+
 const AI_WAR_RALLY_TARGET_FLAG = 'aiWarRallyTargetCiv';
 const AI_WAR_RALLY_STARTED_FLAG = 'aiWarRallyStartedTurn';
 // Closed borders can make the 8-hex staging ring unreachable before war.
@@ -902,13 +907,15 @@ function attackWhileAble(state: GameState, unit: Unit): boolean {
 /** Ranged attackers must path to an open firing hex, since enemy cities and units block their center tile. */
 function moveRangedToAttackRange(state: GameState, unit: Unit, targetQ: number, targetR: number, range: number,
   traceDecision?: AIUnitDecisionTrace): boolean {
+  const def = UNIT_BY_ID[unit.type];
   const here = getTile(state, unit.q, unit.r);
   const target = getTile(state, targetQ, targetR);
-  if (!here || !target || unit.moves <= 0) return false;
+  if (!def || !here || !target || unit.moves <= 0) return false;
   const startQ = unit.q;
   const startR = unit.r;
   const targetCity = state.cities.find((city) => city.q === targetQ && city.r === targetR);
   const firingHexes = state.tiles.filter((tile) => tileDistance(tile, target) > 0 &&
+    (def.domain === 'sea') === isWater(tile) &&
     tileDistance(tile, target) <= range)
     .sort((a, b) => tileDistance(here, a) - tileDistance(here, b) || a.q - b.q || a.r - b.r);
   // Prefer a reachable hex with legal line of fire. Merely being in range is
@@ -2603,9 +2610,18 @@ function aiMilitary(state: GameState, civ: Civ, unit: Unit, traceDecision?: AIUn
       }
     }
   }
-  const conquestCapital = civ.aiVictoryGoal === 'domination' ? aiDominationCapitalTarget(state, civ, unit) : undefined;
+  const selectedCapital = civ.aiVictoryGoal === 'domination' ? aiDominationCapitalTarget(state, civ, unit) : undefined;
+  // Naval forces can bombard a coastal capital but cannot reach or capture an
+  // inland one. Sending ships toward an inland City Center repeatedly creates
+  // unavailable attack orders and consumes the fleet's turns.
+  const conquestCapital = currentDef?.domain === 'sea' && selectedCapital && !cityHasNavalAccess(state, selectedCapital)
+    ? undefined : selectedCapital;
   const atConquestFront = !!conquestCapital && hexDistance(unit.q, unit.r, conquestCapital.q, conquestCapital.r) <= 4;
-  if (conquestCapital && attackAICityIfSafe(state, unit, conquestCapital, undefined, traceDecision)) {
+  // Keep out-of-range attack attempts out of the city-assault loop. Besides
+  // avoiding a no-op strike for every unit every turn, this leaves the unit's
+  // movement budget available for the later path-to-siege-position decision.
+  if (conquestCapital && canAttackCity(state, unit, conquestCapital) &&
+      attackAICityIfSafe(state, unit, conquestCapital, undefined, traceDecision)) {
     traceDecision?.(conquestCapital.originalOwner === civ.id ? 'domination-recapture-capital-strike' : 'domination-capital-strike',
       { q: conquestCapital.q, r: conquestCapital.r });
     return;
@@ -2771,7 +2787,9 @@ function aiMilitary(state: GameState, civ: Civ, unit: Unit, traceDecision?: AIUn
             city.id !== capitalTarget.id && civ.explored[tileKey(city.q, city.r)])
             .map((city) => ({ city, distance: hexDistance(unit.q, unit.r, city.q, city.r) }))
             .sort((a, b) => a.distance - b.distance || a.city.id - b.city.id)
-            .find(({ distance }) => distance <= capitalDistance - 3)?.city;
+            .find(({ city, distance }) => distance <= capitalDistance - 3 &&
+              (currentDef?.domain !== 'sea' || cityHasNavalAccess(state, city)) &&
+              !!findPathToAdjacent(state, unit, city.q, city.r))?.city;
           if (closerCity) targetCity = closerCity;
         }
       }
@@ -2797,6 +2815,7 @@ function aiMilitary(state: GameState, civ: Civ, unit: Unit, traceDecision?: AIUn
     const objectives: Array<{ tile: Tile; value: number; reason?: string }> = [];
     for (const city of state.cities) {
       if (city.owner === civ.id || !civ.diplomacy[city.owner]?.war) continue;
+      if (currentDef?.domain === 'sea' && !cityHasNavalAccess(state, city)) continue;
       const tile = getTile(state, city.q, city.r);
       if (tile) objectives.push({ tile, value: 34 + Math.min(10, city.pop) });
     }
