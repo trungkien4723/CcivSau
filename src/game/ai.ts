@@ -709,6 +709,10 @@ const AI_WAR_RALLY_STARTED_FLAG = 'aiWarRallyStartedTurn';
 // through the newly opened border after declaring.
 const AI_DOMINATION_STAGING_RANGE = 12;
 
+const aiWarRallyCityCache = new WeakMap<GameState, Map<string, {
+  turn: number; owners: string; cityId: number;
+}>>();
+
 function canAIUnitCaptureCity(unit: Unit): boolean {
   const def = UNIT_BY_ID[unit.type];
   return !!def && (def.class === 'melee' || def.class === 'antiCavalry' ||
@@ -723,9 +727,30 @@ function clearAIWarRally(civ: Civ): void {
 function aiWarRallyCity(state: GameState, civ: Civ, targetCivId: number): City | undefined {
   const home = state.cities.find((city) => city.owner === civ.id && city.isCapital) ??
     state.cities.find((city) => city.owner === civ.id);
-  return state.cities.filter((city) => city.owner === targetCivId)
+  const cities = state.cities.filter((city) => city.owner === targetCivId)
     .sort((a, b) => Number(b.isCapital) - Number(a.isCapital) ||
-      (home ? hexDistance(home.q, home.r, a.q, a.r) - hexDistance(home.q, home.r, b.q, b.r) : 0) || a.id - b.id)[0];
+      (home ? hexDistance(home.q, home.r, a.q, a.r) - hexDistance(home.q, home.r, b.q, b.r) : 0) || a.id - b.id);
+  const owners = cities.map((city) => city.id).sort((a, b) => a - b).join(',');
+  const cache = aiWarRallyCityCache.get(state) ?? new Map<string, { turn: number; owners: string; cityId: number }>();
+  aiWarRallyCityCache.set(state, cache);
+  const cacheKey = `${civ.id}:${targetCivId}`;
+  const cached = cache.get(cacheKey);
+  if (cached?.turn === state.turn && cached.owners === owners) {
+    return cities.find((city) => city.id === cached.cityId) ?? cities[0];
+  }
+
+  // Prefer the required Capital when a land force can actually reach its
+  // staging ring. On separated landmasses or behind an impassable corridor,
+  // rally at the nearest enemy city that can be reached; after war begins the
+  // campaign will take that foothold and continue toward the Capital.
+  const army = militaryUnits(state, civ).filter((unit) => UNIT_BY_ID[unit.type]?.domain === 'land');
+  const target = cities.find((city) => army.some((unit) => {
+    const tile = getTile(state, unit.q, unit.r);
+    return (hexDistance(unit.q, unit.r, city.q, city.r) <= AI_DOMINATION_STAGING_RANGE &&
+      tile?.owner !== targetCivId) || !!aiWarStagingPath(state, unit, targetCivId, city);
+  })) ?? cities[0];
+  cache.set(cacheKey, { turn: state.turn, owners, cityId: target.id });
+  return target;
 }
 
 /** A Domination army must reclaim its own original Capital before opening another capital front. */
