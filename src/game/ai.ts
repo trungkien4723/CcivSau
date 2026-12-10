@@ -2529,7 +2529,7 @@ function aiMilitary(state: GameState, civ: Civ, unit: Unit, traceDecision?: AIUn
         const homeGuardIds = new Set(home ? army.slice().sort((a, b) =>
           hexDistance(a.q, a.r, home.q, home.r) - hexDistance(b.q, b.r, home.q, home.r) || a.id - b.id)
           .slice(0, reserveCount).map((candidate) => candidate.id) : []);
-        const rallyCandidates = army.filter((candidate) => (!homeGuardIds.has(candidate.id) ||
+        const rallyCandidatePool = army.filter((candidate) => (!homeGuardIds.has(candidate.id) ||
             stagedCapturers + travellingCapturers < 2 && canAIUnitCaptureCity(candidate)) &&
           UNIT_BY_ID[candidate.type]?.domain === 'land' && candidate.escortedBy === undefined &&
           !candidate.movedThisTurn &&
@@ -2538,22 +2538,32 @@ function aiMilitary(state: GameState, civ: Civ, unit: Unit, traceDecision?: AIUn
             Number(stagedCapturers + travellingCapturers < 2 && canAIUnitCaptureCity(a)) ||
             hexDistance(a.q, a.r, targetCity.q, targetCity.r) -
             hexDistance(b.q, b.r, targetCity.q, targetCity.r) || a.id - b.id)
-          .filter((candidate) => !isStaged(candidate))
-          .slice(0, remainingRalliers);
-        if (rallyCandidates.some((candidate) => candidate.id === unit.id)) {
-          const path = aiWarStagingPath(state, unit, rallyTargetId, targetCity);
-          if (path?.tiles.length && moveAlongPath(state, unit, path.tiles)) {
+          .filter((candidate) => !isStaged(candidate));
+        // Select only units with a real route to an accessible staging tile.
+        // Otherwise the closest unit can repeatedly consume its turn failing
+        // the same path request while another army unit could make progress.
+        const rallyPaths: Array<{ unit: Unit; path: PathResult }> = [];
+        if (remainingRalliers > 0) {
+          for (const candidate of rallyCandidatePool) {
+            const path = aiWarStagingPath(state, candidate, rallyTargetId, targetCity);
+            if (path?.tiles.length) rallyPaths.push({ unit: candidate, path });
+            if (rallyPaths.length >= remainingRalliers) break;
+          }
+        }
+        const rallyPath = rallyPaths.find((entry) => entry.unit.id === unit.id)?.path;
+        if (rallyPath) {
+          if (moveAlongPath(state, unit, rallyPath.tiles)) {
             traceDecision?.('gather-for-domination', { q: targetCity.q, r: targetCity.r });
           } else {
             unit.moves = 0;
             unit.movedThisTurn = true;
-            traceDecision?.(path ? 'gather-for-domination-stalled' : 'gather-for-domination-no-path',
-              { q: targetCity.q, r: targetCity.r });
+            traceDecision?.('gather-for-domination-stalled', { q: targetCity.q, r: targetCity.r });
           }
           return;
         }
-        if (army.some((candidate) => candidate.id === unit.id) && remainingRalliers > 0 && rallyCandidates.length === 0) {
-          traceDecision?.('gather-for-domination-no-eligible-units', { q: targetCity.q, r: targetCity.r });
+        if (army.some((candidate) => candidate.id === unit.id) && remainingRalliers > 0 && rallyPaths.length === 0) {
+          traceDecision?.(rallyCandidatePool.length > 0 ? 'gather-for-domination-no-reachable-path' :
+            'gather-for-domination-no-eligible-units', { q: targetCity.q, r: targetCity.r });
         }
       }
     }
