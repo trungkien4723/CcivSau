@@ -29,6 +29,7 @@ import { createSpy, spyCapacity } from './espionage';
 import { civMods, cityStateProductionBonus, hasSuzerainBonus } from './mods';
 import { netLuxuryCopies } from './luxuryDeals';
 import { cityBuildingIsPillaged, cityBuildings, cityStats, districtAdjacencyYields, tileYields, tileYieldScore } from './yields';
+import type { CityStats } from './yields';
 import { spreadReligion } from './religion';
 import { addEraScore, combinedTreeProgress, completeTech, processResearch, techTreeProgress } from './research';
 import { checkFullyDevelopedEncampmentMoment, checkLargestCivilizationMoment } from './moments';
@@ -531,15 +532,17 @@ function nextCultureBorderCost(state: GameState, city: City): number {
   return Math.max(1, standardCost * gameSpeedCostMultiplier(state.gameSpeed));
 }
 
-export function expandBorders(state: GameState, city: City): void {
+export function expandBorders(state: GameState, city: City): boolean {
   const civ = getCiv(state, city.owner);
-  if (!civ) return;
+  if (!civ) return false;
   const mods = civMods(state, civ);
   let guard = 0;
+  let expanded = false;
   city.cultureThreshold = nextCultureBorderCost(state, city);
   while (city.cultureStored >= city.cultureThreshold && guard++ < 20) {
     const chosen = claimNextBorderTile(state, city);
     if (!chosen) break;
+    expanded = true;
     city.cultureStored -= city.cultureThreshold;
     city.culturePlotsAcquired = (city.culturePlotsAcquired ?? 0) + 1;
     city.cultureThreshold = nextCultureBorderCost(state, city);
@@ -552,6 +555,7 @@ export function expandBorders(state: GameState, city: City): void {
   }
   // culture growth modifier is applied when adding culture in processCity.
   void mods;
+  return expanded;
 }
 
 function districtTreeProgress(state: GameState, civ: Civ): number {
@@ -3094,8 +3098,12 @@ export function processPendingScythianUnitCopies(state: GameState): void {
   }
 }
 
-export function processCityProduction(state: GameState, city: City): void {
+export function processCityProduction(state: GameState, city: City): CityStats | undefined {
   const stats = cityStats(state, city);
+  // These values stay valid until growth, border expansion, or completed
+  // construction changes the city's worked tiles or yield sources. The turn
+  // processor can reuse them for Great Person points when nothing changed.
+  let statsReusable = true;
   city.lastYields = stats.yields;
   city.foodSurplus = stats.foodSurplus;
   city.turnsToGrow = stats.turnsToGrow;
@@ -3108,6 +3116,7 @@ export function processCityProduction(state: GameState, city: City): void {
     // The Civ VI growth bucket is emptied when the city gains a Citizen.
     city.food = 0;
     city.pop += 1;
+    statsReusable = false;
     addPopulationReligiousPressure(city);
     const owner = getCiv(state, city.owner);
     if (owner?.isHuman) {
@@ -3121,6 +3130,7 @@ export function processCityProduction(state: GameState, city: City): void {
     city.food = 0;
     if (city.pop > 1) {
       city.pop -= 1;
+      statsReusable = false;
       synchronizeCityReligion(state, city);
       const owner = getCiv(state, city.owner);
       if (owner?.isHuman) {
@@ -3138,7 +3148,7 @@ export function processCityProduction(state: GameState, city: City): void {
     const mods = civMods(state, civ);
     const reynaBorderGrowth = hasGovernorPromotion(state, city.id, 'reyna', 'landAcquisition') ? 20 : 0;
     city.cultureStored += stats.yields.culture * (1 + ((mods.borderGrowthPct ?? 0) + reynaBorderGrowth) / 100);
-    expandBorders(state, city);
+    if (expandBorders(state, city)) statsReusable = false;
   }
 
   // Production.
@@ -3149,7 +3159,8 @@ export function processCityProduction(state: GameState, city: City): void {
     let guard = 0;
     const carriedOverflow = city.productionOverflow ?? 0;
     let completedOrderThisTurn = false;
-    let availableProduction = productionPerTurn(state, city, city.production[0]) + carriedOverflow;
+    let availableProduction = productionPerTurn(state, city, city.production[0],
+      statsReusable ? stats.yields.production : undefined) + carriedOverflow;
     city.productionOverflow = 0;
     while (city.production.length > 0 && guard++ < 10) {
       const item = city.production[0];
@@ -3195,6 +3206,7 @@ export function processCityProduction(state: GameState, city: City): void {
       availableProduction = item.progress - cost;
       city.production.shift();
       completeProductionItem(state, city, item);
+      statsReusable = false;
       completedOrderThisTurn = true;
       if (availableProduction <= 0) break;
     }
@@ -3220,12 +3232,13 @@ export function processCityProduction(state: GameState, city: City): void {
       district.hp = Math.min(100, district.hp + 20);
     }
   }
+  return statsReusable ? stats : undefined;
 }
 
-export function processCityYieldExtras(state: GameState, city: City): void {
+export function processCityYieldExtras(state: GameState, city: City, reusableStats?: CityStats): void {
   const civ = getCiv(state, city.owner);
   if (!civ) return;
-  const stats = cityStats(state, city);
+  const stats = reusableStats ?? cityStats(state, city);
   for (const cls of Object.keys(stats.greatPeople) as (keyof typeof stats.greatPeople)[]) {
     addGreatPersonPoints(state, civ, cls, stats.greatPeople[cls], true);
   }

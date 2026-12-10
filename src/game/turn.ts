@@ -199,8 +199,8 @@ export function processCivEconomy(state: GameState, civ: Civ): void {
   }
   for (const city of state.cities) {
     if (city.owner !== civ.id) continue;
-    processCityProduction(state, city);
-    processCityYieldExtras(state, city);
+    const reusableStats = processCityProduction(state, city);
+    processCityYieldExtras(state, city, reusableStats);
   }
   civ.score = scoreCiv(state, civ);
   scanBoosts(state, civ.id);
