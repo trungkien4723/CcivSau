@@ -1,5 +1,41 @@
 # AI benchmark and completion gates
 
+### Provisional: honor each civilization's strongest preferred victory (2026-12-11)
+
+The goal scorer previously added small, independent civilization and leader
+biases to its live yield scores. A ten-seed Prince/Standard paired run compared
+that control with a **+3 score prior** for the strongest declared combined
+civilization/leader preference. The prior affects goal selection but does not
+lock it: the AI may change goals when live conditions create a meaningful
+score lead.
+
+Across 60 majors, goal distribution changed from **33 Science / 18 Culture /
+9 Domination** to **15 Science / 15 Culture / 25 Domination / 5 Religion**.
+No victory occurred by turn 100 in either setup. Candidate means versus control
+were **4.05 vs. 4.08 cities**, **10.10 vs. 10.58 Technologies**, **9.07 vs.
+9.48 Civics**, **7.08 vs. 6.36 net Gold**, and **3.20 vs. 3.07 population-2+
+cities**. Majors with positive Gold were **59/60 vs. 58/60**; those with at
+least three population-2+ cities were **42/60 vs. 40/60**. Useful unit actions
+were **11,727/11,799 (99.39%)** versus **11,393/11,472 (99.31%)**. The
+candidate declared **12 wars** and had no city ownership changes by turn 100;
+the control declared one war and had one ownership change. Thus the preference
+prior substantially diversifies plans and improves Gold/population metrics,
+while slightly slowing research and civic progress. The extra early wars had
+not yet converted to captures at this horizon.
+
+A paired follow-up on seed **23456** continued to turn **180**. The control
+made no declarations and captured no cities. The candidate's Rome declared
+five wars, maintained an active campaign, and captured Kongo's original Capital
+Mbanza-Kongo on turn **172**. Rome held **8 cities / 1 foreign Capital** and
+had **33 Domination progress** at turn 180, compared with no foreign cities and
+17 Domination progress in the control. No one won. Candidate/control empire
+means were **6.17/6.50 cities**, **16.33/19.33 Technologies**,
+**14.00/16.17 Civics**, and **7.25/−2.78 net Gold**; all six candidate majors
+had positive net Gold, versus two in control. The capture is promising paired
+evidence that nation preferences can initiate and sustain a campaign, but it
+is one seed, comes with slower research, and does not prove a Domination win.
+Keep the prior provisional and test longer campaigns and additional rosters.
+
 ## Provisional: advance Culture plans beyond the Theater Square (2026-12-10)
 
 Culture goal selection previously placed `Social Media` ahead of `Humanism`.

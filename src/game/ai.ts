@@ -125,8 +125,15 @@ export function aiVictoryGoalScores(state: GameState, civ: Civ): Record<Selectab
   const uniqueBias = uniqueVictoryBias(state, civ);
   const victoryProfile = AI_VICTORY_PROFILES[civ.civ];
   const leaderBias = civ.leaderVariantId ? victoryProfile.leaders?.[civ.leaderVariantId] : undefined;
+  const profileValues = (['science', 'culture', 'religion', 'domination', 'diplomatic'] as const)
+    .map((goal) => ({ goal, value: (victoryProfile.civilization[goal] ?? 0) + (leaderBias?.[goal] ?? 0) }))
+    .sort((a, b) => b.value - a.value || a.goal.localeCompare(b.goal));
+  const preferredGoal = profileValues[0]?.value > 0 ? profileValues[0].goal : undefined;
+  // Use the strongest declared civilization/leader tendency as an actual
+  // strategic prior, like a preferred victory type, while live yields,
+  // military conditions, and victory progress can still change the plan.
   const profileBias = (goal: 'science' | 'culture' | 'religion' | 'domination' | 'diplomatic') =>
-    (victoryProfile.civilization[goal] ?? 0) + (leaderBias?.[goal] ?? 0);
+    (victoryProfile.civilization[goal] ?? 0) + (leaderBias?.[goal] ?? 0) + (goal === preferredGoal ? 3 : 0);
   const scores: Record<SelectableVictoryType, number> = {
     // Science's raw yield is naturally high from the first turn, so comparing
     // its raw output against Culture's underweights cultural specialization.
