@@ -41,6 +41,19 @@ major. This is one paired seed, changed some downstream AI choices, and
 produced no Museums or victory. Keep the commitment provisional and expand the
 paired sample before accepting it as a net AI improvement.
 
+A second matched screen used seed **606060**, the same four-civ roster, and
+turn 120. Culture planning produced **8 tourism/turn and 2 Great Works** for
+Brazil, while the control produced none; the other three civs produced no
+tourism or Great Works in either run. The candidate had **21 vs. 22 cities**,
+mean **13.25 Technologies** in both, **11.00 vs. 10.75 Civics**, **3.22 vs.
+2.97 net Gold**, and **3 vs. 3** positive-Gold majors. Useful unit actions
+were **1,109/1,162 vs. 1,122/1,175**, with no repeated no-ops; neither run
+produced a winner or a Museum. Thus the Culture output gain repeated in a
+second seed, but only Brazil benefited by this horizon and the city/action
+metrics were mixed. The AI still needs a reliable route from Humanism through
+Museum construction and Tourism pressure before the Culture victory gate can
+pass.
+
 ## AI–AI negotiated peace during a Domination campaign (2026-12-10)
 
 Found and removed an unconditional AI `makePeace` path: after 24 war turns an
