@@ -105,6 +105,7 @@ import { civicRoute, techRoute } from './research';
 import { VICTORY_TYPES } from './types';
 import { victoryProgress } from './victory';
 import { tileAppeal } from './appeal';
+import { AI_VICTORY_PROFILES } from './data/aiVictoryProfiles';
 
 export function aiVictoryGoalScores(state: GameState, civ: Civ): Record<SelectableVictoryType, number> {
   const enabled = state.victoryTypes?.length ? state.victoryTypes : VICTORY_TYPES;
@@ -122,14 +123,18 @@ export function aiVictoryGoalScores(state: GameState, civ: Civ): Record<Selectab
     .map((other) => militaryStrength(state, other));
   const relativeForce = militaryStrength(state, civ) / Math.max(1, ...enemyStrengths);
   const uniqueBias = uniqueVictoryBias(state, civ);
+  const victoryProfile = AI_VICTORY_PROFILES[civ.civ];
+  const leaderBias = civ.leaderVariantId ? victoryProfile.leaders?.[civ.leaderVariantId] : undefined;
+  const profileBias = (goal: 'science' | 'culture' | 'religion' | 'domination' | 'diplomatic') =>
+    (victoryProfile.civilization[goal] ?? 0) + (leaderBias?.[goal] ?? 0);
   const scores: Record<SelectableVictoryType, number> = {
     // Science's raw yield is naturally high from the first turn, so comparing
     // its raw output against Culture's underweights cultural specialization.
     // Keep the correction modest: the first goal-balance screen moved 14/18
     // paired civs to Culture, so a large flat Culture bonus is not suitable.
-    science: 4.75 + yields.science / 3 + civ.techs.length * 0.13 + progress.science * 0.35 + uniqueBias.science,
-    culture: 4.25 + yields.culture / 3 + yields.tourism / 2 + civ.greatWorks * 1.2 + progress.culture * 0.4 + uniqueBias.culture,
-    religion: 2.25 + (civ.religion === null ? 0 : 7) + yields.faithIncome / 12 + progress.religion * 0.4 + uniqueBias.religion,
+    science: 4.75 + yields.science / 3 + civ.techs.length * 0.13 + progress.science * 0.35 + uniqueBias.science + profileBias('science'),
+    culture: 4.25 + yields.culture / 3 + yields.tourism / 2 + civ.greatWorks * 1.2 + progress.culture * 0.4 + uniqueBias.culture + profileBias('culture'),
+    religion: 2.25 + (civ.religion === null ? 0 : 7) + yields.faithIncome / 12 + progress.religion * 0.4 + uniqueBias.religion + profileBias('religion'),
     // The victory-progress display starts at one captured capital (your own),
     // so use actual foreign capitals captured instead of its misleading baseline.
     // A small starting-army advantage is not, by itself, a credible domination
@@ -137,8 +142,9 @@ export function aiVictoryGoalScores(state: GameState, civ: Civ): Record<Selectab
     // stay peaceful for 100 turns. Reward force only when it is clearly above
     // parity; active wars and captured capitals remain strong commitment cues.
     domination: 2.25 + Math.min(7, Math.max(0, relativeForce - 1.2) * 4.5) + wars * 7 +
-      capturedCapitals * 12 + uniqueBias.domination * 2.5,
-    diplomatic: (gameHasExpansion(state, 'gatheringStorm') ? 3.5 : 0) + civ.diplomaticVictoryPoints * 2.5 + civ.diplomaticFavor / 60 + uniqueBias.diplomatic,
+      capturedCapitals * 12 + uniqueBias.domination * 2.5 + profileBias('domination'),
+    diplomatic: (gameHasExpansion(state, 'gatheringStorm') ? 3.5 : 0) + civ.diplomaticVictoryPoints * 2.5 +
+      civ.diplomaticFavor / 60 + uniqueBias.diplomatic + profileBias('diplomatic'),
     score: 2 + cities.length * 0.5 + cities.reduce((sum, city) => sum + city.pop * 0.1, 0) + progress.score / 50,
   };
   return scores;

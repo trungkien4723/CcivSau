@@ -7,9 +7,9 @@ unique Districts and Buildings as an early signal: Scientist points favor
 Science, Writer/Artist/Musician points favor Culture, Prophet points favor
 Religion, General points favor Domination, and Merchant points favor
 Diplomatic Victory. This uses declared unique infrastructure data, not
-civilization-name checks. It does not yet model leader-specific victory
-profiles, and these preferences are only a bias; live yields, military state,
-and victory progress still affect the goal scores.
+civilization-name checks. At this first stage it did not yet model
+leader-specific victory profiles; live yields, military state, and victory
+progress continued to affect the goal scores.
 
 Paired 10-seed, 6-major + 6-city-state, Prince, turn-1/turn-30 snapshots
 changed the selected goals from 53 Science / 6 Domination / 1 Culture to
@@ -18,6 +18,19 @@ were Sweden to Culture, Khmer to Religion, and Mongolia to Domination. None of
 the AIs changed goals between turn 1 and turn 30. This is a small improvement
 in recognizing unique infrastructure, not evidence of victory competence;
 actual victory outcomes and leader-specific profiles remain open.
+
+The next iteration added an explicit soft victory profile for every one of the
+50 civilization identities and all 25 alternate leaders. Profiles are
+approximate strategy priors inferred from the implemented ability and unique
+kit descriptions; they are not copied Civ VI AI flavor values. The selected
+leader's prior is added to its civilization's prior, while live yields,
+military position, research progress, and unique-unit signals remain active.
+On the same 10 seeds, the turn-1 selection became 31 Science / 18 Culture /
+8 Domination / 3 Religion, and turn 30 remained 31 / 18 / 8 / 3 with no
+mid-game goal switches. Compared with the previous 50 / 7 / 2 / 1 trial, this
+shows broader strategy selection and stable commitment. It does not prove
+leaders execute their goal well or win; victory-rate and goal-execution
+benchmarks remain required.
 
 ## Scope
 
