@@ -1,5 +1,46 @@
 # AI benchmark and completion gates
 
+## Provisional: advance Culture plans beyond the Theater Square (2026-12-10)
+
+Culture goal selection previously placed `Social Media` ahead of `Humanism`.
+Because `civicRoute()` treats any reachable prerequisite route as viable, this
+could make a Medieval AI plan toward a distant tourism civic while delaying
+the Civic that unlocks Art and Archaeological Museums. The Culture civic route
+now targets Humanism first, then other Great Work and tourism milestones. The
+shared Culture production planner also gets to reprioritize its selected
+Theater Square city when that city already has a queue; it preserves an active
+Settler while the empire is below its desired city count and preserves a
+Builder at the front of the queue.
+
+At turn **180** on the paired Prince/Online, seed **606060**, four-civ Culture-
+only profile (Brazil, France, Greece, Kongo), the old civic order left France,
+Greece, and Kongo targeting `Social Media`. With the revised order, France
+targeted `Opera and Ballet`, while Greece and Kongo targeted `Humanism`; Brazil
+kept its `Nationalism` route for its unique unit. The two runs had identical
+reported empire metrics: **25 cities**, mean **17.5 Technologies**, **16.75
+Civics**, **−2.33 net Gold**, **2,304/2,304** eligible unit actions, and no
+winner. No Museums were completed by turn 180. This proves the Civic target
+correction, not a Culture victory improvement.
+
+To isolate the building-queue commitment, replayed seed **987654** through
+turn **120** with the same roster and rules, comparing the current planner to
+`no-culture-theater-priority` (which disables that production commitment but
+keeps the revised Civic route). The planner run ended with **21 vs. 20
+cities**, mean Technologies **12.75 vs. 13.00**, Civics **11.25 vs. 10.75**,
+net Gold **2.33 vs. 3.85**, and **3 vs. 4** majors with positive net Gold.
+Unit actions were **1,057/1,058** for the planner and **1,045/1,045** for the
+control, with no repeated no-op orders in either run. There was no winner in
+either run.
+At turn 120, Brazil's tourism and Great Works were **8/turn and 2** vs.
+**4/turn and 1**; France and Greece each had **8 tourism/turn and 2 Great
+Works** with the planner, vs. zero tourism and zero works in the control;
+Kongo had not yet produced tourism or Great Works in either run. The candidate
+therefore created a measurable early Culture-output gain in three of four
+civs, with a modest city-count gain, but lower Gold and one fewer positive-Gold
+major. This is one paired seed, changed some downstream AI choices, and
+produced no Museums or victory. Keep the commitment provisional and expand the
+paired sample before accepting it as a net AI improvement.
+
 ## AI–AI negotiated peace during a Domination campaign (2026-12-10)
 
 Found and removed an unconditional AI `makePeace` path: after 24 war turns an

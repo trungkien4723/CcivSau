@@ -628,7 +628,12 @@ function preferredAICivicGoal(state: GameState, civ: Civ, goal: SelectableVictor
   if (civ.civics.length < 9 && viable('dramaPoetry')) return 'dramaPoetry';
   const priorities: Partial<Record<SelectableVictoryType, string[]>> = {
     science: ['spaceRace', 'coldWar', 'enlightenment', 'craftsmanship'],
-    culture: ['socialMedia', 'culturalHeritage', 'conservation', 'coldWar', 'massMedia', 'dramaPoetry'],
+    // Prioritize the early Theater Square building unlock before late-game
+    // tourism civics. civicRoute() considers distant prerequisites viable too,
+    // so placing Social Media first made Culture AIs commit to it from the
+    // Medieval Era and leave Amphitheaters without the Humanism museum line.
+    culture: ['humanism', 'operaAndBallet', 'colonialism', 'naturalHistory', 'culturalHeritage',
+      'conservation', 'massMedia', 'socialMedia', 'coldWar', 'dramaPoetry'],
     religion: ['reformedChurch', 'theologyCivic', 'mysticism'],
     domination: ['mobilization', 'nationalism', 'mercenaries', 'militaryTrainingCivic'],
     diplomatic: ['globalWarmingMitigation', 'nearFutureGovernance', 'internationalSpaceStation', 'diplomaticService'],
@@ -1286,6 +1291,93 @@ function prioritizeScienceProject(state: GameState, civ: Civ, city: City,
   return true;
 }
 
+type AICultureTheaterPlan = { cityId: number; buildingId: string };
+const AI_CULTURE_THEATER_BUILDINGS = ['amphitheater', 'artMuseum', 'archaeologicalMuseum', 'broadcastCenter'] as const;
+
+function bestCultureTheaterBuildingPlan(state: GameState, civ: Civ): AICultureTheaterPlan | undefined {
+  if (civ.aiVictoryGoal !== 'culture' || civ.flags.disableCultureTheaterPlan) {
+    delete civ.flags.aiCultureTheaterCity;
+    delete civ.flags.aiCultureTheaterBuilding;
+    return undefined;
+  }
+  const cachedCityId = (civ.flags.aiCultureTheaterCity ?? 0) - 1;
+  const cachedBuilding = AI_CULTURE_THEATER_BUILDINGS[(civ.flags.aiCultureTheaterBuilding ?? 0) - 1];
+  if (cachedCityId >= 0 && cachedBuilding) {
+    const cachedCity = state.cities.find((candidate) => candidate.id === cachedCityId && candidate.owner === civ.id);
+    if (cachedCity && hasDistrict(state, cachedCity, 'theaterSquare') &&
+        !cityBuildings(state, cachedCity).includes(cachedBuilding)) {
+      return { cityId: cachedCity.id, buildingId: cachedBuilding };
+    }
+  }
+  delete civ.flags.aiCultureTheaterCity;
+  delete civ.flags.aiCultureTheaterBuilding;
+  const cities = state.cities.filter((candidate) => candidate.owner === civ.id);
+  const cityBuildingsById = new Map(cities.map((city) => [city.id, new Set(city.buildings)]));
+  const theaterCities = new Set<number>();
+  for (const tile of state.tiles) {
+    if (tile.owner !== civ.id || tile.cityId === undefined || !tile.district?.complete) continue;
+    const buildings = cityBuildingsById.get(tile.cityId);
+    for (const buildingId of tile.district.buildings) buildings?.add(buildingId);
+    if ((DISTRICT_BY_ID[tile.district.type]?.replaces ?? tile.district.type) === 'theaterSquare') {
+      theaterCities.add(tile.cityId);
+    }
+  }
+  const candidates = cities.flatMap((candidate) => {
+    if (!theaterCities.has(candidate.id)) return [];
+    const built = cityBuildingsById.get(candidate.id)!;
+    const queue = candidate.production;
+    const queuedBuilding = queue.find((item) => item.kind === 'building' &&
+      ['amphitheater', 'artMuseum', 'archaeologicalMuseum', 'broadcastCenter'].includes(item.id));
+    let next: string | undefined;
+    if (queuedBuilding) next = queuedBuilding.id;
+    else if (!built.has('amphitheater')) next = 'amphitheater';
+    else if (!built.has('artMuseum') && !built.has('archaeologicalMuseum')) {
+      const artMuseum: import('./types').ProductionItem = { kind: 'building', id: 'artMuseum', progress: 0 };
+      next = productionQueueBlockerReason(state, candidate, artMuseum) === null ? 'artMuseum' : 'archaeologicalMuseum';
+      if (next === 'archaeologicalMuseum' && productionQueueBlockerReason(state, candidate,
+          { kind: 'building', id: next, progress: 0 }) !== null) return [];
+    } else if (!built.has('broadcastCenter')) next = 'broadcastCenter';
+    if (!next) return [];
+    const queuedIndex = queue.findIndex((item) => item.kind === 'building' && item.id === next);
+    if (queuedIndex < 0 && productionQueueBlockerReason(state, candidate,
+        { kind: 'building', id: next, progress: 0 }) !== null) return [];
+    const stage = next === 'amphitheater' ? 0 : next === 'artMuseum' || next === 'archaeologicalMuseum' ? 1 : 2;
+    return [{ city: candidate, buildingId: next, stage, queuedIndex }];
+  }).sort((a, b) => a.stage - b.stage || Number(b.queuedIndex >= 0) - Number(a.queuedIndex >= 0) ||
+    cityStats(state, b.city).yields.production - cityStats(state, a.city).yields.production || a.city.id - b.city.id);
+  const target = candidates[0];
+  if (!target) return undefined;
+  const buildingCode = AI_CULTURE_THEATER_BUILDINGS.indexOf(target.buildingId as typeof AI_CULTURE_THEATER_BUILDINGS[number]) + 1;
+  civ.flags.aiCultureTheaterCity = target.city.id + 1;
+  civ.flags.aiCultureTheaterBuilding = buildingCode;
+  return { cityId: target.city.id, buildingId: target.buildingId };
+}
+
+function prioritizeCultureTheaterBuilding(state: GameState, civ: Civ, city: City,
+  culturePlan?: AICultureTheaterPlan): boolean {
+  if (civ.aiVictoryGoal !== 'culture' || city.id !== culturePlan?.cityId) return false;
+  const buildingId = culturePlan.buildingId;
+  const queuedIndex = city.production.findIndex((item) => item.kind === 'building' && item.id === buildingId);
+  if (queuedIndex >= 0) {
+    if (queuedIndex > 0) moveQueueItem(state, city, queuedIndex, -queuedIndex);
+    return true;
+  }
+  if (!availableBuildingsForCity(state, city).some((building) => building.id === buildingId)) return false;
+  const interrupted = city.production[0];
+  if (interrupted) cancelQueueItem(state, city, 0);
+  if (!queueItem(state, city, { kind: 'building', id: buildingId, progress: 0 })) {
+    if (interrupted && queueItem(state, city, interrupted)) {
+      const restoredIndex = city.production.findIndex((item) => item.kind === interrupted.kind &&
+        item.id === interrupted.id && item.q === interrupted.q && item.r === interrupted.r);
+      if (restoredIndex > 0) moveQueueItem(state, city, restoredIndex, -restoredIndex);
+    }
+    return false;
+  }
+  const index = city.production.findIndex((item) => item.kind === 'building' && item.id === buildingId);
+  if (index > 0) moveQueueItem(state, city, index, -index);
+  return true;
+}
+
 function prioritizeScienceSpaceport(state: GameState, civ: Civ, city: City,
   preferredSpaceportCityId?: number): boolean {
   if (civ.aiVictoryGoal !== 'science' || city.id !== preferredSpaceportCityId ||
@@ -1414,7 +1506,8 @@ function hasReachableSettlementSite(state: GameState, civ: Civ, city: City): boo
 }
 
 function aiCityProduction(state: GameState, civ: Civ, city: City, highestCityProduction: () => number,
-  preferredSpaceportCityId?: number, scienceProjectPlan?: AIScienceProjectPlan): void {
+  preferredSpaceportCityId?: number, scienceProjectPlan?: AIScienceProjectPlan,
+  cultureTheaterPlan?: AICultureTheaterPlan): void {
   if (prioritizeScienceProject(state, civ, city, scienceProjectPlan)) return;
   if (!scienceProjectPlan && prioritizeScienceSpaceport(state, civ, city, preferredSpaceportCityId)) return;
   trimExcessQueuedUniqueMilitaryUnits(state, civ);
@@ -1512,6 +1605,16 @@ function aiCityProduction(state: GameState, civ: Civ, city: City, highestCityPro
       }
     }
   }
+  // Unlike ordinary production selection, a culture commitment must be able
+  // to reprioritize a city that already has a long queue. Keep an active
+  // expansion Settler and a Builder at the front, but let one Theater Square
+  // city advance its next Great Work/Tourism building instead of leaving the
+  // culture plan stranded behind an old queue.
+  const cultureOrder = city.production[0];
+  const cultureCities = state.cities.filter((candidate) => candidate.owner === civ.id);
+  const protectsCultureQueue = cultureOrder?.kind === 'unit' &&
+    (cultureOrder.id === 'builder' || cultureOrder.id === 'settler' && cultureCities.length < desiredAICityCount(civ));
+  if (!protectsCultureQueue && prioritizeCultureTheaterBuilding(state, civ, city, cultureTheaterPlan)) return;
   if (city.production.length > 0) {
     const current = city.production[0];
     // Cancel wonders or districts that have become invalid.
@@ -4044,8 +4147,10 @@ export function aiTurn(state: GameState, civ: Civ, observeTrade?: AITradeObserve
     ...productionCities.map((city) => cityStats(state, city).yields.production));
   const preferredSpaceportCityId = bestScienceSpaceportCityId(state, civ);
   const scienceProjectPlan = bestScienceProjectPlan(state, civ);
+  const cultureTheaterPlan = bestCultureTheaterBuildingPlan(state, civ);
   for (const city of productionCities) {
-    aiCityProduction(state, civ, city, highestCityProduction, preferredSpaceportCityId, scienceProjectPlan);
+    aiCityProduction(state, civ, city, highestCityProduction, preferredSpaceportCityId,
+      scienceProjectPlan, cultureTheaterPlan);
   }
   aiSpendGold(state, civ);
   aiDiplomacy(state, civ, observeTrade, observePeace);

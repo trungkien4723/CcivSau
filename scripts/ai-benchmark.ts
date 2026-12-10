@@ -1,8 +1,8 @@
 import { createGame, civDisplayName } from '../src/game/state';
 import { aiVictoryGoalScores, desiredAICityCount, resourceTradeNeed, resourceTradeNeeds, type AIPeaceObservation, type AITradeObservation, type AIUnitTurnObservation } from '../src/game/ai';
 import { endTurn } from '../src/game/turn';
-import { victoryProgress } from '../src/game/victory';
-import { cityStats, civYields } from '../src/game/yields';
+import { domesticTourists, visitingTourists, visitingTouristsFrom, victoryProgress } from '../src/game/victory';
+import { cityBuildings, cityStats, civYields } from '../src/game/yields';
 import { civicCost, techCost } from '../src/game/research';
 import { availableUnitsForCiv, bestSettleSpot, canFoundCity, captureCity, productionCost, unitBuildBlocker } from '../src/game/cities';
 import { canEnterTile, findPath, findPathToAdjacent, getTile, reachableTiles, tileNeighbors, tileMovementCost, movementCostForTurnStep } from '../src/game/map';
@@ -27,6 +27,10 @@ const [seedArg = '12345', civArg = '6', cityStateArg = '6', turnsArg = '100'] = 
 // difficulty token as a width silently created invalid zero-turn benchmarks.
 const compactDifficulty = args[4] && !Number.isFinite(Number(args[4])) ? args[4] : undefined;
 const dominationOnly = args.includes('domination-only');
+const victoryOnlyArg = args.find((arg) => arg.startsWith('victory-only='))?.slice('victory-only='.length);
+const victoryOnly = victoryOnlyArg && ['domination', 'science', 'culture', 'religion', 'diplomatic', 'score']
+  .includes(victoryOnlyArg) ? victoryOnlyArg as SelectableVictoryType : undefined;
+if (victoryOnlyArg && !victoryOnly) throw new Error(`Unknown victory type: ${victoryOnlyArg}`);
 const aiRoster = args.find((arg) => arg.startsWith('ai-roster='))?.slice('ai-roster='.length)
   .split(',').filter(Boolean);
 const warStressEnabled = args.includes('war-stress');
@@ -35,6 +39,7 @@ const warRallyStressEnabled = args.includes('war-rally-stress');
 const cityAssaultStressEnabled = args.includes('city-assault-stress');
 const dominationCampaignTraceEnabled = args.includes('domination-campaign-trace');
 const warRallyDiagnosticsEnabled = args.includes('war-rally-diagnostics');
+const disableCultureTheaterPlan = args.includes('no-culture-theater-priority');
 const expansionDiagnosticsEnabled = args.includes('expansion-diagnostics');
 const settlementDiagnosticsEnabled = args.includes('settlement-site-diagnostics');
 const researchDiagnosticsEnabled = args.includes('research-diagnostics');
@@ -76,10 +81,12 @@ for (const seed of seeds) {
   const state = createGame({ seed, civCount: options.civCount, cityStateCount: options.cityStateCount,
     difficulty: options.difficulty, width: options.width, height: options.height,
     ...(aiRoster ? { spectator: true, aiCivs: aiRoster } : {}),
-    ...(dominationOnly ? { victoryTypes: ['domination'] as SelectableVictoryType[] } : {}),
+    ...(victoryOnly ? { victoryTypes: [victoryOnly] } :
+      dominationOnly ? { victoryTypes: ['domination'] as SelectableVictoryType[] } : {}),
     ...(aiTradeStressGSEnabled ? { ruleset: 'gatheringStorm' as const } : {}) });
   if (state.tiles.length === 0) throw new Error(`Seed ${seed} created an empty map; refusing invalid benchmark.`);
   for (const civ of state.civs) civ.isHuman = false;
+  if (disableCultureTheaterPlan) for (const civ of state.civs) civ.flags.disableCultureTheaterPlan = 1;
   const cityOwnerHistory: { turn: number; cityId: number; city: string; originalOwner: string | null;
     from: string; to: string; originalCapital: boolean }[] = [];
   const previousCityOwners = new Map(state.cities.map((city) => [city.id, city.owner]));
@@ -1293,6 +1300,28 @@ for (const seed of seeds) {
       campDecisionTargets: Object.fromEntries(campDecisionTargetCounts.get(civ.id) ?? []),
       campRetreatTargets: Object.fromEntries(campRetreatTargetCounts.get(civ.id) ?? []),
       plan: civ.aiVictoryGoal,
+      victoryProgress: progress,
+      ...(civ.aiVictoryGoal === 'culture' ? { culturePlan: {
+        tourismPerTurn: Number(yields.tourism.toFixed(1)),
+        accumulatedTourism: Number(civ.tourism.toFixed(1)),
+        greatWorks: civ.greatWorks,
+        greatWorkWritings: civ.greatWorkWritings,
+        greatWorkArts: civ.greatWorkArts,
+        greatWorkMusic: civ.greatWorkMusic,
+        domesticTourists: domesticTourists(civ),
+        visitingTourists: visitingTourists(state, civ),
+        theaterSquares: state.tiles.filter((tile) => tile.owner === civ.id && tile.district?.complete &&
+          (DISTRICT_BY_ID[tile.district.type]?.replaces ?? tile.district.type) === 'theaterSquare').length,
+        amphitheaters: cities.filter((city) => cityBuildings(state, city).includes('amphitheater')).length,
+        museums: cities.reduce((count, city) => count + Number(cityBuildings(state, city).some((id) =>
+          ['artMuseum', 'archaeologicalMuseum'].includes(id))), 0),
+        broadcastCenters: cities.filter((city) => cityBuildings(state, city).includes('broadcastCenter')).length,
+        naturalists: state.units.filter((unit) => unit.owner === civ.id && unit.type === 'naturalist').length,
+        rockBands: state.units.filter((unit) => unit.owner === civ.id && unit.type === 'rockBand').length,
+        rivalTourism: state.civs.filter((other) => other.alive && !other.isCityState && other.id !== civ.id)
+          .map((other) => ({ name: civDisplayName(other), pressure: Number((civ.tourismPressure[other.id] ?? 0).toFixed(1)),
+            visitingTourists: visitingTouristsFrom(state, civ, other), domesticTourists: domesticTourists(other) })),
+      } } : {}),
       victoryGoalScores: Object.fromEntries(Object.entries(aiVictoryGoalScores(state, civ))
         .map(([goal, score]) => [goal, Number(score.toFixed(2))])),
       religion: {
