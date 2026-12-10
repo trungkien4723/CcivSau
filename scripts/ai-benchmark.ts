@@ -10,7 +10,7 @@ import { tileKey, type SelectableVictoryType } from '../src/game/types';
 import { declareWar, ensureDiplomacy } from '../src/game/diplomacy';
 import { UNIT_BY_ID } from '../src/game/data/units';
 import { CIV_BY_ID } from '../src/game/data/civs';
-import { bestAttackOption } from '../src/game/combat';
+import { bestAttackOption, civFieldStrengthEstimate } from '../src/game/combat';
 import { canHarvestFeature, validImprovementsForTile } from '../src/game/units';
 import { strategicResourceAccessCount, strategicResourceTargetForUnit } from '../src/game/resources';
 import { acceptTradeOfferAction, rejectTradeOfferAction } from '../src/game/actions';
@@ -34,6 +34,7 @@ const peaceCityStressEnabled = args.includes('peace-city-stress');
 const warRallyStressEnabled = args.includes('war-rally-stress');
 const cityAssaultStressEnabled = args.includes('city-assault-stress');
 const dominationCampaignTraceEnabled = args.includes('domination-campaign-trace');
+const warRallyDiagnosticsEnabled = args.includes('war-rally-diagnostics');
 const expansionDiagnosticsEnabled = args.includes('expansion-diagnostics');
 const settlementDiagnosticsEnabled = args.includes('settlement-site-diagnostics');
 const researchDiagnosticsEnabled = args.includes('research-diagnostics');
@@ -240,7 +241,30 @@ for (const seed of seeds) {
     }
   };
   const noOpStreaks = new Map<number, { q: number; r: number; order: string; streak: number; recorded: boolean }>();
+  const warTransitions: Array<{ turn: number; phase: string; civ?: string; civA: string; civB: string;
+    wasAtWar: boolean; isAtWar: boolean; previousWarTurns: number; warTurns: number;
+    previousPeaceTurns: number; peaceTurns: number; previousSuzerainty: boolean; suzerainty: boolean }> = [];
+  const observedWarStates = new Map<string, { war: boolean; warTurns: number; peaceTurns: number; suzerainty: boolean }>();
+  const observeWarTransitions = (phase: string, currentState: typeof state, activeCiv?: (typeof state.civs)[number]) => {
+    const livingMajors = currentState.civs.filter((candidate) => !candidate.isCityState);
+    for (const civ of livingMajors) for (const other of livingMajors) {
+      if (civ.id >= other.id) continue;
+      const relation = civ.diplomacy[other.id];
+      if (!relation) continue;
+      const key = `${civ.id}:${other.id}`;
+      const next = { war: !!relation.war, warTurns: relation.warTurns ?? 0, peaceTurns: relation.peaceTurns ?? 0,
+        suzerainty: !!relation.warBySuzerainty };
+      const previous = observedWarStates.get(key);
+      if (previous && previous.war !== next.war) warTransitions.push({ turn: currentState.turn, phase,
+        ...(activeCiv ? { civ: civDisplayName(activeCiv) } : {}), civA: civDisplayName(civ), civB: civDisplayName(other),
+        wasAtWar: previous.war, isAtWar: next.war, previousWarTurns: previous.warTurns, warTurns: next.warTurns,
+        previousPeaceTurns: previous.peaceTurns, peaceTurns: next.peaceTurns,
+        previousSuzerainty: previous.suzerainty, suzerainty: next.suzerainty });
+      observedWarStates.set(key, next);
+    }
+  };
   const observeAITurn = (phase: 'before' | 'after', currentState: typeof state, civ: (typeof state.civs)[number]) => {
+    if (warRallyDiagnosticsEnabled) observeWarTransitions(`ai-${phase}`, currentState, civ);
     if (civ.isCityState || civ.isHuman || !civ.alive) return;
     const stats = unitControl.get(civ.id) ?? { eligible: 0, acted: 0, repeatedNoOpOrders: 0, maxNoOpStreak: 0,
       unactedByType: {}, unactedExamples: [], failedExamples: [] };
@@ -698,6 +722,7 @@ for (const seed of seeds) {
       aiPeaceObservations.push({ turn: currentState.turn, civId: civ.id, observation,
         ...(transferredCityId !== undefined ? { cityOwnerAfter } : {}) });
     });
+    if (warRallyDiagnosticsEnabled) observeWarTransitions('end-turn', state);
     if (dominationCampaignTraceEnabled && state.turn % 5 === 0) {
       const majorCivs = state.civs.filter((candidate) => !candidate.isCityState && candidate.alive);
       const combatUnits = (ownerId: number) => state.units.filter((unit) => unit.owner === ownerId && (() => {
@@ -1211,6 +1236,35 @@ for (const seed of seeds) {
       } : {}),
       era: civ.era, technologies: civ.techs.length, civics: civ.civics.length, military: military.length,
       aiVictoryGoal: civ.aiVictoryGoal ?? null, civicGoal: civ.civicGoal ?? null, currentCivic: civ.civic ?? null,
+      ...(warRallyDiagnosticsEnabled ? { warRally: {
+        targetCivId: civ.flags.aiWarRallyTargetCiv === undefined ? null : civ.flags.aiWarRallyTargetCiv - 1,
+        targetLeader: civ.flags.aiWarRallyTargetCiv === undefined ? null :
+          civDisplayName(state.civs.find((candidate) => candidate.id === civ.flags.aiWarRallyTargetCiv! - 1) ?? civ),
+        startedTurn: civ.flags.aiWarRallyStartedTurn ?? null,
+        forces: state.civs.filter((other) => !other.isCityState && other.alive && other.id !== civ.id).map((other) => {
+          const relation = civ.diplomacy[other.id];
+          const city = state.cities.find((candidate) => candidate.owner === other.id && candidate.isCapital) ??
+            state.cities.find((candidate) => candidate.owner === other.id);
+          const units = state.units.filter((unit) => unit.owner === civ.id &&
+            UNIT_BY_ID[unit.type]?.domain === 'land' && (UNIT_BY_ID[unit.type]?.strength ?? 0) > 0);
+          const capturers = units.filter((unit) => {
+            const def = UNIT_BY_ID[unit.type];
+            return !!def && (def.class === 'melee' || def.class === 'antiCavalry' ||
+              def.class === 'cavalry' && def.cavalryRole !== 'ranged');
+          });
+          return { other: civDisplayName(other), met: !!relation?.met, war: !!relation?.war,
+            friendship: !!relation?.friendship, peaceTurns: relation?.peaceTurns ?? 0,
+            cooldownUntil: relation?.aiWarCooldownUntilTurn ?? 0,
+            forceRatio: Number((civFieldStrengthEstimate(state, civ.id, other.id) /
+              Math.max(1, civFieldStrengthEstimate(state, other.id, civ.id))).toFixed(2)),
+            landUnits: units.length, capturers: capturers.length,
+            nearbyCapturers: city ? capturers.filter((unit) => hexDistance(unit, city) <= 12).length : 0,
+            capitalDistance: city ? hexDistance(state.cities.find((candidate) => candidate.owner === civ.id && candidate.isCapital) ??
+              { q: 0, r: 0 }, city) : null,
+            units: units.map((unit) => ({ type: unit.type, q: unit.q, r: unit.r, hp: unit.hp,
+              distanceToCapital: city ? hexDistance(unit, city) : null })) };
+        }),
+      } } : {}),
       uniqueMilitaryUnitStatus,
       barbarianCampsWithin8: nearbyCamps.length, militaryUnitsWithin3OfThoseCamps: fieldUnitsNearCamps,
       barbarianCamp15TurnResponse: (() => {
@@ -1401,6 +1455,7 @@ for (const seed of seeds) {
     goalHistory: Object.fromEntries([...goalHistory].map(([civId, history]) => [
       civDisplayName(state.civs.find((candidate) => candidate.id === civId)!), history,
     ])), warStartHistory, warEndHistory,
+    ...(warRallyDiagnosticsEnabled ? { warTransitions } : {}),
     peaceEvents: aiPeaceObservations.map(({ turn, civId, observation }) => ({
       turn, civ: civDisplayName(state.civs.find((candidate) => candidate.id === civId)!), ...observation,
     })),

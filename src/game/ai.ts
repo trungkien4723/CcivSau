@@ -45,7 +45,7 @@ import {
   foundPantheon, foundReligionWithProphet, launchInquisition, removeHeresy,
 } from './religion';
 import { activateGreatPersonUnit, availableGreatPeople, canActivateGreatPersonUnit, canRecruit, greatPersonActivationTargets, greatGeneralPromotionTargets, greatGeneralCombatStrengthTargets, greatAdmiralCityStateTakeoverTargets, greatAdmiralPromotionTargets, retireGreatGeneralForPromotion, retireGreatGeneralForCombatStrength, retireGreatAdmiralForPromotion, retireGreatAdmiralToCityState, recruitGreatPerson } from './greatPeople';
-import { canDeclareGoldenAgeWar, canDeclareHolyWar, canDeclareLiberationWar, canDeclareTerritorialExpansionWar, canMakePeace, declareFriendship, declareWar, denounce, ensureDiplomacy, greetCiv, makePeace, sendEnvoy, toggleOpenBorders, type WarDeclarationType } from './diplomacy';
+import { canDeclareGoldenAgeWar, canDeclareHolyWar, canDeclareLiberationWar, canDeclareTerritorialExpansionWar, canMakePeace, declareFriendship, declareWar, denounce, ensureDiplomacy, greetCiv, sendEnvoy, toggleOpenBorders, type WarDeclarationType } from './diplomacy';
 import { formMilitaryFormation, formationBlocker, greatGeneralFormationTargets, retireGreatGeneralToFormation, greatAdmiralFormationTargets, retireGreatAdmiralToFleet } from './formations';
 import { adoptBestGovernment } from './politics';
 import { tradeRouteCapacity, tradeRouteOptions, routeYields } from './trade';
@@ -3537,10 +3537,6 @@ function aiDiplomacy(state: GameState, civ: Civ, observeTrade?: AITradeObserver,
                 });
               }
             }
-        } else if (d.warTurns > (civ.aiVictoryGoal === 'domination' ? 240 : 24)) {
-            makePeace(state, civ.id, other.id);
-            wars--;
-            combinedEnemyStrength -= majorStrengthAgainstUs.get(other.id) ?? 0;
           } else {
             const offered = createAIPeaceOffer(state, civ.id, other.id, losing, (reason) => {
               observePeace?.(state, civ, { offererId: civ.id, recipientId: other.id, outcome: 'blocked', reason });

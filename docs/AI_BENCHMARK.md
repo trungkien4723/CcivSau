@@ -1,5 +1,28 @@
 # AI benchmark and completion gates
 
+## AI–AI negotiated peace during a Domination campaign (2026-12-10)
+
+Found and removed an unconditional AI `makePeace` path: after 24 war turns an
+AI without the Domination goal ended its war directly, without a peace offer
+or acceptance. This could terminate a Domination rival's campaign even when
+the Domination AI still wanted the opponent's capital. AI–AI wars now continue
+through the normal peace table; either side may offer, but the other AI must
+evaluate and accept the terms.
+
+On the paired Prince/Online seed **112236** replay with Mongolia, Korea,
+Sweden, and Khmer, Mongolia declared war on Korea on turn **121** and captured
+one Korean city. The previous build silently ended the war on turn **146** at
+war turn 25, during Korea's AI action; telemetry showed no accepted peace
+offer. With the fix, war remained active through turn **150**. In the extended
+replay Korea accepted Mongolia's peace offer on turn **171**, after 50 war
+turns. Mongolia still held one Korean city, had not captured Korea's original
+capital, and no civilization won by turn **180**. This verifies the hidden
+forced-peace bug is removed on this seed and negotiated peace remains possible;
+it does not pass the Domination victory gate. The reproducible benchmark now
+also records war-state transitions by AI phase when `war-rally-diagnostics`
+is enabled, so future campaign ends can be distinguished from accepted deals,
+elimination, and City-State war synchronization.
+
 ## Victory-goal Great Person affinity trial (2026-12-10)
 
 The goal scorer now includes Great Person point types from a civilization's
