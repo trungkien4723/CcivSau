@@ -4,6 +4,8 @@ import { RNG, fbm2, clamp } from './rng';
 import { HEX_DIRS, offsetToAxial } from './hex';
 import { tileKey } from './types';
 import { contentPackIncludes, rulesetIncludes } from './ruleset';
+import { CIV_BY_ID } from './data/civs';
+import { UNIT_BY_ID } from './data/units';
 
 export interface StartPosition {
   q: number;
@@ -20,6 +22,8 @@ export interface MapGenOptions {
   startCount: number;
   /** Major-civilization ids in the same order as the first start positions. */
   majorCivIds?: string[];
+  /** Selected leader variants aligned with majorCivIds. */
+  majorLeaderVariantIds?: (string | undefined)[];
   /** Start-bias terrain preferences for major civilizations, in start order. */
   startBiases?: Terrain[][];
   /** Whether each major civilization has a Hills start bias, in start order. */
@@ -141,12 +145,20 @@ function startBiasScore(tile: Tile, biases: Terrain[], hillsBias: boolean, hillT
     else if (distance === 1) score += 8;
     else if (distance === 2) score += 3;
   }
+  let resourcePreferenceScore = 0;
   for (const resource of resourceBiases) {
     const distance = Math.min(...nearby.filter((entry) => entry.tile.resource === resource).map((entry) => entry.distance), Infinity);
-    if (distance === 0) score += 5;
-    else if (distance === 1) score += 3;
-    else if (distance === 2) score += 1;
+    // Resource start preferences are often the only reliable way to reach a
+    // civilization's resource-gated Unique Unit. Terrain and river scores
+    // routinely outweighed the old 5/3/1 resource weight, leaving Mongolia
+    // without nearby Horses across otherwise valid maps. Give preferred
+    // resources a stronger signal, but cap the combined score so civs with
+    // long preference lists do not receive an unbounded map-generation bonus.
+    if (distance === 0) resourcePreferenceScore += 24;
+    else if (distance === 1) resourcePreferenceScore += 16;
+    else if (distance === 2) resourcePreferenceScore += 8;
   }
+  score += Math.min(32, resourcePreferenceScore);
   for (const feature of featureBiases) {
     const distance = Math.min(...nearby.filter((entry) => entry.tile.feature === feature).map((entry) => entry.distance), Infinity);
     if (distance === 0) score += 5;
@@ -590,10 +602,39 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
   }
 
   // Improve start access to resources without manufacturing invalid placements.
-  for (const start of starts) {
+  // A strategic deposit chosen at random is not enough for civs whose declared
+  // Unique Unit needs a particular resource (for example, Horses for Keshigs).
+  // Derive the preferred set from each civ's data, then place a valid nearby
+  // copy if the map did not naturally provide one.
+  for (const [startIndex, start] of starts.entries()) {
     const st = map.get(tileKey(start.q, start.r));
     if (!st) continue;
     const near = [st, ...neighborsOf(map, st), ...neighborsOf(map, st).flatMap((n) => neighborsOf(map, n))];
+    const civDef = CIV_BY_ID[opts.majorCivIds?.[startIndex] ?? ''];
+    const declaredUniqueUnitIds = [civDef?.uniqueUnit, civDef?.leaderUniqueUnit,
+      ...(civDef?.additionalUniqueUnits ?? [])].filter((id): id is string => !!id);
+    const uniqueUnitResources = declaredUniqueUnitIds.map((id) => UNIT_BY_ID[id])
+      .filter((unit) => unit?.resource &&
+        !unit.unavailableToLeaderVariants?.includes(opts.majorLeaderVariantIds?.[startIndex] ?? '') &&
+        (!unit.resourceRequiredRuleset || rulesetIncludes({ ruleset: opts.ruleset }, unit.resourceRequiredRuleset)))
+      .map((unit) => unit!.resource!);
+    const preferredStrategicResources = [...new Set([
+      ...(opts.startBiasResources?.[startIndex] ?? []), ...uniqueUnitResources,
+    ])].filter((id) => RESOURCES.some((resource) => resource.id === id && resource.kind === 'strategic' && resourceAvailable(resource)));
+    const hasPreferredStrategic = near.some((tile) => preferredStrategicResources.includes(tile.resource ?? ''));
+    if (preferredStrategicResources.length && !hasPreferredStrategic) {
+      const candidates = near.filter((tile) => !tile.resource && !tile.naturalWonder &&
+        preferredStrategicResources.some((id) => {
+          const resource = RESOURCES.find((entry) => entry.id === id);
+          return !!resource && resourceFits(tile, resource);
+        }));
+      if (candidates.length) {
+        const tile = rng.pick(candidates);
+        const resources = preferredStrategicResources.map((id) => RESOURCES.find((resource) => resource.id === id)!)
+          .filter((resource) => resourceFits(tile, resource));
+        if (resources.length) tile.resource = rng.pick(resources).id;
+      }
+    }
     const hasStrategic = near.some((t) => {
       if (!t.resource) return false;
       const r = RESOURCES.find((x) => x.id === t.resource);

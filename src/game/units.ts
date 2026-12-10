@@ -417,9 +417,27 @@ export function resetUnitTurn(state: GameState, unit: Unit): void {
   unit.movedThisTurn = false;
 }
 
-function isMovementEscort(state: GameState, unit: Unit): boolean {
+function movementEscortCategories(unit: Unit): Array<'civilian' | 'support' | 'landMilitary'> {
   const def = UNIT_BY_ID[unit.type];
-  return !!def && def.domain !== 'air' && !!(def.strength || def.rangedStrength || def.bombardStrength);
+  if (!def) return [];
+  if (def.movementEscortCategories) return def.movementEscortCategories;
+  // All ordinary military units can escort civilians and Support units. Unit
+  // metadata only describes exceptions or additional unique capabilities.
+  return def.domain !== 'air' && !!(def.strength || def.rangedStrength || def.bombardStrength)
+    ? ['civilian', 'support'] : [];
+}
+
+function isMovementEscort(_state: GameState, unit: Unit): boolean {
+  return movementEscortCategories(unit).length > 0;
+}
+
+function movementEscortPassengerCategory(passenger: Unit): 'civilian' | 'support' | 'landMilitary' | undefined {
+  const def = UNIT_BY_ID[passenger.type];
+  if (!def) return undefined;
+  if (unitIsCivilian(passenger)) return 'civilian';
+  if (def.class === 'support') return 'support';
+  if (def.domain === 'land' && (def.strength || def.rangedStrength || def.bombardStrength)) return 'landMilitary';
+  return undefined;
 }
 
 /** Copy an escort's position and remaining movement to its linked units. */
@@ -464,25 +482,24 @@ export function syncMovementEscortMovement(state: GameState): void {
 }
 
 export function movementEscortBlocker(state: GameState, escort: Unit, passenger: Unit): string | undefined {
+  const escortDef = UNIT_BY_ID[escort.type];
   const passengerDef = UNIT_BY_ID[passenger.type];
   if (!isMovementEscort(state, escort)) return 'Choose a military unit to lead the escort formation.';
   if (passenger.id === escort.id || passenger.owner !== escort.owner || passenger.q !== escort.q || passenger.r !== escort.r) {
     return 'The unit to escort must be a friendly unit on the escort’s tile.';
   }
-  const compatiblePassenger = !!passengerDef && (unitIsCivilian(passenger) || passengerDef.class === 'support' ||
-    escort.type === 'jong' && passengerDef.domain === 'land');
-  if (!compatiblePassenger) {
-    return 'An escort can link to a civilian or Support unit.';
+  const category = movementEscortPassengerCategory(passenger);
+  const categories = movementEscortCategories(escort);
+  if (!passengerDef || !category || !categories.includes(category)) {
+    return 'This escort cannot link to that unit category.';
   }
   if (passenger.escortedBy !== undefined) return 'This unit is already in an escort formation.';
   const currentPassengers = state.units.filter((unit) => unit.id !== passenger.id && unit.escortedBy === escort.id);
-  if (escort.type !== 'jong') {
-    const passengerCategory = unitIsCivilian(passenger) ? 'civilian' : 'support';
-    if (currentPassengers.some((unit) => (unitIsCivilian(unit) ? 'civilian' : 'support') === passengerCategory)) {
-      return `This Keshig formation already has a ${passengerCategory} unit.`;
-    }
-  } else if (currentPassengers.length) {
-    return 'This escort already has an escorted unit.';
+  const capacity = Math.max(1, escortDef?.movementEscortCapacity ?? 1);
+  if (currentPassengers.length >= capacity) return 'This escort formation has reached its passenger capacity.';
+  const maxPerCategory = Math.max(1, escortDef?.movementEscortMaxPerCategory ?? capacity);
+  if (currentPassengers.filter((unit) => movementEscortPassengerCategory(unit) === category).length >= maxPerCategory) {
+    return `This escort formation already has the maximum number of ${category} units.`;
   }
   if (escort.escortedBy !== undefined) return 'This escort is itself being escorted.';
   return undefined;

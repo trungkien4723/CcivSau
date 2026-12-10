@@ -413,12 +413,20 @@ export interface UnitDef {
   coastalMovementBonus?: number;
   /** Extra movement when refreshing inside hostile territory while at war. */
   enemyTerritoryMovementBonus?: number;
+  /** Passenger categories this unit may link to and move at its speed. */
+  movementEscortCategories?: Array<'civilian' | 'support' | 'landMilitary'>;
+  /** Maximum number of linked passengers, if this unit is a movement escort. */
+  movementEscortCapacity?: number;
+  /** Maximum passengers of any one category; defaults to the escort capacity. */
+  movementEscortMaxPerCategory?: number;
   /** Extra movement when refreshing on open terrain (flat, without a blocking feature). */
   openTerrainMovementBonus?: number;
   /** This unit ignores enemy combat-unit Zone of Control. */
   ignoresUnitZoneOfControl?: boolean;
   /** This unit projects enemy Zone of Control even if its class normally does not. */
   exertsZoneOfControl?: boolean;
+  /** Data tags for shared Combat effects that apply to selected unit categories. */
+  combatTags?: string[];
   /** This land unit pays no additional Movement when disembarking. */
   ignoresDisembarkMovementPenalty?: boolean;
   /** Enemy units only detect this unit when adjacent or when they are Naval Raiders. */
@@ -1531,6 +1539,8 @@ export interface Diplomacy {
   tradeOfferDeclinedUntilTurn?: number;
   /** Prevents repeating a peace offer immediately after the human rejects it. */
   peaceOfferDeclinedUntilTurn?: number;
+  /** Extra AI-only cooldown after a long, no-concession peace to prevent a stale war loop. */
+  aiWarCooldownUntilTurn?: number;
   /** Civ VI: this pair were allies when their current war began; cities captured from that ally cannot be razed. */
   warStartedWithAlliance?: boolean;
   friendship: boolean;

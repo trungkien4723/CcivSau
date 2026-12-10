@@ -8,7 +8,8 @@ import { claimNextBorderTile } from './borders';
 import { gameSpeedCostMultiplier } from './speed';
 import { progressCityStateQuests } from './cityStateQuests';
 import { outerDefenseHp, outerDefenseMaxHp } from './cityDefense';
-import { canAffordUnitResource, hasUnitUpgradeResourceAccess, spendUnitResource, strategicResourceAccessCount, unitStrategicResourceCost } from './resources';
+import { canAffordUnitResource, hasUnitUpgradeResourceAccess, spendUnitResource, strategicResourceAccessCount,
+  strategicResourceTargetForUnit, unitStrategicResourceCost } from './resources';
 import { CIV_BY_ID } from './data/civs';
 import { cityCoastalLowlandCount, floodBarrierProductionCost, recordFeatureRemovalForClimate, recaptureCarbon, restoreFloodedCityTiles } from './climate';
 import { UNIT_BY_ID, unitReplacementForRuleset, unitUpgradeTargetId, UNITS } from './data/units';
@@ -698,10 +699,11 @@ function isEncampmentOrHarborDistrict(type: string | undefined): boolean {
   return districtType === 'encampment' || districtType === 'harbor';
 }
 
-export function productionPerTurn(state: GameState, city: City, item: ProductionItem): number {
+export function productionPerTurn(state: GameState, city: City, item: ProductionItem, baseProduction?: number): number {
   const civ = getCiv(state, city.owner);
-  const stats = cityStats(state, city);
-  let p = stats.yields.production;
+  // Harvest-order multiplier calculation already has this value. Reuse it so
+  // a single production update does not recalculate every city yield twice.
+  let p = baseProduction ?? cityStats(state, city).yields.production;
   if (!civ) return p;
   const mods = civMods(state, civ);
   const hungaryRiverBonus = hungaryRiverProductionBonus(state, city, item);
@@ -836,7 +838,7 @@ function productionOrderMultiplier(state: GameState, city: City, item: Productio
   const baseProduction = cityStats(state, city).yields.production;
   if (!civ || baseProduction <= 0) return 1;
   const flatCityStateBonus = cityStateProductionBonus(state, civ, city, item.kind);
-  const modifiedProduction = productionPerTurn(state, city, item) - flatCityStateBonus;
+  const modifiedProduction = productionPerTurn(state, city, item, baseProduction) - flatCityStateBonus;
   return Math.max(0, modifiedProduction / baseProduction);
 }
 
@@ -4002,6 +4004,20 @@ export function bestSettleSpot(
 ): Tile | null {
   const from = getTile(state, fromQ, fromR);
   if (!from) return null;
+  const civDef = CIV_BY_ID[civ.civ];
+  const uniqueUnitIds = [civDef?.uniqueUnit, civDef?.leaderUniqueUnit, ...(civDef?.additionalUniqueUnits ?? [])]
+    .filter((id): id is string => !!id);
+  const uniqueResourceTargets = new Set(uniqueUnitIds.map((id) => UNIT_BY_ID[id]).filter((unit) => {
+    if (!unit?.resource || unit.uniqueTo !== civ.civ ||
+        unit.unavailableToLeaderVariants?.includes(civ.leaderVariantId ?? '') ||
+        eraIndex(unit.era) > eraIndex(civ.era) + 1 ||
+        state.units.some((ownedUnit) => ownedUnit.owner === civ.id && ownedUnit.type === unit.id)) return false;
+    const resource = RESOURCE_BY_ID[unit.resource];
+    if (resource?.revealTech && !civ.techs.includes(resource.revealTech)) return false;
+    return gameHasExpansion(state, 'gatheringStorm')
+      ? (civ.strategicStockpile[unit.resource] ?? 0) < strategicResourceTargetForUnit(state, civ, unit)
+      : strategicResourceAccessCount(state, civ, unit.resource) < strategicResourceTargetForUnit(state, civ, unit);
+  }).map((unit) => unit!.resource!));
   let best: Tile | null = null;
   let bestScore = -Infinity;
   const reachableCandidates: { tile: Tile; score: number }[] = [];
@@ -4015,6 +4031,10 @@ export function bestSettleSpot(
     if (t.river) score += 8;
     if (t.freshWater) score += 6;
     if (t.hills) score += 3;
+    // Settlement can secure a missing resource for the civilization's own
+    // near-era unique unit. This is derived from unit metadata and applies to
+    // every UU resource, instead of naming civilizations in the city scorer.
+    if (t.resource && uniqueResourceTargets.has(t.resource)) score += 14;
     // Menelik's Council of Ministers scales Science and Culture from the
     // Faith output of cities founded on Hills. Prefer those sites, while also
     // valuing nearby Hills for the Rock-Hewn Church and the Ethiopian agenda.
@@ -4030,7 +4050,7 @@ export function bestSettleSpot(
       if (n.resource) {
         const r = RESOURCE_BY_ID[n.resource];
         if (r?.kind === 'luxury') score += 5;
-        else if (r?.kind === 'strategic') score += 4;
+        else if (r?.kind === 'strategic') score += 4 + (uniqueResourceTargets.has(n.resource) ? 10 : 0);
         else score += 2;
       }
       if (n.terrain === 'coast' || n.terrain === 'ocean') score += 1;

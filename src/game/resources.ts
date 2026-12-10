@@ -89,6 +89,17 @@ export function canAffordUnitResource(state: GameState, civ: Civ, unit: UnitDef,
   return (civ.strategicStockpile[unit.resource] ?? 0) >= unitStrategicResourceCost(state, unit, cityId, formationSize);
 }
 
+/** Strategic resource target for planning, trade reserves, and settlement site scoring. */
+export function strategicResourceTargetForUnit(state: GameState, civ: Civ, unit: UnitDef): number {
+  if (!unit.resource || unit.resourceRequiredRuleset && !rulesetIncludes(state, unit.resourceRequiredRuleset)) return 0;
+  if (gameHasExpansion(state, 'gatheringStorm')) return Math.max(10, (unit.resourceCost ?? 1) * 2);
+  const requiredDistrict = unit.domain === 'sea' ? 'harbor'
+    : unit.district === 'aerodrome' ? 'aerodrome' : 'encampment';
+  const hasTrainingDistrict = state.tiles.some((tile) => tile.owner === civ.id && tile.district?.complete && !tile.district.pillaged &&
+    (tile.district.type === requiredDistrict || DISTRICT_BY_ID[tile.district.type]?.replaces === requiredDistrict));
+  return hasTrainingDistrict ? 1 : 2;
+}
+
 /** Unit upgrades need resource access, but the Base/R&F district production gate does not apply. */
 export function hasUnitUpgradeResourceAccess(state: GameState, civ: Civ, unit: UnitDef): boolean {
   if (unit.resourceRequiredRuleset && !rulesetIncludes(state, unit.resourceRequiredRuleset)) return true;

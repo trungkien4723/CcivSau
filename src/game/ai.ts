@@ -1,6 +1,7 @@
 import type { City, Civ, DistrictType, GameState, PeaceDealTerms, SelectableVictoryType, Tile, TradeTableOffer, Unit, UnitDef } from './types';
 import { eraIndex, tileKey } from './types';
 import { UNIT_BY_ID, UNITS } from './data/units';
+import { CIV_BY_ID } from './data/civs';
 import { BUILDING_BY_ID } from './data/buildings';
 import { DISTRICT_BY_ID } from './data/districts';
 import { WONDER_BY_ID, WONDERS } from './data/wonders';
@@ -8,23 +9,28 @@ import { PROJECT_BY_ID } from './data/projects';
 import { TECH_BY_ID } from './data/techs';
 import { CIVIC_BY_ID } from './data/civics';
 import { GREAT_PERSON_BY_ID } from './data/greatPeople';
-import { RESOURCE_BY_ID } from './data/terrain';
+import { IMPROVEMENT_BY_ID, RESOURCE_BY_ID } from './data/terrain';
 import { hexDistance } from './hex';
 import {
   availableBuildingsForCity, availableDistrictsForCity, availableProjectsForCity, availableUnitsForCiv, cityIsBesieged,
   bestSettleSpot, buyWithFaith, buyWithGold, canFoundCity, districtCountForCity, findDistrictTile, findWonderTile, productionCost,
-  hasDistrict, maxDistricts, productionPerTurn, purchaseCostFaith, purchaseCostGold, queueItem, unitBuildBlocker, wonderAvailable,
+  hasDistrict, maxDistricts, productionPerTurn, purchaseCostFaith, purchaseCostGold, cityTilePurchaseBlocker,
+  cityTilePurchaseCost, purchaseCityTile, queueItem, cancelQueueItem, moveQueueItem,
+  productionQueueBlockerReason, unitBuildBlocker, wonderAvailable,
 } from './cities';
 import { buildingBaseYields, cityBuildings, cityStats, civYields } from './yields';
 import { hasGovernorPromotion } from './governors';
 import {
-  attackTargets, bestAttackOption, canAttackCity, canAttackDefensibleDistrict, canAttackUnit, canTheologicalCombat, cityBombardTargets, encampmentBombardTargets, oppidumBombardTargets, isRangedUnit,
+  attackTargets, bestAttackOption, canAttackCity, canAttackDefensibleDistrict, canAttackUnit, canTheologicalCombat, cityBombardTargets, combatPrediction, encampmentBombardTargets, oppidumBombardTargets, isRangedUnit,
+  civFieldStrengthEstimate,
   airPillageTargets, resolveAirPillage, resolveCityBombard, resolveCityCombat, resolveDefensibleDistrictCombat, resolveEncampmentBombard, resolveOppidumBombard, resolveTheologicalCombat, resolveUnitCombat, theologicalCombatPrediction,
+  type UnitAttackMode,
 } from './combat';
 import {
   availablePromotions, promotionsForFreeLevel, buildImprovement, buildMilitaryRoute, canBuildMilitaryRoad, canBuildRailroad, canCondemnHeretic, canHarvestFeature, harvestFeature, canParadropTo, canUseRoyalSociety, useRoyalSociety, paradropUnit, condemnHeretic, establishRouteWithUnit, foundCityWithUnit, moveAlongPath, promoteUnit,
   canHealReligiousUnits, canExcavateAntiquitySite, canConvertAdjacentBarbarians, convertAdjacentBarbarians,
   excavateAntiquitySite, healReligiousUnits, spreadReligionWithUnit, unitIsCivilian, validImprovementsForTile,
+  unitUpgradeInfos, upgradeUnit,
   formMovementEscort, movementEscortBlocker, releaseMovementEscort,
 } from './units';
 import {
@@ -42,31 +48,34 @@ import { activateGreatPersonUnit, availableGreatPeople, canActivateGreatPersonUn
 import { canDeclareGoldenAgeWar, canDeclareHolyWar, canDeclareLiberationWar, canDeclareTerritorialExpansionWar, canMakePeace, declareFriendship, declareWar, denounce, ensureDiplomacy, greetCiv, makePeace, sendEnvoy, toggleOpenBorders, type WarDeclarationType } from './diplomacy';
 import { formMilitaryFormation, formationBlocker, greatGeneralFormationTargets, retireGreatGeneralToFormation, greatAdmiralFormationTargets, retireGreatAdmiralToFleet } from './formations';
 import { adoptBestGovernment } from './politics';
-import { tradeRouteCapacity } from './trade';
+import { tradeRouteCapacity, tradeRouteOptions, routeYields } from './trade';
 import { scanBoosts } from './boosts';
 import { spawnUnit } from './spawn';
 import { RNG } from './rng';
 import { activateGreatWorkUnit, archaeologicalMuseumCapacity, canActivateGreatWorkUnit, greatWorkActivationTargets } from './greatWorks';
-import { strategicResourceAccessCount } from './resources';
+import { strategicResourceAccessCount, strategicResourceTargetForUnit } from './resources';
 import { gameHasExpansion } from './ruleset';
 import { agendaOpinion } from './agendas';
 import { createLuxuryResourceDeal, luxuryTradeOptions } from './luxuryDeals';
 import { ownedLuxuryCopies } from './luxuryDeals';
 import { tradeableResourceOptions, transferTradeResource } from './tradeTable';
-import { createAIPeaceOffer, resolveAIPeaceOffer } from './peaceDeals';
+import { createAIPeaceOffer, resolveAIPeaceOffer, shouldContinueDominationWar,
+  type AIPeaceOfferBlocker } from './peaceDeals';
 
 export type AITradeObservation = {
   buyerId: number;
   sellerId: number;
   resourceId: string;
   amount: number;
+  requestedAmount?: number;
   kind: 'luxury' | 'strategic';
-  outcome: 'no-stock' | 'reserved-for-own-demand' | 'offer-pending' | 'blocked-by-pending-offer' | 'completed' | 'transfer-failed';
+  outcome: 'no-stock' | 'reserved-for-own-demand' | 'blocked-by-war' | 'offer-pending' | 'blocked-by-pending-offer' | 'completed' | 'transfer-failed';
 };
 
 export type AITradeObserver = (state: GameState, civ: Civ, observation: AITradeObservation) => void;
-export type AIPeaceObservation = { offererId: number; recipientId: number; outcome: 'offered' | 'accepted' | 'rejected' | 'invalid';
-  terms?: PeaceDealTerms; balances?: { offererBefore: number; recipientBefore: number; offererAfter: number; recipientAfter: number } };
+export type AIPeaceObservation = { offererId: number; recipientId: number; outcome: 'offered' | 'accepted' | 'rejected' | 'invalid' | 'blocked';
+  reason?: AIPeaceOfferBlocker; terms?: PeaceDealTerms;
+  balances?: { offererBefore: number; recipientBefore: number; offererAfter: number; recipientAfter: number } };
 export type AIPeaceObserver = (state: GameState, civ: Civ, observation: AIPeaceObservation) => void;
 export type AIUnitTurnObservation = {
   unitId: number;
@@ -80,6 +89,7 @@ export type AIUnitTurnObservation = {
   escortedBefore: boolean;
   attacked: boolean;
   moved: boolean;
+  decisionEvents?: { reason: string; target?: { q: number; r: number } }[];
   decisionReason?: string;
   decisionTarget?: { q: number; r: number };
   skipReason?: 'escorted' | 'dead' | 'no-movement';
@@ -96,44 +106,172 @@ import { VICTORY_TYPES } from './types';
 import { victoryProgress } from './victory';
 import { tileAppeal } from './appeal';
 
-function chooseAIVictoryGoal(state: GameState, civ: Civ): SelectableVictoryType {
+export function aiVictoryGoalScores(state: GameState, civ: Civ): Record<SelectableVictoryType, number> {
   const enabled = state.victoryTypes?.length ? state.victoryTypes : VICTORY_TYPES;
   const yields = civYields(state, civ);
   const cities = state.cities.filter((city) => city.owner === civ.id);
   const progress = victoryProgress(state, civ);
   const wars = Object.values(civ.diplomacy).filter((relation) => relation.war).length;
-  const capturedCapitals = state.cities.filter((city) => city.originalCapital && city.owner === civ.id && city.originalOwner !== civ.id).length;
-  const scienceFocused = new Set(['babylon', 'korea', 'arabia', 'scotland', 'china']);
-  const cultureFocused = new Set(['greece', 'france', 'brazil', 'sweden', 'canada', 'khmer']);
-  const religionFocused = new Set(['georgia', 'india', 'ethiopia', 'mali', 'byzantium']);
-  const dominationFocused = new Set(['aztec', 'granColombia', 'hungary', 'macedon', 'mongolia', 'norway', 'rome', 'scythia', 'zulu']);
+  const capturedCapitals = state.cities.filter((city) => city.originalCapital && city.owner === civ.id &&
+    city.originalOwner !== civ.id && !getCiv(state, city.originalOwner)?.isCityState).length;
+  // Victory intent follows the empire's real output and current military
+  // position. Unique units, districts, improvements, and leader abilities
+  // affect those values through their normal game rules, so the same planner
+  // can adapt without a civilization-name whitelist.
   const enemyStrengths = state.civs.filter((other) => other.alive && !other.isCityState && other.id !== civ.id)
     .map((other) => militaryStrength(state, other));
   const relativeForce = militaryStrength(state, civ) / Math.max(1, ...enemyStrengths);
+  const uniqueBias = uniqueVictoryBias(state, civ);
   const scores: Record<SelectableVictoryType, number> = {
-    science: 7 + yields.science / 4 + civ.techs.length * 0.15 + progress.science * 0.35 + (scienceFocused.has(civ.civ) ? 5 : 0),
-    culture: 5 + yields.culture / 5 + yields.tourism / 3 + civ.greatWorks * 1.2 + progress.culture * 0.4 + (cultureFocused.has(civ.civ) ? 5 : 0),
-    // Religion-focused civilizations should consider a faith victory before
-    // founding a religion; a base score of 1 made their identity bonus too
-    // weak to compete with the generic Science score on turn 1.
-    religion: (civ.religion === null ? 4 : 12) + yields.faithIncome / 20 + progress.religion * 0.4 + (religionFocused.has(civ.civ) ? 5 : 0),
+    // Science's raw yield is naturally high from the first turn, so comparing
+    // its raw output against Culture's underweights cultural specialization.
+    // Keep the correction modest: the first goal-balance screen moved 14/18
+    // paired civs to Culture, so a large flat Culture bonus is not suitable.
+    science: 4.75 + yields.science / 3 + civ.techs.length * 0.13 + progress.science * 0.35 + uniqueBias.science,
+    culture: 4.25 + yields.culture / 3 + yields.tourism / 2 + civ.greatWorks * 1.2 + progress.culture * 0.4 + uniqueBias.culture,
+    religion: 2.25 + (civ.religion === null ? 0 : 7) + yields.faithIncome / 12 + progress.religion * 0.4 + uniqueBias.religion,
     // The victory-progress display starts at one captured capital (your own),
     // so use actual foreign capitals captured instead of its misleading baseline.
     // A small starting-army advantage is not, by itself, a credible domination
     // plan. Otherwise most civs lock into a military tech path, even when they
     // stay peaceful for 100 turns. Reward force only when it is clearly above
     // parity; active wars and captured capitals remain strong commitment cues.
-    domination: 3 + Math.min(6, Math.max(0, relativeForce - 1) * 3) + wars * 9 +
-      capturedCapitals * 12 + (dominationFocused.has(civ.civ) ? 5 : 0),
-    diplomatic: (gameHasExpansion(state, 'gatheringStorm') ? 6 : 0) + civ.diplomaticVictoryPoints * 2.5 + civ.diplomaticFavor / 100,
+    domination: 2.25 + Math.min(7, Math.max(0, relativeForce - 1.2) * 4.5) + wars * 7 +
+      capturedCapitals * 12 + uniqueBias.domination * 2.5,
+    diplomatic: (gameHasExpansion(state, 'gatheringStorm') ? 3.5 : 0) + civ.diplomaticVictoryPoints * 2.5 + civ.diplomaticFavor / 60 + uniqueBias.diplomatic,
     score: 2 + cities.length * 0.5 + cities.reduce((sum, city) => sum + city.pop * 0.1, 0) + progress.score / 50,
   };
+  return scores;
+}
+
+function chooseAIVictoryGoal(state: GameState, civ: Civ): SelectableVictoryType {
+  const enabled = state.victoryTypes?.length ? state.victoryTypes : VICTORY_TYPES;
+  const scores = aiVictoryGoalScores(state, civ);
   return enabled.slice().sort((a, b) => scores[b] - scores[a] || a.localeCompare(b))[0] ?? 'science';
+}
+
+function uniqueVictoryBias(state: GameState, civ: Civ): Record<'science' | 'culture' | 'religion' | 'domination' | 'diplomatic', number> {
+  const bias = { science: 0, culture: 0, religion: 0, domination: 0, diplomatic: 0 };
+  const civDef = CIV_BY_ID[civ.civ];
+  if (!civDef) return bias;
+  const yieldBias = (values?: Partial<Record<'science' | 'culture' | 'faith' | 'gold' | 'tourism', number>>) => {
+    if (!values) return;
+    bias.science += (values.science ?? 0) * 0.5;
+    bias.culture += (values.culture ?? 0) * 0.5 + (values.tourism ?? 0) * 0.3;
+    bias.religion += (values.faith ?? 0) * 0.4;
+    bias.diplomatic += (values.gold ?? 0) * 0.2;
+  };
+  const districtIds = [civDef.uniqueDistrict, ...(civDef.additionalUniqueDistricts ?? [])]
+    .filter((id): id is DistrictType => !!id);
+  for (const id of districtIds) {
+    const unique = DISTRICT_BY_ID[id];
+    if (!unique) continue;
+    yieldBias(unique.yields);
+  }
+  const improvementIds = [civDef.uniqueImprovement, ...(civDef.additionalUniqueImprovements ?? [])]
+    .filter((id): id is string => !!id);
+  for (const id of improvementIds) yieldBias(IMPROVEMENT_BY_ID[id]?.yields);
+  const buildingIds = [civDef.uniqueBuilding, civDef.leaderUniqueBuilding, ...(civDef.additionalUniqueBuildings ?? [])]
+    .filter((id): id is string => !!id);
+  for (const id of buildingIds) yieldBias(BUILDING_BY_ID[id]?.yields);
+
+  // Many implemented civilization abilities are represented as structured
+  // Mods. Fold those declared effects into the same goal dimensions so an
+  // empire whose unique kit boosts trade, culture, faith, science, or combat
+  // can plan around that actual strength before it has fully accumulated.
+  const mods = civDef.mods;
+  if (mods) {
+    bias.science += (mods.cityScience ?? 0) * 0.35 + (mods.empireScience ?? 0) * 0.35 +
+      (mods.sciencePct ?? 0) * 0.04 + (mods.eurekaPct ?? 0) * 0.03 +
+      (mods.greatScientistPoints ?? 0) * 0.1;
+    bias.culture += (mods.cityCulture ?? 0) * 0.35 + (mods.empireCulture ?? 0) * 0.35 +
+      (mods.culturePct ?? 0) * 0.04 + (mods.culturePerSpecialtyDistrict ?? 0) * 0.4 +
+      (mods.tourismPct ?? 0) * 0.035 + (mods.tradeRouteTourismPct ?? 0) * 0.025;
+    bias.religion += (mods.cityFaith ?? 0) * 0.35 + (mods.empireFaith ?? 0) * 0.35 +
+      (mods.faithPct ?? 0) * 0.04 + (mods.relicFaithPct ?? 0) * 0.02 +
+      (mods.greatProphetPoints ?? 0) * 0.1;
+    bias.domination += (mods.combat ?? 0) * 0.4 + (mods.rangedCombat ?? 0) * 0.3 +
+      (mods.vsCity ?? 0) * 0.25 + (mods.vsBarbarians ?? 0) * 0.15 +
+      (mods.militaryUnitProductionPct ?? 0) * 0.025 + (mods.siegeUnitProductionPct ?? 0) * 0.02 +
+      (mods.rangedUnitProductionPct ?? 0) * 0.02 + (mods.landFlankingBonusPct ?? 0) * 0.015;
+    bias.diplomatic += (mods.tradeRoutes ?? 0) * 1.5 + (mods.tradeGold ?? 0) * 0.2 +
+      (mods.tradeRouteYieldPct ?? 0) * 0.025 + (mods.influencePoints ?? 0) * 0.2 +
+      (mods.cityGold ?? 0) * 0.1 + (mods.empireGold ?? 0) * 0.1;
+  }
+
+  // Compare each declared Unique Unit with the unit it replaces. This lets a
+  // civ's actual catalog entry inform the shared victory planner without an
+  // identity check in AI code. Strength, mobility, flanking, experience,
+  // escort, and affordability are generic signals the unit system already
+  // exposes. Standalone Unique Units use the closest ordinary unit with the
+  // same military class, domain, and era as their baseline; otherwise units
+  // such as the War-Cart or Saka Horse Archer would contribute no military
+  // strategy signal simply because they replace no catalog entry.
+  for (const unique of uniqueMilitaryUnits(civ)) {
+    const base = unique.replaces ? UNIT_BY_ID[unique.replaces] : Object.values(UNIT_BY_ID)
+      .filter((unit) => !unit.uniqueTo && unit.domain === unique.domain && unit.class === unique.class &&
+        isMilitaryType(unit.id))
+      .sort((a, b) => Math.abs(eraIndex(a.era) - eraIndex(unique.era)) - Math.abs(eraIndex(b.era) - eraIndex(unique.era)) ||
+        Math.abs(a.cost - unique.cost) - Math.abs(b.cost - unique.cost) || a.id.localeCompare(b.id))[0];
+    if (!base) continue;
+    const techSteps = unique.tech && !civ.techs.includes(unique.tech)
+      ? techRoute(state, civ, unique.tech)?.length : 0;
+    const civicSteps = unique.civic && !civ.civics.includes(unique.civic)
+      ? civicRoute(state, civ, unique.civic)?.length : 0;
+    if (techSteps === undefined || civicSteps === undefined) continue;
+    const unlockSteps = techSteps + civicSteps;
+    const eraSteps = Math.max(0, eraIndex(unique.era) - eraIndex(civ.era));
+    // A distant UU should influence long-term planning without outweighing
+    // units the empire can field now. Research/civic distance and era gap are
+    // shared data signals, so every civilization follows the same rule.
+    const timingFactor = 1 / (1 + Math.max(0, unlockSteps - 1) * 0.22 + eraSteps * 0.6);
+    const canCaptureCity = unique.class === 'melee' || unique.class === 'antiCavalry' ||
+      unique.class === 'cavalry' && unique.cavalryRole !== 'ranged';
+    const strategicRoleFactor = unique.domain !== 'land' ? 0.2 : canCaptureCity ? 1 : 0.65;
+    const combatValue = (unit: UnitDef) => (unit.strength ?? 0) +
+      (unit.rangedStrength ?? unit.bombardStrength ?? 0) * 0.7 + unit.movement * 2 +
+      (unit.combatBonusVsUnits ?? 0) + (unit.districtAttackBonus ?? 0) * 0.5 +
+      (unit.combatXpBonusPct ?? 0) / 25 + (unit.flankingBonusPct ?? 0) / 50 +
+      (unit.movementEscortCapacity ?? 0) * 2 + (unit.pushesDefender ? 3 : 0) +
+      (unit.extraAttackIfMovementAllows ? 2 : 0) +
+      (unit.openTerrainMovementBonus ?? 0) * 2 + (unit.ignoresAntiCavalryBonus ? 3 : 0) +
+      (unit.ignoresUnitZoneOfControl ? 1.5 : 0) + (unit.ignoresWoodsMovement ? 1.5 : 0) +
+      (unit.ignoresHillsMovement ? 1 : 0) + (unit.canMoveAfterAttack ? 2 : 0);
+    const affordabilityBonus = Math.max(-4, Math.min(6, (base.cost - unique.cost) / 30));
+    // A better-than-baseline unique military unit is a strategic advantage,
+    // not merely a small tie-breaker. The previous /8 scale left even a
+    // resource-free, high-mobility Ancient UU far below Science's raw-yield
+    // score, so the AI never invested in the early military window it enables.
+    bias.domination += Math.max(0, combatValue(unique) - combatValue(base) + affordabilityBonus) / 4 *
+      timingFactor * strategicRoleFactor;
+  }
+  for (const key of Object.keys(bias) as (keyof typeof bias)[]) bias[key] = Math.min(4, bias[key]);
+  return bias;
 }
 
 function ensureAIVictoryGoal(state: GameState, civ: Civ): SelectableVictoryType {
   const enabled = state.victoryTypes?.length ? state.victoryTypes : VICTORY_TYPES;
-  if (!civ.aiVictoryGoal || !enabled.includes(civ.aiVictoryGoal)) civ.aiVictoryGoal = chooseAIVictoryGoal(state, civ);
+  const reassessAt = civ.flags.aiVictoryGoalReassessTurn ?? 0;
+  if (!civ.aiVictoryGoal || !enabled.includes(civ.aiVictoryGoal)) {
+    civ.aiVictoryGoal = chooseAIVictoryGoal(state, civ);
+    civ.flags.aiVictoryGoalReassessTurn = state.turn + 30;
+  } else if (state.turn >= reassessAt) {
+    const scores = aiVictoryGoalScores(state, civ);
+    const rankedGoals = enabled.slice().sort((a, b) => scores[b] - scores[a] || a.localeCompare(b));
+    const candidate = rankedGoals[0] ?? civ.aiVictoryGoal;
+    const currentScore = scores[civ.aiVictoryGoal] ?? Number.NEGATIVE_INFINITY;
+    const alternative = rankedGoals.find((goal) => goal !== civ.aiVictoryGoal);
+    civ.flags.aiVictoryGoalLead = alternative ? Math.round((currentScore - scores[alternative]) * 100) / 100 : 0;
+    civ.flags.aiVictoryGoalAlternative = alternative ? VICTORY_TYPES.indexOf(alternative) : -1;
+    if (candidate !== civ.aiVictoryGoal && scores[candidate] >= currentScore + 1.5) {
+      civ.aiVictoryGoal = candidate;
+      // Require a meaningful score lead and give the selected plan time to act
+      // before evaluating again; otherwise noisy output changes cause strategy
+      // churn without committing to a victory path.
+      civ.flags.aiVictoryGoalReassessTurn = state.turn + 30;
+      if (state.turn > 0) civ.flags.aiVictoryGoalChangedTurn = state.turn;
+    } else civ.flags.aiVictoryGoalReassessTurn = state.turn + 30;
+  }
   return civ.aiVictoryGoal;
 }
 
@@ -155,22 +293,311 @@ function preferredAITechGoal(state: GameState, civ: Civ, goal: SelectableVictory
   }
   if (goal === 'religion') return ['astrology', 'writing', 'education'].find(viable);
   if (goal === 'domination') {
+    const declaredUniqueUnitIds = new Set(uniqueMilitaryUnits(civ).map((unit) => unit.id));
     const candidates = Object.values(UNIT_BY_ID).filter((unit) => unit.tech &&
-      (!unit.uniqueTo || unit.uniqueTo === civ.civ) && ['melee', 'antiCavalry', 'ranged', 'siege', 'cavalry', 'navalMelee', 'navalRanged'].includes(unit.class) &&
+      (!unit.uniqueTo || declaredUniqueUnitIds.has(unit.id)) && ['melee', 'antiCavalry', 'ranged', 'siege', 'cavalry', 'navalMelee', 'navalRanged'].includes(unit.class) &&
       viable(unit.tech) && (unit.strength ?? 0) + (unit.rangedStrength ?? unit.bombardStrength ?? 0) > 0)
       .map((unit) => {
         const route = techRoute(state, civ, unit.tech!) ?? [];
         const strength = (unit.strength ?? 0) + (unit.rangedStrength ?? unit.bombardStrength ?? 0) * 0.65;
-        return { tech: unit.tech!, score: strength + eraIndex(unit.era) * 8 - route.length * 5 };
-      }).filter((candidate) => (techRoute(state, civ, candidate.tech)?.length ?? Infinity) <= 6 &&
-        eraIndex(TECH_BY_ID[candidate.tech]?.era ?? civ.era) <= eraIndex(civ.era) + 1)
+        const declaredUnique = declaredUniqueUnitIds.has(unit.id);
+        // Let a Domination civ plan toward its own catalogued UU from a
+        // slightly longer tech distance. This is still bounded by era and
+        // path length, so a distant unique cannot displace nearer military
+        // upgrades indefinitely; no civilization-specific branch is needed.
+        const uniqueReadinessBonus = declaredUnique ? 12 : 0;
+        return { tech: unit.tech!, score: strength + eraIndex(unit.era) * 8 - route.length * 5 + uniqueReadinessBonus,
+          declaredUnique };
+      }).filter((candidate) => (techRoute(state, civ, candidate.tech)?.length ?? Infinity) <= (candidate.declaredUnique ? 8 : 6) &&
+        eraIndex(TECH_BY_ID[candidate.tech]?.era ?? civ.era) <= eraIndex(civ.era) + (candidate.declaredUnique ? 2 : 1))
       .sort((a, b) => b.score - a.score || a.tech.localeCompare(b.tech));
-    if (candidates[0]) return candidates[0].tech;
+    const upgradeCandidates = state.units.filter((unit) => unit.owner === civ.id &&
+      ['melee', 'antiCavalry', 'ranged', 'siege', 'cavalry', 'navalMelee', 'navalRanged'].includes(UNIT_BY_ID[unit.type]?.class ?? ''))
+      .flatMap((unit) => {
+        const current = UNIT_BY_ID[unit.type];
+        if (!current) return [];
+        const currentValue = (def: UnitDef) => (def.strength ?? 0) +
+          (def.rangedStrength ?? def.bombardStrength ?? 0) * 0.72 + def.movement * 3 + eraIndex(def.era) * 4;
+        return unitUpgradeInfos(state, unit).filter((info) => info.target.tech && viable(info.target.tech) &&
+          info.reason === `Requires ${TECH_BY_ID[info.target.tech]?.name ?? info.target.tech}.` &&
+          currentValue(info.target) >= currentValue(current) + 6)
+          .map((info) => {
+            const tech = info.target.tech!;
+            const route = techRoute(state, civ, tech) ?? [];
+            const improvement = currentValue(info.target) - currentValue(current);
+            const duplicateCount = state.units.filter((owned) => owned.owner === civ.id && owned.type === current.id).length;
+            const uniqueBonus = current.uniqueTo === civ.civ ? 8 : 0;
+            return { tech, score: improvement + eraIndex(info.target.era) * 4 +
+              Math.min(12, duplicateCount * 3) + uniqueBonus - route.length * 5 };
+          });
+      }).filter((candidate) => (techRoute(state, civ, candidate.tech)?.length ?? Infinity) <= 8 &&
+        eraIndex(TECH_BY_ID[candidate.tech]?.era ?? civ.era) <= eraIndex(civ.era) + 2)
+      .sort((a, b) => b.score - a.score || a.tech.localeCompare(b.tech));
+    // Compare UU unlocks and practical upgrades on the same score scale.
+    // Returning the top upgrade unconditionally made the first eligible
+    // upgrade hide stronger civ-specific units from the research planner.
+    const best = [...candidates, ...upgradeCandidates]
+      .sort((a, b) => b.score - a.score || a.tech.localeCompare(b.tech))[0];
+    if (best) return best.tech;
   }
   return availableTechs(state, civ).sort((a, b) => (TECH_BY_ID[a]?.cost ?? 0) - (TECH_BY_ID[b]?.cost ?? 0))[0];
 }
 
+function uniqueMilitaryUnits(civ: Civ): UnitDef[] {
+  const civDef = CIV_BY_ID[civ.civ];
+  if (!civDef) return [];
+  const unitIds = [civDef.uniqueUnit, civDef.leaderUniqueUnit, ...(civDef.additionalUniqueUnits ?? [])]
+    .filter((id): id is string => !!id);
+  return [...new Set(unitIds)].map((id) => UNIT_BY_ID[id]).filter((unit): unit is UnitDef =>
+    !!unit && isMilitaryType(unit.id) && unit.uniqueTo === civ.civ &&
+    !unit.unavailableToLeaderVariants?.includes(civ.leaderVariantId ?? ''),
+  );
+}
+
+function trimExcessQueuedUniqueMilitaryUnits(state: GameState, civ: Civ): void {
+  const uniqueIds = new Set(uniqueMilitaryUnits(civ).map((unit) => unit.id));
+  if (!uniqueIds.size) return;
+  const fielded = state.units.filter((unit) => unit.owner === civ.id && uniqueIds.has(unit.type)).length;
+  const activeWar = Object.values(civ.diplomacy).some((relation) => relation.war);
+  const target = civ.aiVictoryGoal === 'domination' && activeWar ? 2 : 1;
+  const keepCount = Math.max(0, target - fielded);
+  const queued = state.cities.filter((city) => city.owner === civ.id).flatMap((city) =>
+    city.production.flatMap((item, index) => item.kind === 'unit' && uniqueIds.has(item.id)
+      ? [{ city, index, progressRatio: item.progress / Math.max(1, productionCost(state, city, item)) }]
+      : []));
+  // Preserve the most advanced Unique Unit commitment and bank redundant
+  // copies. The general wartime force builder also scores unique units, so a
+  // single-package cap must be enforced across every production path and
+  // repaired in saves that already contain duplicate queues.
+  const keep = new Set(queued.slice().sort((a, b) => b.progressRatio - a.progressRatio ||
+    a.city.id - b.city.id || a.index - b.index).slice(0, keepCount));
+  for (const entry of queued.slice().sort((a, b) => b.city.id - a.city.id || b.index - a.index)) {
+    if (!keep.has(entry)) cancelQueueItem(state, entry.city, entry.index);
+  }
+}
+
+function uniqueMilitaryWarPackage(state: GameState, civ: Civ, city?: City): {
+  fielded: boolean;
+  pending: boolean;
+  trainable?: UnitDef;
+} {
+  // A Unique Unit does not become unavailable merely because the empire has
+  // entered a later Era. Let the real unlock/obsolescence/resource checks
+  // below decide whether it can still be trained; this keeps early UUs such
+  // as Rome's Legion in the shared planner instead of silently dropping them.
+  const relevant = uniqueMilitaryUnits(civ).filter((unit) =>
+    !(unit.obsoleteTech && civ.techs.includes(unit.obsoleteTech)) &&
+    !(unit.obsoleteCivic && civ.civics.includes(unit.obsoleteCivic)));
+  const ids = new Set(relevant.map((unit) => unit.id));
+  const fieldedCount = state.units.filter((unit) => unit.owner === civ.id && ids.has(unit.type)).length;
+  const pendingCount = state.cities.filter((ownedCity) => ownedCity.owner === civ.id)
+    .reduce((count, ownedCity) => count + ownedCity.production.filter((item) =>
+      item.kind === 'unit' && ids.has(item.id)).length, 0);
+  const fielded = fieldedCount > 0;
+  const pending = pendingCount > 0;
+  const activeWar = Object.values(civ.diplomacy).some((relation) => relation.war);
+  const targetCount = civ.aiVictoryGoal === 'domination' && activeWar ? 2 : 1;
+  // Finish one committed Unique Unit before queuing another. Otherwise every
+  // idle city can append a second UU behind a long generic production queue,
+  // leaving neither unit deployed during a short campaign.
+  if (pendingCount > 0 || fieldedCount >= targetCount) return { fielded, pending };
+  const candidates = relevant.filter((unit) => {
+    const canQueue = (ownedCity: City) => !unitBuildBlocker(state, civ, unit, ownedCity) &&
+      !productionQueueBlockerReason(state, ownedCity, { kind: 'unit', id: unit.id, progress: 0 });
+    return city ? canQueue(city) : state.cities.some((ownedCity) => ownedCity.owner === civ.id && canQueue(ownedCity));
+  });
+  const trainable = candidates.sort((a, b) => eraIndex(b.era) - eraIndex(a.era) || a.cost - b.cost || a.id.localeCompare(b.id))[0];
+  return { fielded, pending, trainable };
+}
+
+function prioritizeQueuedUniqueMilitaryUnit(state: GameState, civ: Civ, city: City): boolean {
+  if (civ.aiVictoryGoal !== 'domination' || !Object.values(civ.diplomacy).some((relation) => relation.war)) return false;
+  const ids = new Set(uniqueMilitaryUnits(civ).map((unit) => unit.id));
+  const fieldedCount = state.units.filter((unit) => unit.owner === civ.id && ids.has(unit.type)).length;
+  if (fieldedCount >= 2) return false;
+  const queuedIndex = city.production.findIndex((item) => item.kind === 'unit' && ids.has(item.id) &&
+    UNIT_BY_ID[item.id] && !unitBuildBlocker(state, civ, UNIT_BY_ID[item.id]!, city));
+  if (queuedIndex <= 0) return false;
+  moveQueueItem(state, city, queuedIndex, -queuedIndex);
+  return true;
+}
+
+function uniqueResourceUnitUndeployed(state: GameState, civ: Civ, resourceId: string): boolean {
+  return uniqueMilitaryUnits(civ).some((unit) => unit.resource === resourceId &&
+    !(unit.obsoleteTech && civ.techs.includes(unit.obsoleteTech)) &&
+    !(unit.obsoleteCivic && civ.civics.includes(unit.obsoleteCivic)) &&
+    !state.units.some((ownedUnit) => ownedUnit.owner === civ.id && ownedUnit.type === unit.id));
+}
+
+/** Declared resource-gated Unique Units relevant to the current era/research plan. */
+function uniqueMilitaryUnitsRelevantSoon(state: GameState, civ: Civ): UnitDef[] {
+  const researchDistance = civ.aiVictoryGoal === 'domination' ? 8 : 4;
+  return uniqueMilitaryUnits(civ)
+    .filter((unit) => unit.resource && RESOURCE_BY_ID[unit.resource]?.kind === 'strategic' &&
+      eraIndex(unit.era) >= eraIndex(civ.era) - 1 && eraIndex(unit.era) <= eraIndex(civ.era) + 1 && (
+        !unit.tech || civ.techs.includes(unit.tech) ||
+        (techRoute(state, civ, unit.tech)?.length ?? Infinity) <= researchDistance
+      ) && (!unit.civic || civ.civics.includes(unit.civic) ||
+        (civicRoute(state, civ, unit.civic)?.length ?? Infinity) <= researchDistance) &&
+      !(unit.obsoleteTech && civ.techs.includes(unit.obsoleteTech)) &&
+      !(unit.obsoleteCivic && civ.civics.includes(unit.obsoleteCivic)));
+}
+
+function missingUniqueUnitResources(state: GameState, civ: Civ): Set<string> {
+  return new Set(uniqueMilitaryUnitsRelevantSoon(state, civ)
+    .filter((unit) =>
+      (!RESOURCE_BY_ID[unit.resource!]?.revealTech || civ.techs.includes(RESOURCE_BY_ID[unit.resource!]!.revealTech!)) &&
+      !state.units.some((ownedUnit) => ownedUnit.owner === civ.id && ownedUnit.type === unit.id) &&
+      !state.cities.some((city) => city.owner === civ.id && city.production.some((item) => item.kind === 'unit' && item.id === unit.id)) &&
+      (gameHasExpansion(state, 'gatheringStorm')
+        ? (civ.strategicStockpile[unit.resource!] ?? 0) < strategicResourceTargetForUnit(state, civ, unit)
+        : strategicResourceAccessCount(state, civ, unit.resource!) < strategicResourceTargetForUnit(state, civ, unit)))
+    .map((unit) => unit.resource!));
+}
+
+function uniqueResourceDistrictPlan(state: GameState, civ: Civ): { cityId: number; district: DistrictType;
+  q: number; r: number; unitId: string } | undefined {
+  if (gameHasExpansion(state, 'gatheringStorm')) return undefined;
+  const cities = state.cities.filter((city) => city.owner === civ.id);
+  if (!cities.length) return undefined;
+  const units = uniqueMilitaryUnits(civ).filter((unit) => unit.resource &&
+    availableUnitsForCiv(state, civ).some((available) => available.id === unit.id) &&
+    !state.units.some((owned) => owned.owner === civ.id && owned.type === unit.id) &&
+    strategicResourceAccessCount(state, civ, unit.resource) === 1)
+    .sort((a, b) => a.cost - b.cost || a.id.localeCompare(b.id));
+  for (const unit of units) {
+    const queuedCities = cities.filter((city) => city.production.some((item) => item.kind === 'unit' && item.id === unit.id));
+    const candidates = queuedCities.length ? queuedCities : cities;
+    const blockers = candidates.map((city) => ({ city, reason: unitBuildBlocker(state, civ, unit, city) }));
+    if (blockers.some(({ reason }) => !reason)) continue;
+    const blockedHere = blockers.filter(({ reason }) => reason?.startsWith('Requires 2 improved ') && reason.includes('in this city.'));
+    if (!blockedHere.length) continue;
+    const baseDistrict = unit.district
+      ? (DISTRICT_BY_ID[unit.district]?.replaces ?? unit.district)
+      : unit.domain === 'sea' ? 'harbor' : unit.domain === 'air' ? 'aerodrome' : 'encampment';
+    // Once one eligible city has committed the required training District,
+    // keep that single plan. Without this early return, another city's higher
+    // production could cause the UU planner to queue a duplicate District
+    // before the first one completes.
+    const queuedPlan = blockedHere.flatMap(({ city }) => {
+      const queuedDistrict = city.production.find((item) => item.kind === 'district' &&
+        (DISTRICT_BY_ID[item.id as DistrictType]?.replaces ?? item.id) === baseDistrict &&
+        item.q !== undefined && item.r !== undefined);
+      return queuedDistrict?.kind === 'district' && queuedDistrict.q !== undefined && queuedDistrict.r !== undefined
+        ? [{ cityId: city.id, district: queuedDistrict.id as DistrictType,
+          q: queuedDistrict.q, r: queuedDistrict.r, unitId: unit.id, production: cityStats(state, city).yields.production }]
+        : [];
+    }).sort((a, b) => b.production - a.production || a.cityId - b.cityId)[0];
+    if (queuedPlan) return queuedPlan;
+    const target = blockedHere.flatMap(({ city }) => {
+      const queuedDistrict = city.production.find((item) => item.kind === 'district' &&
+        (DISTRICT_BY_ID[item.id as DistrictType]?.replaces ?? item.id) === baseDistrict);
+      if (queuedDistrict?.kind === 'district' && queuedDistrict.q !== undefined && queuedDistrict.r !== undefined) {
+        return [{ cityId: city.id, district: queuedDistrict.id as DistrictType,
+          q: queuedDistrict.q, r: queuedDistrict.r, unitId: unit.id, production: cityStats(state, city).yields.production }];
+      }
+      if (hasDistrict(state, city, unit.district ?? baseDistrict as DistrictType)) return [];
+      return availableDistrictsForCity(state, city)
+      .filter((district) => (DISTRICT_BY_ID[district]?.replaces ?? district) === baseDistrict)
+      .flatMap((district) => {
+        const tile = findDistrictTile(state, city, district);
+        return tile ? [{ cityId: city.id, district, q: tile.q, r: tile.r,
+          unitId: unit.id, production: cityStats(state, city).yields.production }] : [];
+      });
+    }).sort((a, b) => b.production - a.production || a.cityId - b.cityId)[0];
+    if (target) return target;
+  }
+  return undefined;
+}
+
+function uniqueBuildingIds(civ: Civ): string[] {
+  const civDef = CIV_BY_ID[civ.civ];
+  return [...new Set([civDef?.uniqueBuilding, civDef?.leaderUniqueBuilding,
+    ...(civDef?.additionalUniqueBuildings ?? [])].filter((id): id is string => !!id))];
+}
+
+function uniqueDistrictIds(civ: Civ): Set<DistrictType> {
+  const civDef = CIV_BY_ID[civ.civ];
+  return new Set([civDef?.uniqueDistrict, ...(civDef?.additionalUniqueDistricts ?? [])]
+    .filter((id): id is DistrictType => !!id && id in DISTRICT_BY_ID));
+}
+
+function uniqueImprovementIds(civ: Civ): string[] {
+  const civDef = CIV_BY_ID[civ.civ];
+  return [...new Set([civDef?.uniqueImprovement, ...(civDef?.additionalUniqueImprovements ?? [])]
+    .filter((id): id is string => !!id))];
+}
+
+function preferredUniqueTechGoal(state: GameState, civ: Civ): string | undefined {
+  const viable = (id: string | undefined) => !!id && !civ.techs.includes(id) && !!techRoute(state, civ, id);
+  const uniqueDistrictTechGoals = [...uniqueDistrictIds(civ)]
+    .map((id) => DISTRICT_BY_ID[id]?.tech)
+    .filter((id): id is string => viable(id))
+    .sort((a, b) => (techRoute(state, civ, a)?.length ?? Infinity) - (techRoute(state, civ, b)?.length ?? Infinity) ||
+      (TECH_BY_ID[a]?.cost ?? Infinity) - (TECH_BY_ID[b]?.cost ?? Infinity) || a.localeCompare(b));
+  const uniqueBuildingDistrictTechGoals = uniqueBuildingIds(civ)
+    .map((id) => BUILDING_BY_ID[id]?.district ? DISTRICT_BY_ID[BUILDING_BY_ID[id]!.district!]?.tech : undefined)
+    .filter((id): id is string => viable(id));
+  const uniqueBuildingTechGoals = uniqueBuildingIds(civ).map((id) => BUILDING_BY_ID[id]?.tech)
+    .filter((id): id is string => viable(id));
+  const uniqueImprovementTechGoals = uniqueImprovementIds(civ)
+    .map((id) => IMPROVEMENT_BY_ID[id]?.tech)
+    .filter((id): id is string => viable(id));
+  // Resource-gated UUs sometimes unlock with a Civic instead of a Technology.
+  // If their Strategic Resource is still hidden, research the resource's
+  // reveal Technology so the AI can find, improve, trade, or settle for it.
+  const uniqueUnitResourceTechGoals = uniqueMilitaryUnits(civ)
+    .filter((unit) => unit.resource && eraIndex(unit.era) >= eraIndex(civ.era) - 1 &&
+      eraIndex(unit.era) <= eraIndex(civ.era) + 1 &&
+      !state.units.some((ownedUnit) => ownedUnit.owner === civ.id && ownedUnit.type === unit.id) &&
+      !(unit.obsoleteTech && civ.techs.includes(unit.obsoleteTech)) &&
+      !(unit.obsoleteCivic && civ.civics.includes(unit.obsoleteCivic)) &&
+      strategicResourceAccessCount(state, civ, unit.resource) < 1)
+    .map((unit) => RESOURCE_BY_ID[unit.resource!]?.revealTech)
+    .filter((id): id is string => viable(id))
+    .sort((a, b) => (techRoute(state, civ, a)?.length ?? Infinity) - (techRoute(state, civ, b)?.length ?? Infinity) || a.localeCompare(b));
+  // A civilization's replacement military unit is part of its kit even when
+  // it is pursuing Science, Culture, or another victory. Route toward a
+  // relevant, near-era UU for every AI; war readiness remains a separate
+  // domination decision.
+  const uniqueUnitGoals = uniqueMilitaryUnits(civ)
+    .filter((unit) => unit.tech && eraIndex(unit.era) >= eraIndex(civ.era) - 1 && viable(unit.tech))
+    .map((unit) => ({ tech: unit.tech!, eraGap: Math.max(0, eraIndex(unit.era) - eraIndex(civ.era)), cost: unit.cost }));
+  const uniqueUnitGoal = uniqueUnitGoals.sort((a, b) => a.eraGap - b.eraGap || a.cost - b.cost || a.tech.localeCompare(b.tech))[0]?.tech;
+  const candidates = [
+    uniqueDistrictTechGoals[0],
+    ...uniqueBuildingDistrictTechGoals,
+    ...uniqueUnitResourceTechGoals,
+    uniqueUnitGoal,
+    ...uniqueBuildingTechGoals,
+    ...uniqueImprovementTechGoals,
+  ].filter((id): id is string => viable(id));
+  return candidates[0];
+}
+
+function preferredUniqueCivicGoal(state: GameState, civ: Civ): string | undefined {
+  const viable = (id: string) => !civ.civics.includes(id) && !!civicRoute(state, civ, id);
+  const uniqueUnitCivic = uniqueMilitaryUnits(civ)
+    .filter((unit) => unit.civic && eraIndex(unit.era) >= eraIndex(civ.era) - 1 && viable(unit.civic))
+    .sort((a, b) => eraIndex(a.era) - eraIndex(b.era) || a.cost - b.cost || a.id.localeCompare(b.id))[0]?.civic;
+  if (uniqueUnitCivic) return uniqueUnitCivic;
+  const uniqueDistrictCivic = [...uniqueDistrictIds(civ)]
+    .map((id) => DISTRICT_BY_ID[id]?.civic)
+    .filter((id): id is string => !!id && viable(id))
+    .sort((a, b) => (civicRoute(state, civ, a)?.length ?? Infinity) - (civicRoute(state, civ, b)?.length ?? Infinity) ||
+      (CIVIC_BY_ID[a]?.cost ?? Infinity) - (CIVIC_BY_ID[b]?.cost ?? Infinity) || a.localeCompare(b))[0];
+  if (uniqueDistrictCivic) return uniqueDistrictCivic;
+  const uniqueContentCivic = [...uniqueBuildingIds(civ).map((id) => BUILDING_BY_ID[id]?.civic),
+    ...uniqueImprovementIds(civ).map((id) => IMPROVEMENT_BY_ID[id]?.civic)]
+    .filter((id): id is string => !!id && viable(id))
+    .sort((a, b) => (civicRoute(state, civ, a)?.length ?? Infinity) - (civicRoute(state, civ, b)?.length ?? Infinity) ||
+      (CIVIC_BY_ID[a]?.cost ?? Infinity) - (CIVIC_BY_ID[b]?.cost ?? Infinity) || a.localeCompare(b))[0];
+  return uniqueContentCivic;
+}
+
 function preferredAICivicGoal(state: GameState, civ: Civ, goal: SelectableVictoryType): string | undefined {
+  const uniqueCivic = preferredUniqueCivicGoal(state, civ);
+  if (uniqueCivic) return uniqueCivic;
   const viable = (id: string) => !civ.civics.includes(id) && !!civicRoute(state, civ, id);
   // Drama and Poetry is an early, low-cost branch from the shared civic tree.
   // Prefer it before the ninth Civic, then resume the selected victory path.
@@ -184,6 +611,14 @@ function preferredAICivicGoal(state: GameState, civ: Civ, goal: SelectableVictor
     score: ['globalization', 'capitalism', 'enlightenment'],
   };
   return priorities[goal]?.find(viable) ?? availableCivics(state, civ).sort((a, b) => (CIVIC_BY_ID[a]?.cost ?? 0) - (CIVIC_BY_ID[b]?.cost ?? 0))[0];
+}
+
+function preferredAIFoundationCivic(state: GameState, civ: Civ): string | undefined {
+  const dramaPoetry = CIVIC_BY_ID.dramaPoetry;
+  if (civ.civics.length < 9 && dramaPoetry && !civ.civics.includes(dramaPoetry.id) &&
+      civicRoute(state, civ, dramaPoetry.id)) return dramaPoetry.id;
+  return availableCivics(state, civ)
+    .sort((a, b) => (CIVIC_BY_ID[a]?.cost ?? 0) - (CIVIC_BY_ID[b]?.cost ?? 0) || a.localeCompare(b))[0];
 }
 
 function isMilitaryType(type: string): boolean {
@@ -206,6 +641,19 @@ function queuedMilitaryCount(state: GameState, civ: Civ): number {
   }, 0);
 }
 
+function uniqueDistrictCommitted(state: GameState, civ: Civ, districtType: string): boolean {
+  const ownedCities = state.cities.filter((city) => city.owner === civ.id);
+  return state.tiles.some((tile) => tile.owner === civ.id && tile.district?.complete && !tile.district.pillaged &&
+    (DISTRICT_BY_ID[tile.district.type]?.replaces ?? tile.district.type) === districtType) ||
+    ownedCities.some((city) => city.production.some((item) => item.kind === 'district' &&
+      (DISTRICT_BY_ID[item.id as DistrictType]?.replaces ?? item.id) === districtType));
+}
+
+function uniqueBuildingCommitted(state: GameState, civ: Civ, buildingId: string): boolean {
+  return state.cities.some((city) => city.owner === civ.id &&
+    (cityBuildings(state, city).includes(buildingId) || city.production.some((item) => item.kind === 'building' && item.id === buildingId)));
+}
+
 function holySiteCommitments(state: GameState, civ: Civ): number {
   return state.cities.filter((city) => city.owner === civ.id && (
     hasDistrict(state, city, 'holySite') || city.production.some((item) => item.kind === 'district' &&
@@ -213,15 +661,8 @@ function holySiteCommitments(state: GameState, civ: Civ): number {
   )).length;
 }
 
-function militaryStrength(state: GameState, civ: Civ): number {
-  let total = 0;
-  for (const u of state.units) {
-    if (u.owner !== civ.id) continue;
-    const def = UNIT_BY_ID[u.type];
-    if (!def) continue;
-    total += (def.strength ?? 0) + (def.rangedStrength ?? def.bombardStrength ?? 0) * 0.5;
-  }
-  return total;
+function militaryStrength(state: GameState, civ: Civ, opponentId?: number): number {
+  return civFieldStrengthEstimate(state, civ.id, opponentId);
 }
 
 function nearestOwnCity(state: GameState, civ: Civ, from: Tile, unit?: Unit): City | undefined {
@@ -259,6 +700,12 @@ function nearestEnemyCity(state: GameState, civ: Civ, from: Tile): City | undefi
 const AI_WAR_RALLY_TARGET_FLAG = 'aiWarRallyTargetCiv';
 const AI_WAR_RALLY_STARTED_FLAG = 'aiWarRallyStartedTurn';
 
+function canAIUnitCaptureCity(unit: Unit): boolean {
+  const def = UNIT_BY_ID[unit.type];
+  return !!def && (def.class === 'melee' || def.class === 'antiCavalry' ||
+    def.class === 'cavalry' && def.cavalryRole !== 'ranged');
+}
+
 function clearAIWarRally(civ: Civ): void {
   delete civ.flags[AI_WAR_RALLY_TARGET_FLAG];
   delete civ.flags[AI_WAR_RALLY_STARTED_FLAG];
@@ -272,6 +719,31 @@ function aiWarRallyCity(state: GameState, civ: Civ, targetCivId: number): City |
       (home ? hexDistance(home.q, home.r, a.q, a.r) - hexDistance(home.q, home.r, b.q, b.r) : 0) || a.id - b.id)[0];
 }
 
+/** A Domination army must reclaim its own original Capital before opening another capital front. */
+function aiDominationCapitalTarget(state: GameState, civ: Civ, unit: Unit): City | undefined {
+  // City-States have original capitals too, but capturing them does not count
+  // toward a Domination victory. Do not let their capitals displace a major's
+  // required capital as the army's primary conquest target.
+  return state.cities.filter((city) => city.originalCapital && city.owner !== civ.id &&
+    !getCiv(state, city.originalOwner)?.isCityState && civ.diplomacy[city.owner]?.war)
+    .sort((a, b) => Number(b.originalOwner === civ.id) - Number(a.originalOwner === civ.id) ||
+      hexDistance(unit.q, unit.r, a.q, a.r) - hexDistance(unit.q, unit.r, b.q, b.r) || a.id - b.id)[0];
+}
+
+function aiCapturedCapitalToGarrison(state: GameState, civ: Civ): City | undefined {
+  return state.cities.filter((city) => city.originalCapital && city.owner === civ.id && city.originalOwner !== civ.id &&
+    !getCiv(state, city.originalOwner)?.isCityState &&
+    civ.diplomacy[city.originalOwner]?.war)
+    .sort((a, b) => {
+      const nearestEnemyDistance = (city: City) => {
+        const originalOwner = state.civs.find((candidate) => candidate.id === city.originalOwner);
+        return originalOwner ? Math.min(Infinity, ...militaryUnits(state, originalOwner)
+          .map((enemy) => hexDistance(enemy.q, enemy.r, city.q, city.r))) : Infinity;
+      };
+      return nearestEnemyDistance(a) - nearestEnemyDistance(b) || a.id - b.id;
+    })[0];
+}
+
 function aiWarFrontReady(state: GameState, civ: Civ, targetCivId: number): boolean {
   const city = aiWarRallyCity(state, civ, targetCivId);
   if (!city) return false;
@@ -279,7 +751,38 @@ function aiWarFrontReady(state: GameState, civ: Civ, targetCivId: number): boole
   // A Domination-focused leader commits its prepared land force when the
   // civilizations meet; waiting for units to cross closed borders before
   // declaring can strand the army in a long pre-war staging loop.
-  if (civ.aiVictoryGoal === 'domination') return army.length >= 3;
+  if (civ.aiVictoryGoal === 'domination') {
+    const uniquePackage = uniqueMilitaryWarPackage(state, civ);
+    const activeUniqueResourceDeal = (state.strategicResourceAccessDeals ?? []).some((deal) => {
+        const concernsPair = deal.sellerId === civ.id && deal.buyerId === targetCivId ||
+          deal.buyerId === civ.id && deal.sellerId === targetCivId;
+        const seller = state.civs.find((candidate) => candidate.id === deal.sellerId);
+        const buyer = state.civs.find((candidate) => candidate.id === deal.buyerId);
+        return concernsPair && deal.turnsRemaining > 0 && !!seller && !!buyer &&
+          (uniqueResourceUnitUndeployed(state, seller, deal.resourceId) ||
+            uniqueResourceUnitUndeployed(state, buyer, deal.resourceId));
+      });
+    // If a useful Unique Unit is unlocked or already being produced, stage
+    // the campaign until one reaches the field. This lets an active resource
+    // deal turn into a real unit instead of being canceled by the declaration.
+    // A researched resource-gated unique may still be a few technologies away;
+    // keep the supplying partner at peace until that deal expires or the unit
+    // has actually deployed, so the resource doesn't vanish mid-preparation.
+    if (activeUniqueResourceDeal || !uniquePackage.fielded && (uniquePackage.pending || uniquePackage.trainable)) return false;
+    // A city assault needs two nearby capturers and siege support that can
+    // reach the front. Counting units anywhere in the empire lets a distant
+    // Catapult satisfy readiness; it then spends dozens of turns walking while
+    // the lone forward attacker loses health and cities heal between strikes.
+    const capturers = army.filter(canAIUnitCaptureCity).length;
+    const siegeUnits = army.filter((unit) => UNIT_BY_ID[unit.type]?.class === 'siege').length;
+    const stagingRange = 8;
+    const nearbyCapturers = army.filter((unit) => canAIUnitCaptureCity(unit) &&
+      hexDistance(unit.q, unit.r, city.q, city.r) <= stagingRange).length;
+    const nearbySiege = army.filter((unit) => UNIT_BY_ID[unit.type]?.class === 'siege' &&
+      hexDistance(unit.q, unit.r, city.q, city.r) <= stagingRange).length;
+    return army.length >= 4 && capturers >= 2 && siegeUnits >= 1 &&
+      nearbyCapturers >= 2 && nearbySiege >= 1;
+  }
   // Before war, the opponent's borders make its city-adjacent tiles illegal
   // destinations. Measure arrival at the nearest staging ring instead of
   // requiring a path onto a foreign tile that cannot legally be entered yet.
@@ -335,14 +838,47 @@ function moveToward(state: GameState, unit: Unit, q: number, r: number, maxCost?
   return moveAlongPath(state, unit, path.tiles);
 }
 
+function attackAICityIfSafe(state: GameState, unit: Unit, city: City, mode?: UnitAttackMode,
+  traceDecision?: AIUnitDecisionTrace): boolean {
+  if (!canAttackCity(state, unit, city, false, mode)) {
+    traceDecision?.(`domination-capital-strike-unavailable:${unit.type}:${city.id}`);
+    return false;
+  }
+  const prediction = combatPrediction(state, unit, city, mode);
+  const projectedUnitRetaliation = state.units.reduce((damage, enemy) => {
+    if (enemy.owner !== city.owner || !isMilitary(enemy) || enemy.hp <= 0) return damage;
+    // Enemy units have another turn before this attacker can act again. Restore
+    // their normal movement/attack readiness for a conservative estimate of
+    // which units already in range can join the city in killing the capturer.
+    const response = { ...enemy, moves: enemy.maxMoves, hasAttacked: false,
+      movedThisTurn: false, hasMovedThisTurn: false };
+    if (!canAttackUnit(state, response, unit)) return damage;
+    return damage + combatPrediction(state, response, unit).estimatedDamage;
+  }, 0);
+  // Preserve city-capturers and siege weapons when the city plus units in range
+  // can kill them. Siege bombardment is ranged damage, but the slow unit itself
+  // is exposed to enemy-unit retaliation and must not be treated like a mobile
+  // Archer that can safely fire from a distant position.
+  const siegeUnit = UNIT_BY_ID[unit.type]?.class === 'siege';
+  if ((!isRangedUnit(unit) || siegeUnit) &&
+      prediction.estimatedRetaliation + projectedUnitRetaliation >= unit.hp &&
+      city.hp > prediction.estimatedCityDamage) {
+    traceDecision?.(`domination-capital-strike-held:${unit.type}:${city.id}:city=${prediction.estimatedCityDamage}:` +
+      `cityRet=${prediction.estimatedRetaliation}:unitRet=${projectedUnitRetaliation}:hp=${unit.hp}`);
+    return false;
+  }
+  resolveCityCombat(state, unit, city, mode);
+  traceDecision?.(`domination-capital-strike-resolved:${unit.type}:${city.id}:city=${prediction.estimatedCityDamage}:` +
+    `cityRet=${prediction.estimatedRetaliation}:unitRet=${projectedUnitRetaliation}:hp=${unit.hp}`);
+  return true;
+}
+
 function attackIfPossible(state: GameState, unit: Unit): boolean {
   const option = bestAttackOption(state, unit);
   if (!option) return false;
   const { target, mode } = option;
   if ('pop' in target) {
-    if (!canAttackCity(state, unit, target, false, mode)) return false;
-    resolveCityCombat(state, unit, target, mode);
-    return true;
+    return attackAICityIfSafe(state, unit, target, mode);
   }
   if ('district' in target) {
     if (!canAttackDefensibleDistrict(state, unit, target, false, mode)) return false;
@@ -362,10 +898,13 @@ function attackWhileAble(state: GameState, unit: Unit): boolean {
 }
 
 /** Ranged attackers must path to an open firing hex, since enemy cities and units block their center tile. */
-function moveRangedToAttackRange(state: GameState, unit: Unit, targetQ: number, targetR: number, range: number): boolean {
+function moveRangedToAttackRange(state: GameState, unit: Unit, targetQ: number, targetR: number, range: number,
+  traceDecision?: AIUnitDecisionTrace): boolean {
   const here = getTile(state, unit.q, unit.r);
   const target = getTile(state, targetQ, targetR);
   if (!here || !target || unit.moves <= 0) return false;
+  const startQ = unit.q;
+  const startR = unit.r;
   const targetCity = state.cities.find((city) => city.q === targetQ && city.r === targetR);
   const firingHexes = state.tiles.filter((tile) => tileDistance(tile, target) > 0 &&
     tileDistance(tile, target) <= range)
@@ -395,21 +934,34 @@ function moveRangedToAttackRange(state: GameState, unit: Unit, targetQ: number, 
   for (const tile of legalFiringHexes.length > 0 ? legalFiringHexes : firingHexes) {
     if (tile.q === unit.q && tile.r === unit.r) continue;
     const path = findPath(state, unit, tile.q, tile.r);
-    if (path?.tiles.length && moveAlongPath(state, unit, path.tiles)) return true;
+    if (path?.tiles.length && moveAlongPath(state, unit, path.tiles)) {
+      traceDecision?.(`domination-ranged-approach:${unit.type}:${targetCity?.id ?? 'none'}:from=${startQ},${startR}:` +
+        `to=${tile.q},${tile.r}:legal=${legalFiringHexes.length}/${firingHexes.length}:path=${path.cost}`);
+      return true;
+    }
   }
+  traceDecision?.(`domination-ranged-no-path:${unit.type}:${targetCity?.id ?? 'none'}:from=${startQ},${startR}:` +
+    `legal=${legalFiringHexes.length}/${firingHexes.length}:dist=${tileDistance(here, target)}`);
   return false;
 }
 
-function moveAndAttack(state: GameState, unit: Unit, targetQ: number, targetR: number): boolean {
+function moveAndAttack(state: GameState, unit: Unit, targetQ: number, targetR: number,
+  traceDecision?: AIUnitDecisionTrace): boolean {
   const tile = getTile(state, unit.q, unit.r);
   const target = getTile(state, targetQ, targetR);
   if (!tile || !target) return false;
+  const targetCity = state.cities.find((city) => city.q === targetQ && city.r === targetR);
   const def = UNIT_BY_ID[unit.type];
   if (!def) return false;
   const startQ = unit.q;
   const startR = unit.r;
   const startMoves = unit.moves;
   const acted = (attacked = false) => attacked || unit.q !== startQ || unit.r !== startR || unit.moves < startMoves;
+  const traceCityDamage = (before: number | undefined) => {
+    if (targetCity && before !== undefined && targetCity.hp < before) {
+      traceDecision?.(`domination-city-damage:${targetCity.id}:${unit.type}:dealt=${before - targetCity.hp}:hp=${targetCity.hp}`);
+    }
+  };
   const targetDistrictType = target.district && (DISTRICT_BY_ID[target.district.type]?.replaces ?? target.district.type);
   if (targetDistrictType === 'encampment' && target.district?.complete && !target.district.pillaged && target.owner !== unit.owner) {
     const distanceToDistrict = tileDistance(tile, target);
@@ -424,12 +976,19 @@ function moveAndAttack(state: GameState, unit: Unit, targetQ: number, targetR: n
   }
   const dist = tileDistance(tile, target);
   const range = isRangedUnit(unit) ? (def.range ?? 2) : 1;
-  if (dist <= range && attackWhileAble(state, unit)) return true;
+  if (dist <= range) {
+    const hpBefore = targetCity?.hp;
+    const attacked = attackWhileAble(state, unit);
+    traceCityDamage(hpBefore);
+    if (attacked) return true;
+  }
   if (dist <= range && !isRangedUnit(unit)) return false;
   if (isRangedUnit(unit)) {
     // Move into an open firing hex; the enemy city or unit itself is blocked.
-    moveRangedToAttackRange(state, unit, targetQ, targetR, range);
+    moveRangedToAttackRange(state, unit, targetQ, targetR, range, traceDecision);
+    const hpBefore = targetCity?.hp;
     const attacked = (unit.moves > 0 || !unit.hasAttacked) && attackWhileAble(state, unit);
+    traceCityDamage(hpBefore);
     return acted(attacked);
   }
   // Melee: keep one movement point for the attack.
@@ -448,7 +1007,9 @@ function moveAndAttack(state: GameState, unit: Unit, targetQ: number, targetR: n
       }
     }
   }
+  const hpBefore = targetCity?.hp;
   const attacked = (unit.moves > 0 || !unit.hasAttacked) && attackWhileAble(state, unit);
+  traceCityDamage(hpBefore);
   return acted(attacked);
 }
 
@@ -457,11 +1018,9 @@ function dominationSiegeRingGap(state: GameState, unit: Unit, city: City): PathR
   const def = UNIT_BY_ID[unit.type];
   const here = getTile(state, unit.q, unit.r);
   const center = getTile(state, city.q, city.r);
-  const home = state.cities.find((candidate) => candidate.owner === unit.owner && candidate.isCapital) ??
-    state.cities.find((candidate) => candidate.owner === unit.owner);
   if (!def || unit.moves <= 0 || !['melee', 'antiCavalry', 'cavalry', 'navalMelee', 'navalRanged', 'navalRaider'].includes(def.class) ||
       !here || def.cavalryRole === 'ranged' || hexDistance(unit.q, unit.r, city.q, city.r) > 8 ||
-      !center || !home || hexDistance(home.q, home.r, city.q, city.r) <= 14 || cityIsBesieged(state, city)) return undefined;
+      !center || cityIsBesieged(state, city)) return undefined;
   const ring = tileNeighbors(state, center).filter((tile) => !isImpassable(tile));
   // A unit already occupying the perimeter contributes to the siege. Keep it
   // there instead of retargeting it to another gap on the next turn.
@@ -507,26 +1066,40 @@ function chooseBestMilitaryUnit(state: GameState, civ: Civ, city: City): UnitDef
   const meleeShare = army.length ? meleeCount / army.length : 0;
   const atWar = Object.values(civ.diplomacy).some((d) => d.war);
   const conquestFocus = civ.aiVictoryGoal === 'domination';
+  const siegeShareTarget = conquestFocus ? 0.25 : atWar ? 0.20 : 0.08;
+  const uniqueUnitIds = new Set(uniqueMilitaryUnits(civ).map((unit) => unit.id));
+  const uniqueUnitsCommitted = army.filter((unit) => uniqueUnitIds.has(unit.type)).length +
+    state.cities.filter((ownedCity) => ownedCity.owner === civ.id)
+      .reduce((count, ownedCity) => count + ownedCity.production.filter((item) =>
+        item.kind === 'unit' && uniqueUnitIds.has(item.id)).length, 0);
+  const uniqueUnitTarget = conquestFocus && atWar ? 2 : 1;
+  const underTargetAvail = avail.filter((unit) => !uniqueUnitIds.has(unit.id) || uniqueUnitsCommitted < uniqueUnitTarget);
+  // The shared UU package planner commits one or two units by strategic need.
+  // Do not let the generic wartime force builder bypass that cap and fill every
+  // city's queue with the same Unique Unit.
+  const forceCandidates = underTargetAvail;
+  if (forceCandidates.length === 0) return undefined;
   const cityProduction = Math.max(1, cityStats(state, city).yields.production);
   const score = (def: UnitDef) => {
     const ranged = (def.rangedStrength ?? def.bombardStrength ?? 0) > 0;
     const siege = def.class === 'siege';
     const melee = (def.strength ?? 0) > 0 && !ranged && !siege;
     const roleBonus = ranged ? Math.max(0, 0.34 - rangedShare) * 65
-      : siege ? Math.max(0, (atWar ? 0.20 : 0.08) - siegeShare) * 65
+      : siege ? Math.max(0, siegeShareTarget - siegeShare) * 65
         : melee ? Math.max(0, 0.48 - meleeShare) * 35 : 0;
     const strength = (def.strength ?? 0) + (def.rangedStrength ?? def.bombardStrength ?? 0) * 0.72;
+    const uniqueUnitBonus = uniqueUnitIds.has(def.id) ? 14 : 0;
     const cost = productionCost(state, city, { kind: 'unit', id: def.id, progress: 0 });
     const turns = cost / cityProduction;
-    return strength + eraIndex(def.era) * 3 + roleBonus - Math.max(0, turns - 5) * 1.6;
+    return strength + eraIndex(def.era) * 3 + roleBonus + uniqueUnitBonus - Math.max(0, turns - 5) * 1.6;
   };
-  let candidates = avail;
+  let candidates = forceCandidates;
   if ((atWar || conquestFocus) && meleeShare < 0.35) {
-    const meleeOptions = avail.filter((unit) => (unit.strength ?? 0) > 0 &&
+    const meleeOptions = forceCandidates.filter((unit) => (unit.strength ?? 0) > 0 &&
       !(unit.rangedStrength ?? unit.bombardStrength ?? 0) && unit.class !== 'siege');
     if (meleeOptions.length) candidates = meleeOptions;
   } else if ((atWar || conquestFocus) && siegeShare >= 0.35) {
-    const nonSiegeOptions = avail.filter((unit) => unit.class !== 'siege');
+    const nonSiegeOptions = forceCandidates.filter((unit) => unit.class !== 'siege');
     if (nonSiegeOptions.length) candidates = nonSiegeOptions;
   }
   candidates.sort((a, b) => score(b) - score(a) || a.id.localeCompare(b.id));
@@ -539,6 +1112,7 @@ function aiBuildingScore(state: GameState, civ: Civ, city: City, building: NonNu
   const weights: Record<string, number> = { food: 1.15, production: 1.8, science: 1.55, culture: 1.35, gold: 1.1, faith: civ.religion ? 0.9 : 0.45 };
   let value = Object.entries(yields).reduce((sum, [yieldType, amount]) => sum + (amount ?? 0) * (weights[yieldType] ?? 0.7), 0);
   if (building.uniqueTo) value += 2;
+  if (uniqueBuildingIds(civ).includes(building.id)) value += 8;
   if (building.id === 'monument' && civ.civics.length < 5) value += 5;
   if (building.id === 'granary' && cityState.housing <= city.pop + 1) value += 7;
   if (building.id === 'shrine' && civ.religion) value += 3;
@@ -564,7 +1138,9 @@ function settlerCommitmentCount(state: GameState, civ: Civ): number {
 }
 
 function builderCommitmentCount(state: GameState, civ: Civ): number {
-  const units = state.units.filter((unit) => unit.owner === civ.id && unit.type === 'builder').length;
+  // Exhausted Builders remain on the map but cannot improve another tile.
+  // They must not block production of a replacement Builder.
+  const units = state.units.filter((unit) => unit.owner === civ.id && unit.type === 'builder' && (unit.charges ?? 0) > 0).length;
   const queued = state.cities
     .filter((city) => city.owner === civ.id)
     .reduce((count, city) => count + city.production.filter((item) => item.kind === 'unit' && item.id === 'builder').length, 0);
@@ -575,7 +1151,111 @@ export function desiredAICityCount(civ: Civ): number {
   return Math.min(10, 6 + Math.floor(eraIndex(civ.era) * 1.2));
 }
 
-function queuePreferredDistrict(state: GameState, civ: Civ, city: City, harborAllowed: boolean): boolean {
+function bestScienceSpaceportCityId(state: GameState, civ: Civ): number | undefined {
+  if (civ.aiVictoryGoal !== 'science') return undefined;
+  const hasRocketry = civ.techs.includes('rocketry');
+  const cities = state.cities.filter((city) => city.owner === civ.id);
+  const complete = state.tiles.filter((tile) => tile.owner === civ.id && tile.district?.complete &&
+    (DISTRICT_BY_ID[tile.district.type]?.replaces ?? tile.district.type) === 'spaceport').length;
+  const target = complete > 0 ? 2 : 1;
+  const committed = state.tiles.filter((tile) => tile.owner === civ.id && tile.district &&
+    (DISTRICT_BY_ID[tile.district.type]?.replaces ?? tile.district.type) === 'spaceport').length +
+    cities.reduce((count, candidate) => count + candidate.production.filter((item) => item.kind === 'district' &&
+      (DISTRICT_BY_ID[item.id as DistrictType]?.replaces ?? item.id) === 'spaceport').length, 0);
+  if (committed >= target) return undefined;
+  return cities.filter((city) => {
+    const districtCommitments = districtCountForCity(state, city) +
+      city.production.filter((item) => item.kind === 'district').length;
+    const hasDistrictCapacity = districtCommitments < maxDistricts(state, city);
+    const hasFutureLaunchSlot = hasRocketry || districtCommitments <= maxDistricts(state, city) - 1;
+    return hasDistrictCapacity && hasFutureLaunchSlot &&
+      (!hasRocketry || (availableDistrictsForCity(state, city)
+        .some((type) => (DISTRICT_BY_ID[type]?.replaces ?? type) === 'spaceport'))) &&
+      !!findDistrictTile(state, city, 'spaceport');
+  })
+    .sort((a, b) => cityStats(state, b).yields.production - cityStats(state, a).yields.production || a.id - b.id)[0]?.id;
+}
+
+type AIScienceProjectPlan = { cityId: number; projectId: string };
+
+function bestScienceProjectPlan(state: GameState, civ: Civ): AIScienceProjectPlan | undefined {
+  if (civ.aiVictoryGoal !== 'science') return undefined;
+  const cities = state.cities.filter((city) => city.owner === civ.id && hasDistrict(state, city, 'spaceport'));
+  const existing = cities.flatMap((city) => city.production
+    .filter((item) => item.kind === 'project' && PROJECT_BY_ID[item.id]?.space &&
+      availableProjectsForCity(state, city).includes(item.id))
+    .map((item) => ({ cityId: city.id, projectId: item.id })))[0];
+  if (existing) return existing;
+  return cities.flatMap((city) => availableProjectsForCity(state, city)
+    .filter((id) => PROJECT_BY_ID[id]?.space)
+    .map((projectId) => ({ city, projectId })))
+    .sort((a, b) => cityStats(state, b.city).yields.production - cityStats(state, a.city).yields.production ||
+      a.city.id - b.city.id)
+    .map(({ city, projectId }) => ({ cityId: city.id, projectId }))[0];
+}
+
+function prioritizeScienceProject(state: GameState, civ: Civ, city: City,
+  scienceProjectPlan?: AIScienceProjectPlan): boolean {
+  if (civ.aiVictoryGoal !== 'science' || city.id !== scienceProjectPlan?.cityId) return false;
+  const queuedIndex = city.production.findIndex((item) => item.kind === 'project' && item.id === scienceProjectPlan.projectId);
+  if (queuedIndex >= 0) {
+    if (queuedIndex > 0) moveQueueItem(state, city, queuedIndex, -queuedIndex);
+    return true;
+  }
+  if (!availableProjectsForCity(state, city).includes(scienceProjectPlan.projectId)) return false;
+  const interrupted = city.production[0];
+  if (interrupted) cancelQueueItem(state, city, 0);
+  if (!queueItem(state, city, { kind: 'project', id: scienceProjectPlan.projectId, progress: 0 })) {
+    if (interrupted && queueItem(state, city, interrupted)) {
+      const restoredIndex = city.production.findIndex((item) => item.kind === interrupted.kind &&
+        item.id === interrupted.id && item.q === interrupted.q && item.r === interrupted.r);
+      if (restoredIndex > 0) moveQueueItem(state, city, restoredIndex, -restoredIndex);
+    }
+    return false;
+  }
+  const projectIndex = city.production.findIndex((item) => item.kind === 'project' &&
+    item.id === scienceProjectPlan.projectId);
+  if (projectIndex > 0) moveQueueItem(state, city, projectIndex, -projectIndex);
+  return true;
+}
+
+function prioritizeScienceSpaceport(state: GameState, civ: Civ, city: City,
+  preferredSpaceportCityId?: number): boolean {
+  if (civ.aiVictoryGoal !== 'science' || city.id !== preferredSpaceportCityId ||
+      state.cities.some((candidate) => candidate.owner === civ.id && candidate.production.some((item) =>
+        item.kind === 'project' && PROJECT_BY_ID[item.id]?.space))) return false;
+  const queuedSpaceportIndex = city.production.findIndex((item) => item.kind === 'district' &&
+    (DISTRICT_BY_ID[item.id as DistrictType]?.replaces ?? item.id) === 'spaceport');
+  if (queuedSpaceportIndex >= 0) {
+    if (queuedSpaceportIndex > 0) moveQueueItem(state, city, queuedSpaceportIndex, -queuedSpaceportIndex);
+    return true;
+  }
+  const spaceportType = availableDistrictsForCity(state, city)
+    .find((type) => (DISTRICT_BY_ID[type]?.replaces ?? type) === 'spaceport');
+  const tile = spaceportType && findDistrictTile(state, city, spaceportType);
+  if (!spaceportType || !tile || city.production.length === 0) return false;
+
+  // A selected launch city can otherwise stay locked into a long military or
+  // building order. Bank that order so the Spaceport starts now, then resume
+  // its saved progress after the launch site is complete.
+  const interrupted = city.production[0];
+  cancelQueueItem(state, city, 0);
+  if (!queueItem(state, city, { kind: 'district', id: spaceportType, q: tile.q, r: tile.r, progress: 0 })) {
+    if (queueItem(state, city, interrupted)) {
+      const restoredIndex = city.production.findIndex((item) => item.kind === interrupted.kind &&
+        item.id === interrupted.id && item.q === interrupted.q && item.r === interrupted.r);
+      if (restoredIndex > 0) moveQueueItem(state, city, restoredIndex, -restoredIndex);
+    }
+    return false;
+  }
+  const spaceportIndex = city.production.findIndex((item) => item.kind === 'district' &&
+    item.id === spaceportType && item.q === tile.q && item.r === tile.r);
+  if (spaceportIndex > 0) moveQueueItem(state, city, spaceportIndex, -spaceportIndex);
+  return true;
+}
+
+function queuePreferredDistrict(state: GameState, civ: Civ, city: City, harborAllowed: boolean,
+  preferredSpaceportCityId?: number): boolean {
   if (districtCountForCity(state, city) >= maxDistricts(state, city)) return false;
   const avail = availableDistrictsForCity(state, city);
   const holySiteTarget = civ.aiVictoryGoal === 'religion' ? 2 : 1;
@@ -584,6 +1264,21 @@ function queuePreferredDistrict(state: GameState, civ: Civ, city: City, harborAl
     ? new Set(state.tiles.filter((tile) => tile.owner === civ.id && tile.district?.complete)
       .map((tile) => DISTRICT_BY_ID[tile.district!.type]?.replaces ?? tile.district!.type))
     : undefined;
+  const scienceCities = state.cities.filter((candidate) => candidate.owner === civ.id);
+  const scienceIndustrialZoneCommitments = state.tiles.filter((tile) => tile.owner === civ.id && tile.district?.complete &&
+    (DISTRICT_BY_ID[tile.district.type]?.replaces ?? tile.district.type) === 'industrialZone').length +
+    scienceCities.reduce((count, candidate) => count + candidate.production.filter((item) => item.kind === 'district' &&
+      (DISTRICT_BY_ID[item.id as DistrictType]?.replaces ?? item.id) === 'industrialZone').length, 0);
+  const scienceIndustrialZoneTarget = Math.min(3, Math.max(1, Math.ceil(scienceCities.length / 3)));
+  // Spaceports are expensive. Finish one launch site before splitting
+  // Production, then allow a second site so both can run space projects.
+  const completedScienceSpaceports = state.tiles.filter((tile) => tile.owner === civ.id && tile.district?.complete &&
+    (DISTRICT_BY_ID[tile.district.type]?.replaces ?? tile.district.type) === 'spaceport').length;
+  const scienceSpaceportTarget = completedScienceSpaceports > 0 ? 2 : 1;
+  const scienceSpaceportCommitments = state.tiles.filter((tile) => tile.owner === civ.id && tile.district &&
+    (DISTRICT_BY_ID[tile.district.type]?.replaces ?? tile.district.type) === 'spaceport').length +
+    scienceCities.reduce((count, candidate) => count + candidate.production.filter((item) => item.kind === 'district' &&
+      (DISTRICT_BY_ID[item.id as DistrictType]?.replaces ?? item.id) === 'spaceport').length, 0);
   const priority: Record<string, number> = {
     campus: 100, commercialHub: 92, harbor: 86, royalDockyard: 86,
     // Keep queuePreferredDistrict consistent with the one/two-site commitment
@@ -595,23 +1290,44 @@ function queuePreferredDistrict(state: GameState, civ: Civ, city: City, harborAl
     industrialZone: 58, hansa: 58, encampment: 48, thanh: 48, aqueduct: 52, entertainmentComplex: 36, streetCarnival: 36,
     neighborhood: 30, mbanza: 30, spaceport: 200,
   };
+  const uniqueDistricts = uniqueDistrictIds(civ);
+  const committedUniqueDistricts = new Set<string>([
+    ...state.tiles.filter((tile) => tile.owner === civ.id && tile.district?.complete)
+      .map((tile) => tile.district!.type),
+    ...scienceCities.flatMap((candidate) => candidate.production
+      .filter((item) => item.kind === 'district').map((item) => item.id)),
+  ]);
   const sorted = avail.slice().sort((a, b) => {
     const babylonPriority = (type: DistrictType) => babylonDistrictKinds &&
-      !babylonDistrictKinds.has(DISTRICT_BY_ID[type]?.replaces ?? type) ? 200 : 0;
+      !babylonDistrictKinds.has(DISTRICT_BY_ID[type]?.replaces ?? type)
+      ? civ.aiVictoryGoal === 'science' ? 35 : 200
+      : 0;
     const goalBonus = (type: DistrictType) => {
       const base = DISTRICT_BY_ID[type]?.replaces ?? type;
-      if (civ.aiVictoryGoal === 'science' && base === 'campus') return 42;
+      if (civ.aiVictoryGoal === 'science' && base === 'campus') return 200;
+      if (civ.aiVictoryGoal === 'science' && base === 'industrialZone' &&
+          scienceIndustrialZoneCommitments < scienceIndustrialZoneTarget) return 140;
       if (civ.aiVictoryGoal === 'culture' && base === 'theaterSquare') return 42;
       if (civ.aiVictoryGoal === 'religion' && base === 'holySite' && needsHolySite) return 42;
       if (civ.aiVictoryGoal === 'domination' && base === 'encampment') return 42;
       if (civ.aiVictoryGoal === 'diplomatic' && (base === 'commercialHub' || base === 'harbor')) return 25;
       return 0;
     };
-    return (babylonPriority(b) + goalBonus(b) + (priority[b] ?? 0)) -
-      (babylonPriority(a) + goalBonus(a) + (priority[a] ?? 0));
+    const districtPriority = (type: DistrictType) => {
+      const base = DISTRICT_BY_ID[type]?.replaces ?? type;
+      const uniqueCommitment = uniqueDistricts.has(type) && !committedUniqueDistricts.has(type) ? 140 : 0;
+      return (priority[type] ?? priority[base] ?? 0) + uniqueCommitment;
+    };
+    return (babylonPriority(b) + goalBonus(b) + districtPriority(b)) -
+      (babylonPriority(a) + goalBonus(a) + districtPriority(a));
   });
   for (const type of sorted) {
-    if (type === 'aqueduct' || type === 'neighborhood' || type === 'mbanza') continue;
+    if (type === 'aqueduct' || type === 'neighborhood' || type === 'mbanza' && !uniqueDistricts.has(type)) continue;
+    if (civ.aiVictoryGoal === 'science' && !civ.techs.includes('rocketry') && city.id === preferredSpaceportCityId &&
+        districtCountForCity(state, city) >= maxDistricts(state, city) - 1 &&
+        (DISTRICT_BY_ID[type]?.replaces ?? type) !== 'spaceport') continue;
+    if (civ.aiVictoryGoal === 'science' && (DISTRICT_BY_ID[type]?.replaces ?? type) === 'spaceport' &&
+        (scienceSpaceportCommitments >= scienceSpaceportTarget || city.id !== preferredSpaceportCityId)) continue;
     if (type === 'harbor' && !harborAllowed) continue;
     const tile = findDistrictTile(state, city, type);
     if (!tile) continue;
@@ -630,7 +1346,105 @@ function hasReachableSettlementSite(state: GameState, civ: Civ, city: City): boo
     (tile) => !!findPath(state, settlerProbe, tile.q, tile.r, { ignoreUnits: true }));
 }
 
-function aiCityProduction(state: GameState, civ: Civ, city: City, highestCityProduction: () => number): void {
+function aiCityProduction(state: GameState, civ: Civ, city: City, highestCityProduction: () => number,
+  preferredSpaceportCityId?: number, scienceProjectPlan?: AIScienceProjectPlan): void {
+  if (prioritizeScienceProject(state, civ, city, scienceProjectPlan)) return;
+  if (!scienceProjectPlan && prioritizeScienceSpaceport(state, civ, city, preferredSpaceportCityId)) return;
+  trimExcessQueuedUniqueMilitaryUnits(state, civ);
+  if (prioritizeQueuedUniqueMilitaryUnit(state, civ, city)) return;
+  {
+    const uniquePackage = uniqueMilitaryWarPackage(state, civ);
+    if (uniquePackage.trainable) {
+      const trainingCity = state.cities.filter((candidate) => candidate.owner === civ.id &&
+        !unitBuildBlocker(state, civ, uniquePackage.trainable!, candidate) &&
+        !productionQueueBlockerReason(state, candidate, { kind: 'unit', id: uniquePackage.trainable!.id, progress: 0 }))
+        .sort((a, b) => cityStats(state, b).yields.production - cityStats(state, a).yields.production || a.id - b.id)[0];
+      if (trainingCity?.id === city.id) {
+        const alreadyQueued = city.production.some((item) => item.kind === 'unit' && item.id === uniquePackage.trainable!.id);
+        if (!alreadyQueued && queueItem(state, city, {
+          kind: 'unit', id: uniquePackage.trainable.id, progress: 0,
+        })) {
+          const uniqueIndex = city.production.findIndex((item) => item.kind === 'unit' && item.id === uniquePackage.trainable!.id);
+          if (uniqueIndex > 0) moveQueueItem(state, city, uniqueIndex, -uniqueIndex);
+          return;
+        }
+      }
+    }
+  }
+  const cityTile = getTile(state, city.q, city.r);
+  const atWar = Object.values(civ.diplomacy).some((relation) => relation.war);
+  const nearbyVisibleEnemies = atWar ? state.units.filter((enemy) => {
+      const enemyTile = getTile(state, enemy.q, enemy.r);
+      return enemy.owner !== civ.id && !!civ.diplomacy[enemy.owner]?.war && isMilitary(enemy) && !!enemyTile &&
+        !!civ.visible[tileKey(enemy.q, enemy.r)] && hexDistance(enemy.q, enemy.r, city.q, city.r) <= 5;
+  }) : [];
+  const nearbyVisibleEnemyStrength = nearbyVisibleEnemies.reduce((sum, enemy) => sum +
+    (UNIT_BY_ID[enemy.type]?.strength ?? 0) +
+    (UNIT_BY_ID[enemy.type]?.rangedStrength ?? UNIT_BY_ID[enemy.type]?.bombardStrength ?? 0) * 0.7, 0);
+  const visibleWarThreat = !!cityTile && nearbyVisibleEnemies.some((enemy) =>
+    hexDistance(enemy.q, enemy.r, city.q, city.r) <= 4);
+  const nearbyDefenders = militaryUnits(state, civ).filter((unit) =>
+    hexDistance(unit.q, unit.r, city.q, city.r) <= 3).length;
+  const localDefenseTarget = Math.min(4, Math.max(2, Math.ceil(nearbyVisibleEnemyStrength / 15)));
+  const queuedDefender = city.production.some((item) => item.kind === 'unit' && isMilitaryType(item.id));
+  const damagedCityUnderWar = atWar && city.hp <= 160;
+  if ((visibleWarThreat || damagedCityUnderWar) && nearbyDefenders < localDefenseTarget && !queuedDefender) {
+    const defender = chooseBestMilitaryUnit(state, civ, city);
+    if (defender && !unitBuildBlocker(state, civ, defender, city)) {
+      const interrupted = city.production[0];
+      if (interrupted) cancelQueueItem(state, city, 0);
+      if (queueItem(state, city, { kind: 'unit', id: defender.id, progress: 0 })) {
+        const defenderIndex = city.production.findIndex((item) => item.kind === 'unit' && item.id === defender.id);
+        if (defenderIndex > 0) moveQueueItem(state, city, defenderIndex, -defenderIndex);
+        return;
+      }
+      if (interrupted && queueItem(state, city, interrupted)) {
+        const restoredIndex = city.production.findIndex((item) => item.kind === interrupted.kind &&
+          item.id === interrupted.id && item.q === interrupted.q && item.r === interrupted.r);
+        if (restoredIndex > 0) moveQueueItem(state, city, restoredIndex, -restoredIndex);
+      }
+    }
+  }
+  const resourceDistrictPlan = uniqueResourceDistrictPlan(state, civ);
+  if (resourceDistrictPlan?.cityId === city.id) {
+    const queuedIndex = city.production.findIndex((item) => item.kind === 'district' &&
+      item.id === resourceDistrictPlan.district && item.q === resourceDistrictPlan.q && item.r === resourceDistrictPlan.r);
+    const queued = queuedIndex >= 0 || queueItem(state, city, {
+      kind: 'district', id: resourceDistrictPlan.district, q: resourceDistrictPlan.q,
+      r: resourceDistrictPlan.r, progress: 0,
+    });
+    if (queued) {
+      const index = city.production.findIndex((item) => item.kind === 'district' &&
+        item.id === resourceDistrictPlan.district && item.q === resourceDistrictPlan.q && item.r === resourceDistrictPlan.r);
+      if (index > 0) moveQueueItem(state, city, index, -index);
+      return;
+    }
+  }
+  // Do not leave a declared Unique Unit's revealed resource idle behind a
+  // long production queue. The ordinary Builder planner can only work a tile
+  // after a Builder exists, so put that commitment at the front while keeping
+  // the interrupted production order in the queue.
+  {
+    const missingUniqueResources = missingUniqueUnitResources(state, civ);
+    const hasWorkableResource = state.tiles.some((tile) => tile.owner === civ.id && tile.resource &&
+      missingUniqueResources.has(tile.resource) && !tile.improvement && !tile.district && !tile.wonder &&
+      tile.terrain !== 'mountain' && tile.terrain !== 'ocean');
+    const builderCommitments = state.units.filter((ownedUnit) => ownedUnit.owner === civ.id && ownedUnit.type === 'builder' &&
+      (ownedUnit.charges ?? 0) > 0).length +
+      state.cities.filter((ownedCity) => ownedCity.owner === civ.id)
+        .reduce((count, ownedCity) => count + ownedCity.production.filter((item) => item.kind === 'unit' && item.id === 'builder').length, 0);
+    if (hasWorkableResource && builderCommitments === 0) {
+      const builder = availableUnitsForCiv(state, civ).find((unit) => unit.id === 'builder');
+      if (builder && !unitBuildBlocker(state, civ, builder, city)) {
+        const alreadyQueuedHere = city.production.some((item) => item.kind === 'unit' && item.id === 'builder');
+        if (alreadyQueuedHere || queueItem(state, city, { kind: 'unit', id: builder.id, progress: 0 })) {
+          const builderIndex = city.production.findIndex((item) => item.kind === 'unit' && item.id === 'builder');
+          if (builderIndex > 0) moveQueueItem(state, city, builderIndex, -builderIndex);
+          return;
+        }
+      }
+    }
+  }
   if (city.production.length > 0) {
     const current = city.production[0];
     // Cancel wonders or districts that have become invalid.
@@ -646,13 +1460,20 @@ function aiCityProduction(state: GameState, civ: Civ, city: City, highestCityPro
   // counting only completed units makes every idle city queue another soldier
   // on the same AI turn and causes severe military overproduction.
   const projectedMilitary = military.length + queuedMilitaryCount(state, civ);
-  const builders = state.units.filter((u) => u.owner === civ.id && u.type === 'builder').length;
+  const builders = state.units.filter((u) => u.owner === civ.id && u.type === 'builder' && (u.charges ?? 0) > 0).length;
   const builderCommitments = builderCommitmentCount(state, civ);
   const settlers = settlerCommitmentCount(state, civ);
   const improvements = state.tiles.filter((t) => t.owner === civ.id && t.improvement).length;
   const desiredCities = desiredAICityCount(civ);
+  const desiredSettlerCommitments = Math.min(4, Math.max(1, Math.ceil((desiredCities - cities.length) / 1.5)));
+  let firstSettlerHasReachableSite: boolean | undefined;
+  const shouldPrioritizeFirstSettler = (): boolean => firstSettlerHasReachableSite ??=
+    cities.length < desiredCities && settlers === 0 && city.production.length === 0 &&
+    (city.pop >= 2 || hasGovernorPromotion(state, city.id, 'magnus', 'provision')) &&
+    hasReachableSettlementSite(state, civ, city);
   const stats = cityStats(state, city);
-  const atWar = Object.values(civ.diplomacy).some((d) => d.war);
+  const reservingScienceSpaceportSlot = civ.aiVictoryGoal === 'science' && !civ.techs.includes('rocketry') &&
+    city.id === preferredSpaceportCityId && districtCountForCity(state, city) >= maxDistricts(state, city) - 1;
   const barbarianThreat = cities.some((ownedCity) => {
     const center = getTile(state, ownedCity.q, ownedCity.r);
     return !!center && (state.units.some((enemy) => {
@@ -671,9 +1492,152 @@ function aiCityProduction(state: GameState, civ: Civ, city: City, highestCityPro
   const minimumFieldForce = barbarianThreat
     ? Math.min(4, cities.length + 1)
     : Math.min(2, Math.max(1, cities.length));
+  if (projectedMilitary < 1) {
+    const defender = chooseBestMilitaryUnit(state, civ, city);
+    if (defender && queueItem(state, city, { kind: 'unit', id: defender.id, progress: 0 })) return;
+  }
+
+  if (projectedMilitary >= 1) {
+    const uniquePackage = uniqueMilitaryWarPackage(state, civ, city);
+    if (uniquePackage.trainable && queueItem(state, city, { kind: 'unit', id: uniquePackage.trainable.id, progress: 0 })) return;
+  }
+
+  // Build each declared Unique District at least once as soon as it is
+  // available. Repeatedly restoring the full field-force target during a war
+  // otherwise starves District uniques forever, even after the civ has a
+  // minimum defending unit. Existing or queued copies satisfy the commitment.
+  if (projectedMilitary >= 1 && districtCountForCity(state, city) < maxDistricts(state, city)) {
+    const committed = new Set<string>([
+      ...state.tiles.filter((tile) => tile.owner === civ.id && tile.district?.complete).map((tile) => tile.district!.type),
+      ...cities.flatMap((ownedCity) => ownedCity.production.filter((item) => item.kind === 'district').map((item) => item.id)),
+    ]);
+    const missingUniqueDistrict = [...uniqueDistrictIds(civ)].find((id) => !committed.has(id));
+    if (missingUniqueDistrict && availableDistrictsForCity(state, city).includes(missingUniqueDistrict)) {
+      const tile = findDistrictTile(state, city, missingUniqueDistrict);
+      if (tile && queueItem(state, city, { kind: 'district', id: missingUniqueDistrict, q: tile.q, r: tile.r, progress: 0 })) return;
+    }
+  }
+
+  // Commit to each civilization/leader Unique Building through its declared
+  // district metadata. This covers Campus, Commercial Hub, Encampment, City
+  // Center and other replacements with one planner rather than an
+  // Encampment-only path.
+  const missingUniqueBuilding = uniqueBuildingIds(civ).map((id) => BUILDING_BY_ID[id])
+    .find((building) => building && !uniqueBuildingCommitted(state, civ, building.id));
+  if (missingUniqueBuilding?.district) {
+    const districtType = missingUniqueBuilding.district;
+    const districtBase = DISTRICT_BY_ID[districtType]?.replaces ?? districtType;
+    const hasRequiredDistrict = districtBase === 'cityCenter' || uniqueDistrictCommitted(state, civ, districtBase);
+    if (!hasRequiredDistrict &&
+        districtCountForCity(state, city) < maxDistricts(state, city)) {
+      const requiredDistrict = availableDistrictsForCity(state, city).find((type) =>
+        (DISTRICT_BY_ID[type]?.replaces ?? type) === districtBase);
+      const tile = requiredDistrict && findDistrictTile(state, city, requiredDistrict);
+      if (requiredDistrict && tile && queueItem(state, city, {
+        kind: 'district', id: requiredDistrict, q: tile.q, r: tile.r, progress: 0,
+      })) return;
+    } else if (hasRequiredDistrict) {
+      const uniqueBuilding = availableBuildingsForCity(state, city).find((building) => building.id === missingUniqueBuilding.id);
+      if (uniqueBuilding && queueItem(state, city, { kind: 'building', id: uniqueBuilding.id, progress: 0 })) return;
+    }
+  }
+
+  // In the base ruleset, one improved Strategic Resource copy is sufficient
+  // for a resource-gated UU only when its required district is complete in the
+  // training city. Build that district from the unit's own metadata rather
+  // than leaving the unit permanently blocked after the Builder improves the
+  // sole local copy.
+  if (!gameHasExpansion(state, 'gatheringStorm')) {
+    const resourceGatedUnique = uniqueMilitaryUnits(civ).find((unit) => unit.resource &&
+      (unit.tech && civ.techs.includes(unit.tech) || unit.civic && civ.civics.includes(unit.civic)) &&
+      !(unit.obsoleteTech && civ.techs.includes(unit.obsoleteTech)) &&
+      !(unit.obsoleteCivic && civ.civics.includes(unit.obsoleteCivic)) &&
+      strategicResourceAccessCount(state, civ, unit.resource) === 1 &&
+      !state.units.some((ownedUnit) => ownedUnit.owner === civ.id && ownedUnit.type === unit.id) &&
+      !cities.some((ownedCity) => ownedCity.production.some((item) => item.kind === 'unit' && item.id === unit.id)));
+    if (resourceGatedUnique) {
+      const requiredDistrict = resourceGatedUnique.district ??
+        (resourceGatedUnique.domain === 'sea' ? 'harbor' : 'encampment');
+      const requiredDistrictBase = DISTRICT_BY_ID[requiredDistrict]?.replaces ?? requiredDistrict;
+      // This is an empire commitment: once a suitable district is complete
+      // or queued in any city, later city evaluations must not queue one copy
+      // per city for the same resource-gated Unique Unit.
+      if (!uniqueDistrictCommitted(state, civ, requiredDistrictBase) &&
+          !hasDistrict(state, city, requiredDistrict) && districtCountForCity(state, city) < maxDistricts(state, city)) {
+        const district = availableDistrictsForCity(state, city).find((type) =>
+          (DISTRICT_BY_ID[type]?.replaces ?? type) === requiredDistrictBase);
+        const tile = district && findDistrictTile(state, city, district);
+        if (district && tile && queueItem(state, city, {
+          kind: 'district', id: district, q: tile.q, r: tile.r, progress: 0,
+        })) return;
+      }
+    }
+  }
+
+  // Improved Strategic Resources can unlock Unique Units and create trade
+  // surplus for partners. Keep Builder coverage for revealed owned copies even
+  // when the ordinary improvement-per-city quota has already been met.
+  const hasUnworkedStrategicResource = state.tiles.some((tile) => {
+    if (tile.owner !== civ.id || !tile.resource || tile.improvement || tile.improvementPillaged ||
+        tile.district || tile.wonder || tile.terrain === 'mountain' || tile.terrain === 'ocean') return false;
+    const resource = RESOURCE_BY_ID[tile.resource];
+    return resource?.kind === 'strategic' && (!resource.revealTech || civ.techs.includes(resource.revealTech));
+  });
+  if (hasUnworkedStrategicResource && builderCommitments === 0) {
+    const builder = availableUnitsForCiv(state, civ).find((unit) => unit.id === 'builder');
+    if (builder && !unitBuildBlocker(state, civ, builder, city) &&
+        queueItem(state, city, { kind: 'unit', id: builder.id, progress: 0 })) return;
+  }
+
+  // Secure an early yield district before another round of Settler, Trader,
+  // or routine unit orders. Previously those higher-priority queues could
+  // occupy every city through the Classical Era, leaving even Science-goal
+  // empires with no Campus and only a few completed technologies. The target
+  // scales from the empire's current size and resolves to the actual unique
+  // replacement declared in the shared district catalog.
+  const strategicDistrictBase: Partial<Record<SelectableVictoryType, DistrictType>> = {
+    science: 'campus', culture: 'theaterSquare', religion: 'holySite',
+    domination: 'encampment', diplomatic: 'commercialHub',
+  };
+  const strategicDistrict = strategicDistrictBase[civ.aiVictoryGoal ?? 'score'];
+  const strategicDistrictTarget = civ.aiVictoryGoal === 'religion'
+    ? Math.min(2, cities.length)
+    : strategicDistrict === 'encampment' ? 1 : Math.max(1, Math.ceil(cities.length / 2));
+  const strategicDistrictCount = strategicDistrict ?
+    state.tiles.filter((tile) => tile.owner === civ.id && tile.district?.complete && !tile.district.pillaged &&
+      (DISTRICT_BY_ID[tile.district.type]?.replaces ?? tile.district.type) === strategicDistrict).length +
+    cities.reduce((count, ownedCity) => count + ownedCity.production.filter((item) => item.kind === 'district' &&
+      (DISTRICT_BY_ID[item.id as DistrictType]?.replaces ?? item.id) === strategicDistrict).length, 0)
+    : strategicDistrictTarget;
+  if (strategicDistrict && strategicDistrictCount < strategicDistrictTarget &&
+      !reservingScienceSpaceportSlot && districtCountForCity(state, city) < maxDistricts(state, city) &&
+      !hasDistrict(state, city, strategicDistrict) && !shouldPrioritizeFirstSettler()) {
+    const district = availableDistrictsForCity(state, city).find((type) =>
+      (DISTRICT_BY_ID[type]?.replaces ?? type) === strategicDistrict);
+    const tile = district && findDistrictTile(state, city, district);
+    if (district && tile && queueItem(state, city, { kind: 'district', id: district, q: tile.q, r: tile.r, progress: 0 })) return;
+  }
+
   if (projectedMilitary < minimumFieldForce) {
     const defender = chooseBestMilitaryUnit(state, civ, city);
     if (defender && queueItem(state, city, { kind: 'unit', id: defender.id, progress: 0 })) return;
+  }
+
+  // Maintain one Trader for every available Route slot so trade, foreign
+  // Trading Posts, and resource access can become deliberate AI tools instead
+  // of benefits that only appear when a Trader happens to spawn.
+  const traderCommitments = state.units.filter((unit) => unit.owner === civ.id && unit.type === 'trader').length +
+    cities.reduce((count, ownedCity) => count + ownedCity.production.filter((item) => item.kind === 'unit' && item.id === 'trader').length, 0);
+  const routeCapacity = tradeRouteCapacity(state, civ);
+  // Route reachability is pathfinding; probe one idle origin per turn and
+  // rotate the probe so inaccessible capital paths do not block other cities.
+  const idleTradeOrigins = cities.filter((ownedCity) => ownedCity.production.length === 0);
+  const tradeOrigin = idleTradeOrigins[(state.turn + civ.id) % Math.max(1, idleTradeOrigins.length)];
+  if (city.id === tradeOrigin?.id && projectedMilitary >= minimumFieldForce && traderCommitments < routeCapacity && civ.tradeRoutes.length < routeCapacity &&
+      tradeRouteOptions(state, civ, city).length > 0) {
+    const trader = availableUnitsForCiv(state, civ).find((unit) => unit.id === 'trader');
+    if (trader && !unitBuildBlocker(state, civ, trader, city) &&
+        queueItem(state, city, { kind: 'unit', id: trader.id, progress: 0 })) return;
   }
 
   // A land-only Domination force cannot close or fight through the sea gaps
@@ -682,6 +1646,7 @@ function aiCityProduction(state: GameState, civ: Civ, city: City, highestCityPro
   // every military commitment.
   if (atWar && civ.aiVictoryGoal === 'domination') {
     const target = state.cities.filter((candidate) => candidate.originalCapital && candidate.owner !== civ.id &&
+      !getCiv(state, candidate.originalOwner)?.isCityState &&
       civ.diplomacy[candidate.owner]?.war)
       .sort((a, b) => hexDistance(city.q, city.r, a.q, a.r) - hexDistance(city.q, city.r, b.q, b.r))[0];
     const center = target && getTile(state, target.q, target.r);
@@ -705,12 +1670,10 @@ function aiCityProduction(state: GameState, civ: Civ, city: City, highestCityPro
 
   // Settlers early; Provision allows them without reducing the city below its current population.
   // Keep enough Settlers in the pipeline to expand toward the empire target.
-  // Keep enough Settlers in the pipeline to expand toward the empire target.
   // At the old one-per-two-missing-cities ratio, a capital could queue only
   // three commitments and then wait too long for each new city to grow to pop 2.
-  const desiredSettlerCommitments = Math.min(4, Math.max(1, Math.ceil((desiredCities - cities.length) / 1.5)));
   const hasReachableSite = cities.length < desiredCities && settlers < desiredSettlerCommitments &&
-    hasReachableSettlementSite(state, civ, city);
+    (shouldPrioritizeFirstSettler() || hasReachableSettlementSite(state, civ, city));
   const coastalAccess = !civ.techs.includes('shipbuilding') && settlers === 0 &&
     cities.some((ownedCity) => {
       const center = getTile(state, ownedCity.q, ownedCity.r);
@@ -732,9 +1695,23 @@ function aiCityProduction(state: GameState, civ: Civ, city: City, highestCityPro
       return;
     }
   }
+
+  // Once Rocketry is researched, reserve the best available production city
+  // for the launch site before routine Campus, building, or military choices.
+  // The generic district picker runs much later and could let every idle city
+  // fill its remaining capacity first, leaving no legal Spaceport city.
+  if (civ.aiVictoryGoal === 'science' && city.id === preferredSpaceportCityId &&
+      districtCountForCity(state, city) < maxDistricts(state, city)) {
+    const spaceport = availableDistrictsForCity(state, city).find((type) =>
+      (DISTRICT_BY_ID[type]?.replaces ?? type) === 'spaceport');
+    const tile = spaceport && findDistrictTile(state, city, spaceport);
+    if (spaceport && tile && queueItem(state, city, {
+      kind: 'district', id: spaceport, q: tile.q, r: tile.r, progress: 0,
+    })) return;
+  }
   // Monuments are available as soon as a city is founded. New population-1
-  // New population-1 cities without a Monument produce very little Culture
-  // and stall the Civic tree, so build one after Settler commitments are met.
+  // cities without one produce very little Culture and stall Civic progress,
+  // so build one after Settler commitments and the Science Campus priority.
   if (civ.civics.length < 9 && city.pop >= 1 && !city.buildings.includes('monument') &&
       availableBuildingsForCity(state, city).some((building) => building.id === 'monument')) {
     if (queueItem(state, city, { kind: 'building', id: 'monument', progress: 0 })) return;
@@ -754,6 +1731,24 @@ function aiCityProduction(state: GameState, civ: Civ, city: City, highestCityPro
   }
   // Builders keep the empire's tiles productive, but do not overbuild them.
   const builderTarget = civ.religion ? 2 : 1;
+  const uniqueImprovementTargets = new Set(uniqueImprovementIds(civ));
+  const builderDef = availableUnitsForCiv(state, civ).find((unit) => unit.id === 'builder');
+  const hasBuildableUniqueImprovement = !!builderDef && uniqueImprovementTargets.size > 0 && state.tiles.some((tile) => {
+    if (tile.owner !== civ.id || tile.improvement || tile.district || tile.wonder || tile.naturalWonder ||
+        tile.terrain === 'mountain' || tile.terrain === 'ocean') return false;
+    const builderProbe: Unit = {
+      id: -1, type: builderDef.id, owner: civ.id, q: tile.q, r: tile.r, hp: 100,
+      moves: builderDef.movement, maxMoves: builderDef.movement, fortified: 0, fortifyTurns: 0,
+      hasAttacked: false, xp: 0, level: 0, promotions: [], charges: 3,
+    };
+    return validImprovementsForTile(state, builderProbe, tile).some((improvement) => uniqueImprovementTargets.has(improvement.id));
+  });
+  // A legal Unique Improvement site is actionable only if the empire keeps a
+  // Builder available to work it. Prioritize that worker from the same metadata
+  // used by the improvement planner, including leader and additional uniques.
+  if (hasBuildableUniqueImprovement && builderCommitments === 0 && builderDef &&
+      !unitBuildBlocker(state, civ, builderDef, city) &&
+      queueItem(state, city, { kind: 'unit', id: builderDef.id, progress: 0 })) return;
   if ((builders === 0 || improvements < cities.length) && builderCommitments < builderTarget) {
     if (queueItem(state, city, { kind: 'unit', id: 'builder', progress: 0 })) return;
   }
@@ -780,11 +1775,15 @@ function aiCityProduction(state: GameState, civ: Civ, city: City, highestCityPro
   const coastalCity = centerTile?.terrain === 'coast' || (centerTile ? tileNeighbors(state, centerTile).some((n) => n.terrain === 'coast') : false);
   const harborAllowed = coastalCity || (centerTile ? tileNeighbors(state, centerTile).some((n) => n.terrain === 'coast') : false);
   const needsHousing = stats.housing <= city.pop + 1;
-  if (needsHousing) {
+  if (needsHousing && !reservingScienceSpaceportSlot) {
     const aqueductTile = !hasDistrict(state, city, 'aqueduct') ? findDistrictTile(state, city, 'aqueduct') : null;
     if (aqueductTile && queueItem(state, city, { kind: 'district', id: 'aqueduct', q: aqueductTile.q, r: aqueductTile.r, progress: 0 })) return;
     if (!hasDistrict(state, city, 'neighborhood')) {
-      const districtType = civ.civ === 'kongo' ? 'mbanza' : 'neighborhood';
+      const neighborhoodReplacement = [...uniqueDistrictIds(civ)].find((id) =>
+        (DISTRICT_BY_ID[id]?.replaces ?? id) === 'neighborhood' &&
+        (DISTRICT_BY_ID[id]?.housing ?? 0) >= (DISTRICT_BY_ID.neighborhood?.housing ?? 0) &&
+        availableDistrictsForCity(state, city).includes(id));
+      const districtType = neighborhoodReplacement ?? 'neighborhood';
       const nhTile = findDistrictTile(state, city, districtType);
       if (nhTile && queueItem(state, city, { kind: 'district', id: districtType, q: nhTile.q, r: nhTile.r, progress: 0 })) return;
     }
@@ -813,16 +1812,31 @@ function aiCityProduction(state: GameState, civ: Civ, city: City, highestCityPro
       .sort((a, b) => cityStats(state, b).yields.production - cityStats(state, a).yields.production)[0]?.id === city.id) {
     if (queueItem(state, city, { kind: 'project', id: climateProject, progress: 0 })) return;
   }
+  // A science victory is won by completing the Spaceport projects, so once a
+  // city has a Spaceport and a launch project is unlocked, keep that project
+  // ahead of routine units, buildings, and speculative Wonders.
+  if (civ.aiVictoryGoal === 'science' && scienceProjectPlan?.cityId === city.id) {
+    const spaceProject = availableProjectsForCity(state, city).find((id) => PROJECT_BY_ID[id]?.space);
+    if (spaceProject && queueItem(state, city, { kind: 'project', id: spaceProject, progress: 0 })) return;
+  }
   // Amanitore's City Planner agenda always seeks to fill each city's
   // population-based District capacity; give that plan priority over routine
   // peacetime military production when a legal, placeable District exists.
-  if (civ.civ === 'nubia' && queuePreferredDistrict(state, civ, city, harborAllowed)) return;
+  if (civ.civ === 'nubia' && queuePreferredDistrict(state, civ, city, harborAllowed, preferredSpaceportCityId)) return;
   // Keep a minimum field force even in peace, then add reserves when fighting.
   // The previous one-unit-per-city target left the AI unable to explore or
   // defend once its starting army was lost.
   const domination = civ.aiVictoryGoal === 'domination';
-  const militaryTarget = cities.length * (atWar ? 2.5 : domination ? 1.0 : barbarianThreat ? 1.25 : 0.8) +
-    (atWar ? 3 : domination ? 1 : barbarianThreat ? 1 : 0);
+  // Keep science-goal empires safe without letting a nearby camp turn every
+  // city into a unit factory. The separate minimumFieldForce above still
+  // guarantees a small defensive army; active wars retain the full wartime
+  // target regardless of victory goal.
+  const sciencePeacetimeForce = civ.aiVictoryGoal === 'science'
+    ? cities.length * (barbarianThreat ? 0.45 : 0.35) + (barbarianThreat ? 1 : 0)
+    : undefined;
+  const militaryTarget = atWar ? cities.length * 2.5 + 3
+    : domination ? cities.length * 1.0 + 1
+      : sciencePeacetimeForce ?? cities.length * (barbarianThreat ? 1.25 : 0.8) + (barbarianThreat ? 1 : 0);
   const cityCanSupportMilitary = atWar || domination || barbarianThreat ||
     stats.yields.production >= highestCityProduction() * 0.8;
   if (projectedMilitary < militaryTarget && cityCanSupportMilitary) {
@@ -838,7 +1852,7 @@ function aiCityProduction(state: GameState, civ: Civ, city: City, highestCityPro
   }
   // Districts are the backbone of a strong economy. Amanitore already got an
   // earlier chance to prioritize these for City Planner.
-  if (civ.civ !== 'nubia' && queuePreferredDistrict(state, civ, city, harborAllowed)) return;
+  if (civ.civ !== 'nubia' && queuePreferredDistrict(state, civ, city, harborAllowed, preferredSpaceportCityId)) return;
   // Buildings: compare yield value with the time this city must invest.
   const buildings = availableBuildingsForCity(state, city);
   if (buildings.length > 0) {
@@ -970,6 +1984,27 @@ function aiSettler(state: GameState, civ: Civ, unit: Unit, traceDecision?: AIUni
   const mapRadius = Math.max(14, state.width + state.height);
   const spot = nearbySpot ?? bestSettleSpot(state, civ, unit.q, unit.r, mapRadius, canReachSite);
   if (!spot) {
+    const needsOceanAccess = cities.length < desired && civ.techs.includes('shipbuilding') &&
+      !civ.techs.includes('cartography') && tileNeighbors(state, here).some(isWater);
+    if (needsOceanAccess) {
+      // Do not send the whole empire down the long Cartography route just
+      // because a Settler is stuck. First prove that ocean access exposes a
+      // legal, reachable founding site that is unavailable with current tech.
+      const currentTechs = civ.techs;
+      civ.techs = [...currentTechs, 'cartography'];
+      let oceanSite: Tile | null = null;
+      try {
+        oceanSite = bestSettleSpot(state, civ, unit.q, unit.r, mapRadius, (candidate) =>
+          !claimedByAnotherSettler(candidate.q, candidate.r) &&
+          !!findPath(state, unit, candidate.q, candidate.r, { ignoreUnits: true }));
+      } finally {
+        civ.techs = currentTechs;
+      }
+      if (oceanSite) {
+        civ.flags.aiCartographyForSettlement = unit.id + 1;
+        traceDecision?.('settler-await-cartography', { q: oceanSite.q, r: oceanSite.r });
+      }
+    }
     // No currently reachable legal site exists. Avoid rescanning every tile
     // every turn while borders/settlements remain unchanged.
     // Recheck sooner after a live unit blockage; stable unreachable terrain
@@ -982,14 +2017,20 @@ function aiSettler(state: GameState, civ: Civ, unit: Unit, traceDecision?: AIUni
   if (spot.q === unit.q && spot.r === unit.r) {
     if (foundCityWithUnit(state, unit).ok) return;
   }
+  if (civ.flags.aiCartographyForSettlement === unit.id + 1) delete civ.flags.aiCartographyForSettlement;
   unit.aiSettleTarget = { q: spot.q, r: spot.r };
   delete unit.aiSettleRetryTurn;
   moveToward(state, unit, spot.q, spot.r);
 }
 
-function aiBuilder(state: GameState, civ: Civ, unit: Unit): void {
+function aiBuilder(state: GameState, civ: Civ, unit: Unit, traceDecision?: AIUnitDecisionTrace): void {
   const tile = getTile(state, unit.q, unit.r);
   if (!tile) return;
+  const missingUniqueResources = missingUniqueUnitResources(state, civ);
+  traceDecision?.(missingUniqueResources.size
+    ? `builder-needs-unique-resource:${[...missingUniqueResources].sort().join(',')}`
+    : 'builder-no-unique-resource-need');
+  const uniqueImprovements = new Set(uniqueImprovementIds(civ));
   const valid = validImprovementsForTile(state, unit, tile);
   // Ramses's Ma'at agenda explicitly directs the AI to clear removable
   // features before it decides which improvement to place on that tile.
@@ -999,7 +2040,9 @@ function aiBuilder(state: GameState, civ: Civ, unit: Unit): void {
   if (valid.length > 0) {
     // Prefer an improvement matching the tile's resource.
     const match = valid.find((imp) => imp.resource === tile.resource) ??
+      valid.find((imp) => uniqueImprovements.has(imp.id)) ??
       valid.find((imp) => imp.id === 'farm') ?? valid[0];
+    traceDecision?.('builder-improve-current-tile', { q: tile.q, r: tile.r });
     if (buildImprovement(state, unit, match.id).ok) return;
   }
   // Find the nearest owned tile that still needs an improvement.
@@ -1015,10 +2058,14 @@ function aiBuilder(state: GameState, civ: Civ, unit: Unit): void {
     // Do not repeatedly route a Builder onto blank land where its current
     // technologies, civics, terrain, or resource do not permit any improvement.
     const builderAtTarget = { ...unit, q: t.q, r: t.r };
-    if (validImprovementsForTile(state, builderAtTarget, t).length === 0) continue;
+    const improvements = validImprovementsForTile(state, builderAtTarget, t);
+    if (improvements.length === 0) continue;
+    const hasUniqueImprovement = improvements.some((improvement) => uniqueImprovements.has(improvement.id));
     const clearableFeature = ['forest', 'rainforest', 'marsh'].includes(t.feature ?? '');
     const ramsesFeatureTarget = civ.civ === 'egypt' && civ.leaderVariantId === 'ramsesII' && clearableFeature;
-    let score = (t.resource ? 8 : 0) + (ramsesFeatureTarget || t.feature === 'forest' ? 1 : 0) - d;
+    let score = (t.resource ? 8 : 0) + (hasUniqueImprovement ? 18 : 0) +
+      (ramsesFeatureTarget || t.feature === 'forest' ? 1 : 0) - d;
+    if (t.resource && missingUniqueResources.has(t.resource)) score += 40;
     if (t.resource) score += 4;
     targets.push({ tile: t, score });
   }
@@ -1040,14 +2087,20 @@ function aiBuilder(state: GameState, civ: Civ, unit: Unit): void {
   if (best) {
     if (best.q === unit.q && best.r === unit.r) {
       const validHere = validImprovementsForTile(state, unit, best);
+      traceDecision?.(best.resource && missingUniqueResources.has(best.resource)
+        ? 'builder-improve-unique-resource' : 'builder-improve-target', { q: best.q, r: best.r });
       if (validHere.length > 0) buildImprovement(state, unit, validHere[0].id);
     } else {
+      traceDecision?.(best.resource && missingUniqueResources.has(best.resource)
+        ? 'builder-move-to-unique-resource' : 'builder-move-to-improvement', { q: best.q, r: best.r });
       if (!bestPath || !moveAlongPath(state, unit, bestPath)) {
+        traceDecision?.('builder-route-no-progress', { q: best.q, r: best.r });
         const nearest = nearestOwnCity(state, civ, tile, unit);
         if (nearest) moveTowardOwnCity(state, unit, nearest);
       }
     }
   } else {
+    traceDecision?.('builder-no-reachable-improvement');
     if (civ.civ === 'inca' && civ.civics.includes('foreignTrade') && (unit.charges ?? 0) > 0) {
       const mountainTargets = state.tiles.filter((mountain) => mountain.owner === civ.id && mountain.terrain === 'mountain' &&
         !mountain.improvement && !mountain.district && !mountain.wonder && !mountain.naturalWonder &&
@@ -1107,14 +2160,61 @@ function aiToaClearFeature(state: GameState, civ: Civ, unit: Unit): boolean {
 }
 
 function aiTrader(state: GameState, civ: Civ, unit: Unit): void {
+  if (unit.tradeRouteId !== undefined) {
+    unit.moves = 0;
+    return;
+  }
   const city = cityAt(state, unit.q, unit.r);
   if (city && city.owner === civ.id) {
     if (civ.tradeRoutes.length < tradeRouteCapacity(state, civ)) {
-      if (establishRouteWithUnit(state, unit).ok) return;
+      const options = tradeRouteOptions(state, civ, city);
+      const weights: Record<string, number> = {
+        food: civ.aiVictoryGoal === 'score' ? 1.2 : 0.8,
+        production: civ.aiVictoryGoal === 'science' || civ.aiVictoryGoal === 'domination' ? 1.25 : 1,
+        gold: civ.aiVictoryGoal === 'diplomatic' ? 1.3 : 1,
+        science: civ.aiVictoryGoal === 'science' ? 1.5 : 0.8,
+        culture: civ.aiVictoryGoal === 'culture' ? 1.5 : 0.8,
+        faith: civ.aiVictoryGoal === 'religion' ? 1.5 : 0.7,
+      };
+      const bestTarget = options.map(({ city: target, path }) => {
+        const yields = routeYields(state, civ, city, target, path).yields;
+        const yieldValue = Object.entries(yields).reduce((sum, [kind, amount]) =>
+          sum + amount * (weights[kind] ?? 0.5), 0);
+        const foreign = target.owner !== civ.id;
+        const distance = hexDistance(city.q, city.r, target.q, target.r);
+        // Trading Posts are broadly useful for route reach; Mongolia's Örtöö
+        // additionally grants visibility, and Kublai's Gerege rewards a first
+        // post in each foreign civilization. Score those actual one-time
+        // effects so AI route choice exploits the selected leader's ability.
+        const newForeignPost = foreign && !target.tradingPostOwners?.includes(civ.id);
+        const visibilityAbility = CIV_BY_ID[civ.civ]?.abilityName === 'Örtöö';
+        const geregePost = civ.leaderVariantId === 'kublaiKhan' && foreign &&
+          !civ.flags[`kublaiGeregeRewardedTo_${target.owner}`];
+        const newPostValue = newForeignPost ? 3 + (visibilityAbility ? 5 : 0) : 0;
+        const geregeValue = geregePost ? 6 : 0;
+        return { id: target.id, score: yieldValue + (foreign ? 2 : 0) + newPostValue + geregeValue - distance * 0.08 };
+      }).sort((a, b) => b.score - a.score || a.id - b.id)[0];
+      if (establishRouteWithUnit(state, unit, bestTarget?.id).ok) return;
     }
   }
   const here = getTile(state, unit.q, unit.r);
   if (!here) return;
+  // A Trader can return to a city whose foreign destinations became illegal
+  // during a war. Search nearby own cities for any currently legal origin
+  // instead of repeatedly idling at that one city while other routes exist.
+  if (civ.tradeRoutes.length < tradeRouteCapacity(state, civ)) {
+    const origins = state.cities.filter((candidate) => candidate.owner === civ.id)
+      .sort((a, b) => tileDistance(here, getTile(state, a.q, a.r) ?? here) -
+        tileDistance(here, getTile(state, b.q, b.r) ?? here));
+    for (const origin of origins) {
+      const originTile = getTile(state, origin.q, origin.r);
+      if (!originTile) continue;
+      const path = findPath(state, unit, origin.q, origin.r);
+      if (!path || !tradeRouteOptions(state, civ, origin).length) continue;
+      if (path.tiles.length) moveAlongPath(state, unit, path.tiles);
+      return;
+    }
+  }
   const nearest = nearestOwnCity(state, civ, here, unit);
   if (nearest) moveTowardOwnCity(state, unit, nearest);
 }
@@ -1346,6 +2446,19 @@ function aiPurchaseVictoryUnits(state: GameState, civ: Civ): void {
 function aiMilitary(state: GameState, civ: Civ, unit: Unit, traceDecision?: AIUnitDecisionTrace): void {
   const here = getTile(state, unit.q, unit.r);
   if (!here) return;
+  const currentDef = UNIT_BY_ID[unit.type];
+  if (currentDef && unit.moves > 0 && unit.escortedBy === undefined) {
+    const combatValue = (def: UnitDef) => (def.strength ?? 0) +
+      (def.rangedStrength ?? def.bombardStrength ?? 0) * 0.72 + def.movement * 3 + eraIndex(def.era) * 4;
+    const currentValue = combatValue(currentDef);
+    const upgrade = unitUpgradeInfos(state, unit)
+      .filter((info) => !info.reason && combatValue(info.target) >= currentValue + 6)
+      .sort((a, b) => combatValue(b.target) - combatValue(a.target) || a.goldCost - b.goldCost)[0];
+    if (upgrade && upgradeUnit(state, unit, upgrade.target.id).ok) {
+      traceDecision?.('upgrade-unit');
+      return;
+    }
+  }
   const rallyTargetCode = civ.flags[AI_WAR_RALLY_TARGET_FLAG];
   const rallyTargetId = rallyTargetCode === undefined ? -1 : rallyTargetCode - 1;
   const rallyTarget = state.civs.find((candidate) => candidate.id === rallyTargetId);
@@ -1357,27 +2470,40 @@ function aiMilitary(state: GameState, civ: Civ, unit: Unit, traceDecision?: AIUn
     if (targetCity && army.length >= 3) {
       const army = militaryUnits(state, civ).filter((candidate) => UNIT_BY_ID[candidate.type]?.domain === 'land');
       const needed = Math.min(army.length, 3);
-      const ready = army.filter((candidate) => hexDistance(candidate.q, candidate.r, targetCity.q, targetCity.r) <= 4).length;
-      if (ready < needed) {
+      const stagingRange = 8;
+      const isStaged = (candidate: Unit) => hexDistance(candidate.q, candidate.r, targetCity.q, targetCity.r) <= stagingRange;
+      const ready = army.filter(isStaged).length;
+      const stagedCapturers = army.filter((candidate) => canAIUnitCaptureCity(candidate) && isStaged(candidate)).length;
+      const stagedSiege = army.filter((candidate) => UNIT_BY_ID[candidate.type]?.class === 'siege' && isStaged(candidate)).length;
+      const needsCapturers = Math.max(0, 2 - stagedCapturers);
+      const needsSiege = Math.max(0, 1 - stagedSiege);
+      if (ready < needed || stagedCapturers < 2 || stagedSiege < 1) {
         // Count units already sent this turn that are still travelling, so the
         // army moves no more than the required staging force each turn.
-        const alreadyTravelling = army.filter((candidate) => candidate.movedThisTurn &&
-          hexDistance(candidate.q, candidate.r, targetCity.q, targetCity.r) > 4).length;
-        const remainingRalliers = Math.max(0, needed - ready - alreadyTravelling);
+        const travelling = army.filter((candidate) => candidate.movedThisTurn && !isStaged(candidate));
+        const travellingCapturers = travelling.filter(canAIUnitCaptureCity).length;
+        const travellingSiege = travelling.filter((candidate) => UNIT_BY_ID[candidate.type]?.class === 'siege').length;
+        const alreadyTravelling = travelling.length;
+        const roleDeficit = Math.max(0, needsCapturers - travellingCapturers) + Math.max(0, needsSiege - travellingSiege);
+        const remainingRalliers = Math.max(0, needed - ready - alreadyTravelling, roleDeficit);
         const home = state.cities.find((city) => city.owner === civ.id && city.isCapital) ??
           state.cities.find((city) => city.owner === civ.id);
         const reserveCount = Math.min(army.length - needed, Math.max(2, Math.ceil(state.cities.filter((city) => city.owner === civ.id).length * 0.5)));
         const homeGuardIds = new Set(home ? army.slice().sort((a, b) =>
           hexDistance(a.q, a.r, home.q, home.r) - hexDistance(b.q, b.r, home.q, home.r) || a.id - b.id)
           .slice(0, reserveCount).map((candidate) => candidate.id) : []);
-        const rallyCandidates = army.filter((candidate) => !homeGuardIds.has(candidate.id) &&
+        const rallyCandidates = army.filter((candidate) => (!homeGuardIds.has(candidate.id) ||
+            stagedCapturers + travellingCapturers < 2 && canAIUnitCaptureCity(candidate)) &&
           UNIT_BY_ID[candidate.type]?.domain === 'land' && candidate.escortedBy === undefined &&
           !candidate.movedThisTurn &&
           !state.tiles.some((tile) => tile.barbCamp && hexDistance(candidate.q, candidate.r, tile.q, tile.r) <= 3))
-          .sort((a, b) => Number(UNIT_BY_ID[b.type]?.class === 'siege') - Number(UNIT_BY_ID[a.type]?.class === 'siege') ||
+          .sort((a, b) => Number(stagedCapturers + travellingCapturers < 2 && canAIUnitCaptureCity(b)) -
+            Number(stagedCapturers + travellingCapturers < 2 && canAIUnitCaptureCity(a)) ||
+            Number(stagedSiege + travellingSiege < 1 && UNIT_BY_ID[b.type]?.class === 'siege') -
+            Number(stagedSiege + travellingSiege < 1 && UNIT_BY_ID[a.type]?.class === 'siege') ||
             hexDistance(a.q, a.r, targetCity.q, targetCity.r) -
             hexDistance(b.q, b.r, targetCity.q, targetCity.r) || a.id - b.id)
-          .filter((candidate) => hexDistance(candidate.q, candidate.r, targetCity.q, targetCity.r) > 4)
+          .filter((candidate) => !isStaged(candidate))
           .slice(0, remainingRalliers);
         if (rallyCandidates.some((candidate) => candidate.id === unit.id)) {
           const path = aiWarStagingPath(state, unit, rallyTargetId, targetCity);
@@ -1439,18 +2565,79 @@ function aiMilitary(state: GameState, civ: Civ, unit: Unit, traceDecision?: AIUn
       return;
     }
   }
-  const conquestCapital = civ.aiVictoryGoal === 'domination'
-    ? state.cities.filter((city) => city.originalCapital && city.owner !== civ.id && civ.diplomacy[city.owner]?.war)
-      .sort((a, b) => hexDistance(unit.q, unit.r, a.q, a.r) - hexDistance(unit.q, unit.r, b.q, b.r) || a.id - b.id)[0]
-    : undefined;
+  const capturedCapital = aiCapturedCapitalToGarrison(state, civ);
+  if (capturedCapital) {
+    const existingGarrison = state.units.find((candidate) => candidate.owner === civ.id && isMilitary(candidate) &&
+      candidate.q === capturedCapital.q && candidate.r === capturedCapital.r);
+    if (existingGarrison?.id === unit.id) {
+      if (attackWhileAble(state, unit)) {
+        traceDecision?.('attack-to-defend-captured-capital', { q: capturedCapital.q, r: capturedCapital.r });
+        return;
+      }
+      unit.destination = undefined;
+      unit.fortified = 1;
+      unit.moves = 0;
+      unit.movedThisTurn = true;
+      traceDecision?.('hold-captured-capital', { q: capturedCapital.q, r: capturedCapital.r });
+      return;
+    }
+    if (!existingGarrison) {
+      const garrisonCandidate = militaryUnits(state, civ).filter(canAIUnitCaptureCity)
+        .map((candidate) => ({ unit: candidate, path: findPath(state, candidate, capturedCapital.q, capturedCapital.r) }))
+        .filter((entry): entry is { unit: Unit; path: PathResult } => !!entry.path)
+        .sort((a, b) => a.path.cost - b.path.cost ||
+          (UNIT_BY_ID[b.unit.type]?.strength ?? 0) - (UNIT_BY_ID[a.unit.type]?.strength ?? 0) || a.unit.id - b.unit.id)[0];
+      if (garrisonCandidate?.unit.id === unit.id && unit.moves > 0 &&
+          moveToward(state, unit, capturedCapital.q, capturedCapital.r)) {
+        unit.destination = { q: capturedCapital.q, r: capturedCapital.r };
+        if (unit.q === capturedCapital.q && unit.r === capturedCapital.r) {
+          unit.fortified = 1;
+          unit.moves = 0;
+          unit.movedThisTurn = true;
+        }
+        traceDecision?.('garrison-captured-capital', { q: capturedCapital.q, r: capturedCapital.r });
+        return;
+      }
+    }
+  }
+  const conquestCapital = civ.aiVictoryGoal === 'domination' ? aiDominationCapitalTarget(state, civ, unit) : undefined;
   const atConquestFront = !!conquestCapital && hexDistance(unit.q, unit.r, conquestCapital.q, conquestCapital.r) <= 4;
-  if (conquestCapital && canAttackCity(state, unit, conquestCapital)) {
-    resolveCityCombat(state, unit, conquestCapital);
-    traceDecision?.('domination-capital-strike', { q: conquestCapital.q, r: conquestCapital.r });
+  if (conquestCapital && attackAICityIfSafe(state, unit, conquestCapital, undefined, traceDecision)) {
+    traceDecision?.(conquestCapital.originalOwner === civ.id ? 'domination-recapture-capital-strike' : 'domination-capital-strike',
+      { q: conquestCapital.q, r: conquestCapital.r });
     return;
   }
   const retreatThreshold = atConquestFront ? 20 : 45;
-  if (unit.hp < retreatThreshold || (unit.hp < 55 && nearbyCamp && !campSupport && !atConquestFront)) {
+  const willRetreat = unit.hp < retreatThreshold || (unit.hp < 55 && nearbyCamp && !campSupport && !atConquestFront);
+  // A damaged unit should not abandon a nearby camp before taking a safe
+  // attack that can remove a Barbarian defender or leave the unit above its
+  // normal retreat threshold. This avoids losing a full turn to retreat when
+  // the unit already has a favorable attack, while preserving emergency
+  // withdrawal from lethal fights.
+  const safeCampAttack = willRetreat && nearbyCamp && unit.hp >= retreatThreshold
+    ? state.units.filter((enemy) => enemy.owner === -1 && enemy.hp > 0 && isMilitary(enemy) &&
+      !!civ.visible[tileKey(enemy.q, enemy.r)] &&
+      tileDistance(here, getTile(state, enemy.q, enemy.r) ?? nearbyCamp) <= Math.max(1, currentDef?.range ?? 1) &&
+      tileDistance(getTile(state, enemy.q, enemy.r) ?? nearbyCamp, nearbyCamp) <= 3 &&
+      canAttackUnit(state, unit, enemy))
+      .map((target) => ({ target, prediction: combatPrediction(state, unit, target) }))
+      .filter(({ target, prediction }) => prediction.estimatedDamage >= target.hp ||
+        prediction.estimatedRetaliation < unit.hp - retreatThreshold)
+      .sort((a, b) => {
+        const score = (target: Unit, prediction: ReturnType<typeof combatPrediction>) =>
+          prediction.estimatedDamage - prediction.estimatedRetaliation * 0.7 - prediction.estimatedInterceptionDamage * 0.7 +
+          (target.hp < prediction.estimatedDamage ? 20 : 0);
+        return score(b.target, b.prediction) - score(a.target, a.prediction) || a.target.id - b.target.id;
+      })[0]
+    : undefined;
+  if (safeCampAttack && nearbyCamp) {
+    const result = resolveUnitCombat(state, unit, safeCampAttack.target);
+    if (result.ok) {
+      traceDecision?.('safe-barbarian-attack-before-camp-retreat', { q: safeCampAttack.target.q, r: safeCampAttack.target.r });
+      return;
+    }
+  }
+  if (willRetreat) {
     const nearest = nearestOwnCity(state, civ, here, unit);
     if (nearest) {
       const nt = getTile(state, nearest.q, nearest.r);
@@ -1553,25 +2740,58 @@ function aiMilitary(state: GameState, civ: Civ, unit: Unit, traceDecision?: AIUn
   const wars = Object.values(civ.diplomacy).filter((d) => d.war).length;
   if (wars > 0) {
     if (civ.aiVictoryGoal === 'domination') {
-      const targetCity = state.cities.filter((city) => city.originalCapital && city.owner !== civ.id &&
-        civ.diplomacy[city.owner]?.war)
-        .sort((a, b) => hexDistance(unit.q, unit.r, a.q, a.r) - hexDistance(unit.q, unit.r, b.q, b.r) || a.id - b.id)[0];
+      const capitalTarget = aiDominationCapitalTarget(state, civ, unit);
+      // Prioritize a forward city only when its defenses are already broken
+      // and its remaining City HP is low enough for a near-term capture. This
+      // lets the army convert siege damage into a foothold without reverting
+      // to nearest-city targeting, which can permanently divert the campaign
+      // away from original Capitals.
+      let targetCity = capitalTarget;
+      if (capitalTarget) {
+        const capitalApproach = findPath(state, unit, capitalTarget.q, capitalTarget.r) ??
+          findPathToAdjacent(state, unit, capitalTarget.q, capitalTarget.r);
+        const capitalTile = getTile(state, capitalTarget.q, capitalTarget.r);
+        const capitalRingBlocked = !!capitalTile && tileNeighbors(state, capitalTile).some((ringTile) =>
+          state.units.some((occupant) => occupant.owner !== civ.id && occupant.owner !== -1 &&
+            civ.diplomacy[occupant.owner]?.war && occupant.q === ringTile.q && occupant.r === ringTile.r));
+        const capitalDistance = hexDistance(unit.q, unit.r, capitalTarget.q, capitalTarget.r);
+        const vulnerableForwardCity = state.cities.filter((city) => city.owner === capitalTarget.owner &&
+          city.id !== capitalTarget.id && civ.explored[tileKey(city.q, city.r)] && city.hp <= 80 &&
+          (city.wallHp ?? 0) <= 0 && (city.urbanDefenseHp ?? 0) <= 0)
+          .map((city) => ({ city, distance: hexDistance(unit.q, unit.r, city.q, city.r) }))
+          .filter(({ distance }) => distance <= capitalDistance + 4)
+          .sort((a, b) => a.city.hp - b.city.hp || a.distance - b.distance || a.city.id - b.city.id)
+          .find(({ city }) => !!findPathToAdjacent(state, unit, city.q, city.r))?.city;
+        if (vulnerableForwardCity) targetCity = vulnerableForwardCity;
+        else if (!capitalApproach && !capitalRingBlocked) {
+          const closerCity = state.cities.filter((city) => city.owner === capitalTarget.owner &&
+            city.id !== capitalTarget.id && civ.explored[tileKey(city.q, city.r)])
+            .map((city) => ({ city, distance: hexDistance(unit.q, unit.r, city.q, city.r) }))
+            .sort((a, b) => a.distance - b.distance || a.city.id - b.city.id)
+            .find(({ distance }) => distance <= capitalDistance - 3)?.city;
+          if (closerCity) targetCity = closerCity;
+        }
+      }
       if (targetCity) {
         const siegeGap = dominationSiegeRingGap(state, unit, targetCity);
         if (siegeGap && moveAlongPath(state, unit, siegeGap.tiles)) {
-          traceDecision?.('domination-siege-ring', { q: targetCity.q, r: targetCity.r });
+          const recapturing = targetCity.originalOwner === civ.id;
+          traceDecision?.(recapturing ? 'domination-recapture-capital-siege-ring' : 'domination-siege-ring',
+            { q: targetCity.q, r: targetCity.r });
           return;
         }
       }
-      if (targetCity && moveAndAttack(state, unit, targetCity.q, targetCity.r)) {
-        traceDecision?.('domination-capital-assault', { q: targetCity.q, r: targetCity.r });
+      if (targetCity && moveAndAttack(state, unit, targetCity.q, targetCity.r, traceDecision)) {
+        const recapturing = targetCity.originalCapital && targetCity.originalOwner === civ.id;
+        traceDecision?.(recapturing ? 'domination-recapture-capital-assault' : 'domination-city-assault',
+          { q: targetCity.q, r: targetCity.r });
         return;
       }
     }
     // Choose a military objective by value and travel cost. Counting friendly
     // units already near an objective nudges reinforcements toward the same
     // front while leaving room to intercept immediate threats.
-    const objectives: Array<{ tile: Tile; value: number }> = [];
+    const objectives: Array<{ tile: Tile; value: number; reason?: string }> = [];
     for (const city of state.cities) {
       if (city.owner === civ.id || !civ.diplomacy[city.owner]?.war) continue;
       const tile = getTile(state, city.q, city.r);
@@ -1591,25 +2811,28 @@ function aiMilitary(state: GameState, civ: Civ, unit: Unit, traceDecision?: AIUn
       const def = UNIT_BY_ID[enemy.type];
       if (!def) continue;
       const civilian = unitIsCivilian(enemy);
+      const blocksEnemyCapitalSiege = state.cities.some((city) => city.originalCapital && city.owner !== civ.id &&
+        !getCiv(state, city.originalOwner)?.isCityState &&
+        civ.diplomacy[city.owner]?.war && hexDistance(tile.q, tile.r, city.q, city.r) === 1);
       const threatenedOwnCity = state.cities.some((city) => city.owner === civ.id &&
         tileDistance(tile, getTile(state, city.q, city.r) ?? tile) <= 4);
       const value = (civilian ? 27 : 21) + (threatenedOwnCity ? 12 : 0) + (enemy.hp < 50 ? 8 : 0) +
-        Math.min(6, (def.strength ?? def.rangedStrength ?? 0) / 10);
-      objectives.push({ tile, value });
+        Math.min(6, (def.strength ?? def.rangedStrength ?? 0) / 10) + (blocksEnemyCapitalSiege ? 40 : 0);
+      objectives.push({ tile, value, reason: blocksEnemyCapitalSiege ? 'domination-capital-ring-clear' : undefined });
     }
     const friendlyArmy = militaryUnits(state, civ).filter((friendly) => friendly.id !== unit.id);
-    const scoredObjectives = objectives.map(({ tile, value }) => {
+    const scoredObjectives = objectives.map(({ tile, value, reason }) => {
       const distance = tileDistance(here, tile);
       const nearbyCommitment = friendlyArmy.filter((friendly) =>
         tileDistance(getTile(state, friendly.q, friendly.r) ?? tile, tile) <= 2).length;
       const threat = state.units.some((enemy) => enemy.owner !== civ.id && enemy.q === tile.q && enemy.r === tile.r &&
         (enemy.owner === -1 || !!civ.diplomacy[enemy.owner]?.war)) ? 5 : 0;
-      return { tile, score: value - distance * 1.25 - Math.max(0, nearbyCommitment - 2) * 5 + threat, distance };
+      return { tile, reason, score: value - distance * 1.25 - Math.max(0, nearbyCommitment - 2) * 5 + threat, distance };
     }).sort((a, b) => b.score - a.score || a.distance - b.distance || a.tile.q - b.tile.q || a.tile.r - b.tile.r);
     const objective = scoredObjectives.find(({ tile }) => !!findPath(state, unit, tile.q, tile.r) ||
       !!findPathToAdjacent(state, unit, tile.q, tile.r));
-    if (objective && moveAndAttack(state, unit, objective.tile.q, objective.tile.r)) {
-      traceDecision?.('war-objective-before-camp', { q: objective.tile.q, r: objective.tile.r });
+    if (objective && moveAndAttack(state, unit, objective.tile.q, objective.tile.r, traceDecision)) {
+      traceDecision?.(objective.reason ?? 'war-objective-before-camp', { q: objective.tile.q, r: objective.tile.r });
       return;
     }
   }
@@ -1898,7 +3121,7 @@ function aiUnit(state: GameState, civ: Civ, unit: Unit, traceDecision?: AIUnitDe
   if (def.class === 'settler') aiSettler(state, civ, unit, traceDecision);
   else if (def.class === 'builder') {
     if (canUseRoyalSociety(state, unit)) useRoyalSociety(state, unit);
-    else aiBuilder(state, civ, unit);
+    else aiBuilder(state, civ, unit, traceDecision);
   }
   else if (def.class === 'trader') aiTrader(state, civ, unit);
   else if (unit.type === 'guru') aiGuru(state, unit);
@@ -1973,15 +3196,40 @@ function aiMilitaryEngineer(state: GameState, civ: Civ, unit: Unit): void {
 
 export function resourceTradeNeeds(state: GameState, civ: Civ): { resourceId: string; amount: number }[] {
   const needs = new Map<string, number>();
-  for (const unit of availableUnitsForCiv(state, civ)) {
+  const futureUniqueUnits = uniqueMilitaryUnitsRelevantSoon(state, civ);
+  const uniqueResourcePriority = new Map<string, number>();
+  for (const unit of futureUniqueUnits) {
+    if (!unit.resource) continue;
+    const techSteps = unit.tech && !civ.techs.includes(unit.tech)
+      ? techRoute(state, civ, unit.tech)?.length : 0;
+    const civicSteps = unit.civic && !civ.civics.includes(unit.civic)
+      ? civicRoute(state, civ, unit.civic)?.length : 0;
+    if (techSteps === undefined || civicSteps === undefined) continue;
+    const researchDistance = techSteps + civicSteps;
+    const eraDistance = Math.max(0, eraIndex(unit.era) - eraIndex(civ.era));
+    const alreadyFielded = state.units.some((owned) => owned.owner === civ.id && owned.type === unit.id);
+    const alreadyQueued = state.cities.some((city) => city.owner === civ.id && city.production.some((item) =>
+      item.kind === 'unit' && item.id === unit.id));
+    // Give the empire's own resource-gated Unique Unit first claim on a
+    // diplomatic import. The score is derived only from declared unit data,
+    // unlock distance, the selected strategic goal, and actual deployment;
+    // it applies uniformly to every civilization and leader.
+    const priority = 100 + (civ.aiVictoryGoal === 'domination' ? 20 : 0) -
+      researchDistance * 7 - eraDistance * 18 - (alreadyQueued ? 28 : 0) - (alreadyFielded ? 40 : 0);
+    uniqueResourcePriority.set(unit.resource, Math.max(uniqueResourcePriority.get(unit.resource) ?? -Infinity, priority));
+  }
+  for (const unit of [...availableUnitsForCiv(state, civ), ...futureUniqueUnits]) {
     if (!unit.resource || RESOURCE_BY_ID[unit.resource]?.kind !== 'strategic') continue;
     if (gameHasExpansion(state, 'gatheringStorm')) {
       const stock = civ.strategicStockpile[unit.resource] ?? 0;
-      const target = Math.max(10, (unit.resourceCost ?? 1) * 2);
+      const target = strategicResourceTargetForUnit(state, civ, unit);
       if (stock < target) needs.set(unit.resource,
         Math.max(needs.get(unit.resource) ?? 0, Math.ceil(target - stock)));
-    } else if (strategicResourceAccessCount(state, civ, unit.resource) < 1) {
-      needs.set(unit.resource, 1);
+    } else {
+      const access = strategicResourceAccessCount(state, civ, unit.resource);
+      const target = strategicResourceTargetForUnit(state, civ, unit);
+      if (access < target) needs.set(unit.resource,
+        Math.max(needs.get(unit.resource) ?? 0, target - access));
     }
   }
   const cities = state.cities.filter((city) => city.owner === civ.id);
@@ -2009,38 +3257,45 @@ export function resourceTradeNeeds(state: GameState, civ: Civ): { resourceId: st
       }
     }
   }
-  return [...needs].map(([resourceId, amount]) => ({ resourceId, amount }));
+  return [...needs].map(([resourceId, amount]) => ({ resourceId, amount }))
+    .sort((a, b) => (uniqueResourcePriority.get(b.resourceId) ?? 0) - (uniqueResourcePriority.get(a.resourceId) ?? 0) ||
+      b.amount - a.amount || a.resourceId.localeCompare(b.resourceId));
 }
 
 export function resourceTradeNeed(state: GameState, civ: Civ): { resourceId: string; amount: number } | undefined {
   return resourceTradeNeeds(state, civ)[0];
 }
 
-/** Keep the seller's minimum usable supply before making an AI resource deal. */
-function aiCanSellResource(state: GameState, seller: Civ, resourceId: string, amount: number,
-  sellerNeeds?: { resourceId: string; amount: number }[]): boolean {
+/** Return only the surplus the seller can safely transfer after protecting its own demand. */
+function aiSellableResourceAmount(state: GameState, seller: Civ, resourceId: string,
+  sellerNeeds?: { resourceId: string; amount: number }[]): number {
   const resource = RESOURCE_BY_ID[resourceId];
-  if (!resource) return false;
-  if (resource.kind === 'luxury') return !(sellerNeeds ?? resourceTradeNeeds(state, seller)).some((need) => need.resourceId === resourceId);
-  if (resource.kind !== 'strategic') return false;
+  if (!resource) return 0;
+  const needs = sellerNeeds ?? resourceTradeNeeds(state, seller);
+  if (resource.kind === 'luxury') return needs
+    .some((need) => need.resourceId === resourceId) ? 0 : 1;
+  if (resource.kind !== 'strategic') return 0;
   const demandedUnits = availableUnitsForCiv(state, seller).filter((unit) => unit.resource === resourceId);
   if (gameHasExpansion(state, 'gatheringStorm')) {
-    const reserve = demandedUnits.length
+    const currentAmount = seller.strategicStockpile[resourceId] ?? 0;
+    const unitReserve = demandedUnits.length
       ? Math.max(10, ...demandedUnits.map((unit) => (unit.resourceCost ?? 1) * 2))
       : 0;
-    return (seller.strategicStockpile[resourceId] ?? 0) - amount >= reserve;
+    const futureNeed = needs.find((need) => need.resourceId === resourceId)?.amount ?? 0;
+    const futureNeedReserve = futureNeed > 0 ? currentAmount + futureNeed : 0;
+    return Math.max(0, currentAmount - Math.max(unitReserve, futureNeedReserve));
   }
-  const reserve = demandedUnits.length ? 1 : 0;
-  return strategicResourceAccessCount(state, seller, resourceId) - amount >= reserve;
+  const currentAmount = strategicResourceAccessCount(state, seller, resourceId);
+  const unitReserve = demandedUnits.reduce((maximum, unit) =>
+    Math.max(maximum, strategicResourceTargetForUnit(state, seller, unit)), 0);
+  const futureNeed = needs.find((need) => need.resourceId === resourceId)?.amount ?? 0;
+  const futureNeedReserve = futureNeed > 0 ? currentAmount + futureNeed : 0;
+  return Math.max(0, currentAmount - Math.max(unitReserve, futureNeedReserve));
 }
 
 function aiDiplomacy(state: GameState, civ: Civ, observeTrade?: AITradeObserver, observePeace?: AIPeaceObserver): void {
   const majors = state.civs.filter((c) => !c.isCityState && c.alive && c.id !== civ.id);
-  const myStrength = militaryStrength(state, civ);
-  const martialCivs = new Set(['aztec', 'granColombia', 'hungary', 'macedon', 'mongolia', 'norway', 'rome', 'scythia', 'zulu']);
-  const commercialCivs = new Set(['cree', 'dutch', 'mali', 'portugal', 'spain', 'venice']);
-  const martial = martialCivs.has(civ.civ);
-  const commercial = commercialCivs.has(civ.civ);
+  const conquestIntent = civ.aiVictoryGoal === 'domination';
   const agendaYieldCache = new Map<number, ReturnType<typeof civYields>>();
   const tradeNeedsCache = new Map<number, { resourceId: string; amount: number }[]>();
   const tradeNeedsFor = (candidate: Civ) => {
@@ -2061,7 +3316,20 @@ function aiDiplomacy(state: GameState, civ: Civ, observeTrade?: AITradeObserver,
         (relation.peaceTurns ?? 0) > 0 || state.turn - started > rallyTimeout ||
         Object.values(civ.diplomacy).some((entry) => entry.war)) clearAIWarRally(civ);
   }
+  // Combat strength is unchanged during this diplomacy pass, so calculate it
+  // once per pair instead of repeating full unit scans for every prospective
+  // declaration and every active opponent.
+  const strengthAgainstMajor = new Map(majors.map((other) =>
+    [other.id, militaryStrength(state, civ, other.id)] as const));
+  const majorStrengthAgainstUs = new Map(majors.map((other) =>
+    [other.id, militaryStrength(state, other, civ.id)] as const));
   let wars = 0;
+  let combinedEnemyStrength = 0;
+  for (const other of majors) {
+    if (!civ.diplomacy[other.id]?.war) continue;
+    wars++;
+    combinedEnemyStrength += majorStrengthAgainstUs.get(other.id) ?? 0;
+  }
   let magnificenceLuxuryDealMade = false;
   const declarePreparedWar = (other: Civ, type: WarDeclarationType): boolean => {
     if (!aiWarFrontReady(state, civ, other.id)) {
@@ -2072,16 +3340,48 @@ function aiDiplomacy(state: GameState, civ: Civ, observeTrade?: AITradeObserver,
       return false;
     }
     clearAIWarRally(civ);
-    return declareWar(state, civ.id, other.id, type);
+    const declared = declareWar(state, civ.id, other.id, type);
+    if (declared) {
+      wars++;
+      combinedEnemyStrength += majorStrengthAgainstUs.get(other.id) ?? 0;
+    }
+    return declared;
   };
   for (const other of majors) {
     const d = civ.diplomacy[other.id];
     if (!d?.met) continue;
+    // Use the actual pair's Combat Strength modifiers. Diplomatic Visibility
+    // comes from Printing, Spies, Trade Routes, and (for Mongolia) Trading
+    // Posts, so diplomacy must account for those bonuses before choosing war.
+    const myStrength = strengthAgainstMajor.get(other.id) ?? 0;
     // Leave first contact with a human for the player's greeting choice; AI–AI
     // introductions can still complete automatically.
     if (!d.greeted && !d.war && !other.isHuman) greetCiv(state, civ.id, other.id);
     if (d.war) {
-      wars++;
+      // Keep strategic-resource shortages visible in diagnostics during war.
+      // They cannot be traded in this state, but separating a war-blocked
+      // surplus from genuinely absent stock prevents natural-game telemetry
+      // from mislabeling every unavailable deal as "no stock".
+      if (d.greeted) {
+        const wartimeTradeDirections = [
+          { buyer: civ, seller: other, needs: tradeNeedsFor(civ), sellerNeeds: tradeNeedsFor(other) },
+          { buyer: other, seller: civ, needs: tradeNeedsFor(other), sellerNeeds: tradeNeedsFor(civ) },
+        ];
+        for (const direction of wartimeTradeDirections) {
+          for (const need of direction.needs) {
+            const resource = RESOURCE_BY_ID[need.resourceId];
+            if (resource?.kind !== 'strategic') continue;
+            const available = tradeableResourceOptions(state, direction.seller.id)
+              .find((entry) => entry.resourceId === need.resourceId && entry.available > 0);
+            const sellable = available
+              ? aiSellableResourceAmount(state, direction.seller, need.resourceId, direction.sellerNeeds)
+              : 0;
+            observeTrade?.(state, civ, { buyerId: direction.buyer.id, sellerId: direction.seller.id,
+              resourceId: need.resourceId, amount: need.amount, kind: 'strategic',
+              outcome: sellable > 0 ? 'blocked-by-war' : available ? 'reserved-for-own-demand' : 'no-stock' });
+          }
+        }
+      }
       if (d.peaceOfferPending && d.peaceOfferTerms?.toCivId === civ.id && !other.isHuman) {
         const terms = d.peaceOfferTerms;
         const offererGoldBefore = other.gold;
@@ -2090,14 +3390,17 @@ function aiDiplomacy(state: GameState, civ: Civ, observeTrade?: AITradeObserver,
         observePeace?.(state, civ, { offererId: other.id, recipientId: civ.id, outcome, terms,
           balances: { offererBefore: offererGoldBefore, recipientBefore: recipientGoldBefore,
             offererAfter: other.gold, recipientAfter: civ.gold } });
-        if (outcome === 'accepted') wars--;
+        if (outcome === 'accepted') {
+          wars--;
+          combinedEnemyStrength -= majorStrengthAgainstUs.get(other.id) ?? 0;
+        }
         // Resolve one incoming offer before considering a counteroffer from
         // this civilization on the same AI turn.
         continue;
       }
       if (d.warTurns >= 6) {
         const rng = new RNG(state.rngState);
-        const otherStrength = militaryStrength(state, other);
+        const otherStrength = majorStrengthAgainstUs.get(other.id) ?? 0;
         const losingThreshold = civ.aiVictoryGoal === 'domination' ? 0.65 : 0.9;
         const losing = myStrength < otherStrength * losingThreshold;
         const roll = rng.next();
@@ -2114,18 +3417,22 @@ function aiDiplomacy(state: GameState, civ: Civ, observeTrade?: AITradeObserver,
           if (other.isHuman) {
             if (canMakePeace(state, civ.id, other.id)) {
               const humanView = ensureDiplomacy(other, civ.id);
-              if (!humanView.peaceOfferPending && (d.peaceOfferDeclinedUntilTurn ?? 0) <= state.turn) {
+              const returnCity = losing
+                ? state.cities.find((city) => city.owner === civ.id && !city.isCapital && city.originalOwner === other.id &&
+                  !(civ.aiVictoryGoal === 'domination' && city.originalCapital &&
+                    !getCiv(state, city.originalOwner)?.isCityState) &&
+                  state.cities.filter((owned) => owned.owner === civ.id).length > 1)
+                : undefined;
+              const goldFromRecipient = losing ? 0 : Math.min(Math.floor(other.gold), d.warTurns * 10);
+              if (!humanView.peaceOfferPending && (d.peaceOfferDeclinedUntilTurn ?? 0) <= state.turn &&
+                  !shouldContinueDominationWar(state, civ.id, other.id, losing, returnCity?.id, goldFromRecipient)) {
                 d.peaceOfferPending = true;
                 humanView.peaceOfferPending = true;
-                const returnCity = losing
-                  ? state.cities.find((city) => city.owner === civ.id && !city.isCapital && city.originalOwner === other.id &&
-                    state.cities.filter((owned) => owned.owner === civ.id).length > 1)
-                  : undefined;
                 const peaceOfferTerms = {
                   fromCivId: civ.id,
                   toCivId: other.id,
-                  goldFromOfferer: losing ? Math.min(civ.gold, d.warTurns * 10) : 0,
-                  goldFromRecipient: losing ? 0 : Math.min(other.gold, d.warTurns * 10),
+                  goldFromOfferer: losing ? Math.min(Math.floor(civ.gold), d.warTurns * 10) : 0,
+                  goldFromRecipient,
                   cityFromOffererId: returnCity?.id,
                 };
                 d.peaceOfferTerms = peaceOfferTerms;
@@ -2140,8 +3447,12 @@ function aiDiplomacy(state: GameState, civ: Civ, observeTrade?: AITradeObserver,
         } else if (d.warTurns > (civ.aiVictoryGoal === 'domination' ? 240 : 24)) {
             makePeace(state, civ.id, other.id);
             wars--;
+            combinedEnemyStrength -= majorStrengthAgainstUs.get(other.id) ?? 0;
           } else {
-            if (createAIPeaceOffer(state, civ.id, other.id, losing)) {
+            const offered = createAIPeaceOffer(state, civ.id, other.id, losing, (reason) => {
+              observePeace?.(state, civ, { offererId: civ.id, recipientId: other.id, outcome: 'blocked', reason });
+            });
+            if (offered) {
               observePeace?.(state, civ, { offererId: civ.id, recipientId: other.id,
                 outcome: 'offered', terms: d.peaceOfferTerms });
             }
@@ -2150,7 +3461,7 @@ function aiDiplomacy(state: GameState, civ: Civ, observeTrade?: AITradeObserver,
       }
       continue;
     }
-    if (d.peaceTurns > 0) continue;
+    if (d.peaceTurns > 0 || (d.aiWarCooldownUntilTurn ?? 0) > state.turn) continue;
 
     // Expansion access is a real diplomatic need: when a Settler has already
     // failed to find a legal route, consider Open Borders with the specific
@@ -2186,7 +3497,12 @@ function aiDiplomacy(state: GameState, civ: Civ, observeTrade?: AITradeObserver,
     // Civ VI has no empire-wide per-turn cap on resource deals. Evaluate each
     // met counterpart independently; resource inventory and deal checks below
     // prevent selling committed copies or stock the civilization does not have.
-    if (d.greeted && d.attitude > -10) {
+    // A severe attitude penalty should not suppress an essential Strategic
+    // Resource trade while the civilizations remain at peace; attitude still
+    // gates optional Luxury trades.
+    const strategicNeed = d.greeted && [...tradeNeedsFor(civ), ...tradeNeedsFor(other)]
+      .some((need) => RESOURCE_BY_ID[need.resourceId]?.kind === 'strategic');
+    if (d.greeted && (d.attitude > -10 || strategicNeed)) {
       // AI civilizations can identify one another's shortages too. Restricting
       // this check to humans silently disabled every AI-to-AI resource sale.
       const aiNeeds = tradeNeedsFor(civ);
@@ -2218,12 +3534,13 @@ function aiDiplomacy(state: GameState, civ: Civ, observeTrade?: AITradeObserver,
       };
       const tradeNeeds = [...directionalNeeds(civ, other, aiNeeds, otherNeeds),
         ...directionalNeeds(other, civ, otherNeeds, aiNeeds)];
-      const tradeCandidates = tradeNeeds.map((candidate) => ({ ...candidate,
-        available: tradeableResourceOptions(state, candidate.seller.id).find((entry) =>
-          entry.resourceId === candidate.need.resourceId && entry.available >= candidate.need.amount),
-        canSell: aiCanSellResource(state, candidate.seller, candidate.need.resourceId, candidate.need.amount,
-          candidate.sellerNeeds),
-      }));
+      const tradeCandidates = tradeNeeds.map((candidate) => {
+        const available = tradeableResourceOptions(state, candidate.seller.id).find((entry) =>
+          entry.resourceId === candidate.need.resourceId && entry.available > 0);
+        const sellableAmount = aiSellableResourceAmount(state, candidate.seller, candidate.need.resourceId, candidate.sellerNeeds);
+        const transferAmount = Math.min(available?.available ?? 0, candidate.need.amount, sellableAmount);
+        return { ...candidate, available, transferAmount, canSell: transferAmount > 0 };
+      });
       const selectedTrade = tradeCandidates.find((candidate) => candidate.available && candidate.canSell);
       if (!selectedTrade) {
         for (const candidate of tradeCandidates) {
@@ -2240,7 +3557,7 @@ function aiDiplomacy(state: GameState, civ: Civ, observeTrade?: AITradeObserver,
       const need = selectedTrade?.need;
       const available = selectedTrade?.available;
       if (buyer && seller && need && available) {
-        const amount = Math.min(available.available, need.amount);
+        const amount = selectedTrade.transferAmount;
         const gatheringStormStrategic = available.kind === 'strategic' && available.lumpSum;
         const luxury = available.kind === 'luxury';
         const lumpPrice = gatheringStormStrategic ? Math.min(buyer.gold, amount * 20) : 0;
@@ -2266,10 +3583,10 @@ function aiDiplomacy(state: GameState, civ: Civ, observeTrade?: AITradeObserver,
             state.notifications.push({ id: state.nextNotificationId++, turn: state.turn, civ: humanParty.id,
               text: `${civ.leader} proposes trading for ${amount} ${available.name}. Review it in Diplomacy.`, type: 'diplo' });
             observeTrade?.(state, civ, { buyerId: buyer.id, sellerId: seller.id, resourceId: available.resourceId,
-              amount, kind: available.kind, outcome: 'offer-pending' });
+              amount, requestedAmount: need.amount, kind: available.kind, outcome: 'offer-pending' });
           } else {
             observeTrade?.(state, civ, { buyerId: buyer.id, sellerId: seller.id, resourceId: available.resourceId,
-              amount, kind: available.kind, outcome: 'blocked-by-pending-offer' });
+              amount, requestedAmount: need.amount, kind: available.kind, outcome: 'blocked-by-pending-offer' });
           }
         } else if (buyer.gold >= lumpPrice) {
           const transfer = transferTradeResource(state, seller, buyer, available.resourceId, amount, luxury ? gptPrice : 0);
@@ -2288,7 +3605,7 @@ function aiDiplomacy(state: GameState, civ: Civ, observeTrade?: AITradeObserver,
             tradeNeedsCache.delete(seller.id);
           }
           observeTrade?.(state, civ, { buyerId: buyer.id, sellerId: seller.id, resourceId: available.resourceId,
-            amount, kind: available.kind, outcome: transfer.ok ? 'completed' : 'transfer-failed' });
+            amount, requestedAmount: need.amount, kind: available.kind, outcome: transfer.ok ? 'completed' : 'transfer-failed' });
         }
       }
     }
@@ -2317,7 +3634,7 @@ function aiDiplomacy(state: GameState, civ: Civ, observeTrade?: AITradeObserver,
     } else {
       delete civ.flags[borderWarningKey];
     }
-    const otherStrength = militaryStrength(state, other);
+    const otherStrength = majorStrengthAgainstUs.get(other.id) ?? 0;
     const attitude = d.attitude + agendaOpinion(state, civ, other, agendaYieldCache);
     const rng = new RNG(state.rngState);
     const roll = rng.next();
@@ -2329,16 +3646,30 @@ function aiDiplomacy(state: GameState, civ: Civ, observeTrade?: AITradeObserver,
           deal.resourceId === entry.resourceId && deal.turnsRemaining > 0));
       if (option && createLuxuryResourceDeal(state, other.id, civ.id, option.resourceId).ok) magnificenceLuxuryDealMade = true;
     }
-    const conquestIntent = civ.aiVictoryGoal === 'domination';
-    if (!conquestIntent && !d.friendship && attitude >= (martial ? 32 : commercial ? 18 : 24) &&
-        myStrength < otherStrength * (martial ? 1.25 : 1.8)) {
+    if (!conquestIntent && !d.friendship && attitude >= 24 && myStrength < otherStrength * 1.8) {
       declareFriendship(state, civ.id, other.id);
     }
-    const aggressionThreshold = martial ? -15 : -30;
-    const strengthRatio = conquestIntent ? 0.45 : martial ? 1.2 : commercial ? 1.7 : 1.5;
+    const aggressionThreshold = -30;
+    // A domination goal sets the intended victory path, but it must not turn
+    // into a declaration at a fraction of the opponent's field strength. Keep
+    // the decision shared across all leaders and wait until the AI has a
+    // credible advantage before committing to an offensive war.
+    const strengthRatio = conquestIntent ? 1.15 : 1.5;
     const rallyingForThisCiv = civ.flags[AI_WAR_RALLY_TARGET_FLAG] === other.id + 1;
-    if (wars < 2 && !d.friendship && myStrength > otherStrength * strengthRatio &&
-        (conquestIntent || rallyingForThisCiv || attitude < aggressionThreshold && roll < (martial ? 0.12 : 0.04))) {
+    // Finish or reassess the current conquest before opening another offensive
+    // theater. Incoming wars still count and remain active so the civilization can defend itself.
+    // Let an overwhelmingly stronger Domination empire open one additional
+    // theater, but compare its force against the combined strength of all
+    // current opponents plus the prospective target. This retains the
+    // civilization-wide active-war count while avoiding both a rigid
+    // single-front freeze and the old ID-order loophole.
+    const canFundSecondFront = wars === 0 ||
+      myStrength >= (otherStrength + combinedEnemyStrength) * 1.5;
+    const maxInitiatedWars = conquestIntent
+      ? wars === 0 ? 1 : canFundSecondFront ? 2 : 1
+      : 2;
+    if (wars < maxInitiatedWars && !d.friendship && myStrength > otherStrength * strengthRatio &&
+        (conquestIntent || rallyingForThisCiv || attitude < aggressionThreshold && roll < 0.04)) {
       const myCapital = state.cities.find((c) => c.owner === civ.id);
       const theirCapital = state.cities.find((c) => c.owner === other.id);
       if (myCapital && theirCapital) {
@@ -2351,30 +3682,30 @@ function aiDiplomacy(state: GameState, civ: Civ, observeTrade?: AITradeObserver,
         if (a && b && tileDistance(a, b) < engagementRange) {
           if (civ.civ === 'india' && civ.leaderVariantId === 'chandragupta') {
             if (canDeclareTerritorialExpansionWar(state, civ.id, other.id).ok) {
-              if (declarePreparedWar(other, 'territorialExpansion')) wars++;
+              declarePreparedWar(other, 'territorialExpansion');
             } else if (!d.denounced && canDeclareTerritorialExpansionWar(state, civ.id, other.id).reason?.startsWith('Formal War is available')) {
               // Prepare the early Territorial Expansion Casus Belli instead of
               // spending Chandragupta's opportunity on a Surprise War.
               denounce(state, civ.id, other.id);
             }
           } else if (civ.civ === 'scotland' && civ.leader === 'Robert the Bruce' && canDeclareLiberationWar(state, civ.id, other.id).ok) {
-            if (declarePreparedWar(other, 'liberation')) wars++;
+            declarePreparedWar(other, 'liberation');
           } else if (civ.age === 'golden' && civ.ageDedications?.includes('toArms')) {
             if (canDeclareGoldenAgeWar(state, civ.id, other.id).ok) {
-              if (declarePreparedWar(other, 'goldenAge')) wars++;
+              declarePreparedWar(other, 'goldenAge');
             } else if (!d.denounced) {
               denounce(state, civ.id, other.id);
             }
           } else if (canDeclareHolyWar(state, civ.id, other.id).ok) {
-              if (declarePreparedWar(other, 'holy')) wars++;
+              declarePreparedWar(other, 'holy');
           } else if (!d.denounced && canDeclareHolyWar(state, civ.id, other.id).reason?.startsWith('Formal War is available')) {
             denounce(state, civ.id, other.id);
           } else if (canDeclareTerritorialExpansionWar(state, civ.id, other.id).ok) {
-            if (declarePreparedWar(other, 'territorialExpansion')) wars++;
+            declarePreparedWar(other, 'territorialExpansion');
           } else if (!d.denounced && canDeclareTerritorialExpansionWar(state, civ.id, other.id).reason?.startsWith('Formal War is available')) {
             denounce(state, civ.id, other.id);
           } else {
-            if (declarePreparedWar(other, 'surprise')) wars++;
+            declarePreparedWar(other, 'surprise');
           }
         }
       }
@@ -2419,6 +3750,20 @@ function aiGreatPeople(state: GameState, civ: Civ): void {
 function aiSpendGold(state: GameState, civ: Civ): void {
   const cities = state.cities.filter((c) => c.owner === civ.id);
   if (cities.length === 0) return;
+  if (Object.values(civ.diplomacy).some((relation) => relation.war)) {
+    const endangeredCities = cities.filter((city) => city.hp <= 100)
+      .sort((a, b) => a.hp - b.hp || a.id - b.id);
+    for (const city of endangeredCities) {
+      const affordableDefenders = availableUnitsForCiv(state, civ).filter((unit) =>
+        !unit.faithCost && isMilitaryType(unit.id) && !unitBuildBlocker(state, civ, unit, city))
+        .map((unit) => ({ unit, cost: purchaseCostGold(state, city, { kind: 'unit', id: unit.id, progress: 0 }) }))
+        .filter(({ cost }) => cost <= civ.gold)
+        .sort((a, b) => ((b.unit.strength ?? 0) + (b.unit.rangedStrength ?? b.unit.bombardStrength ?? 0) * 0.7) -
+          ((a.unit.strength ?? 0) + (a.unit.rangedStrength ?? a.unit.bombardStrength ?? 0) * 0.7) || a.cost - b.cost);
+      const defender = affordableDefenders[0]?.unit;
+      if (defender && buyWithGold(state, city, 'unit', defender.id).ok) return;
+    }
+  }
   const desiredCities = Math.min(10, 6 + Math.floor(eraIndex(civ.era) * 1.2));
   const settlers = settlerCommitmentCount(state, civ);
   if (civ.gold >= 500 && cities.length < desiredCities && settlers === 0) {
@@ -2426,6 +3771,20 @@ function aiSpendGold(state: GameState, civ: Civ): void {
     for (const city of ordered) {
       if (buyWithGold(state, city, 'unit', 'settler').ok) return;
     }
+  }
+  // Secure a legal, unowned strategic-resource plot when it unlocks a declared
+  // Unique Unit and normal border growth has not reached it. This shared
+  // resource plan works for every civilization's resource-gated UU.
+  const missingUniqueResources = missingUniqueUnitResources(state, civ);
+  if (missingUniqueResources.size && civ.gold >= 100) {
+    const resourcePlots = cities.flatMap((city) => state.tiles.filter((tile) => tile.owner === undefined &&
+      !!tile.resource && missingUniqueResources.has(tile.resource) &&
+      !cityTilePurchaseBlocker(state, city, tile)).map((tile) => ({ city, tile,
+        cost: cityTilePurchaseCost(state, city, tile),
+        distance: hexDistance(city.q, city.r, tile.q, tile.r) }))
+    ).sort((a, b) => a.cost - b.cost || a.distance - b.distance || a.tile.q - b.tile.q || a.tile.r - b.tile.r);
+    const affordable = resourcePlots.find(({ cost }) => cost <= civ.gold - 80);
+    if (affordable && purchaseCityTile(state, affordable.city, affordable.tile).ok) return;
   }
   if (civ.gold < 180) return;
   // Spend surplus gold on buildings, keeping a small reserve.
@@ -2489,26 +3848,23 @@ export function aiTurn(state: GameState, civ: Civ, observeTrade?: AITradeObserve
   for (const settler of state.units.filter((unit) => unit.owner === civ.id && unit.type === 'settler' &&
       unit.escortedBy !== undefined)) {
     const escort = state.units.find((unit) => unit.id === settler.escortedBy);
-    if (!escort || escort.type === 'keshig' || escort.type === 'jong') continue;
+    if (!escort || UNIT_BY_ID[escort.type]?.movementEscortCategories?.length) continue;
     const immediateBarbarian = state.units.some((enemy) => enemy.owner === -1 && isMilitary(enemy) &&
       !!civ.visible[tileKey(enemy.q, enemy.r)] && hexDistance(settler.q, settler.r, enemy.q, enemy.r) <= 2);
     if (!immediateBarbarian) releaseMovementEscort(state, settler);
   }
-  if (civ.civ === 'mongolia' || civ.civ === 'indonesia') {
-    const escorts = state.units.filter((unit) => unit.owner === civ.id &&
-      (civ.civ === 'mongolia' ? unit.type === 'keshig' : unit.type === 'jong'));
-    for (const escort of escorts) {
-      let passenger = state.units.find((unit) => unit.owner === civ.id && unit.id !== escort.id &&
+  const escorts = state.units.filter((unit) => unit.owner === civ.id && UNIT_BY_ID[unit.type]?.movementEscortCategories?.length);
+  for (const escort of escorts) {
+    let passenger = state.units.find((unit) => unit.owner === civ.id && unit.id !== escort.id &&
+      unit.q === escort.q && unit.r === escort.r &&
+      (unitIsCivilian(unit) || UNIT_BY_ID[unit.type]?.class === 'support') &&
+      !movementEscortBlocker(state, escort, unit));
+    while (passenger) {
+      formMovementEscort(state, escort, passenger);
+      passenger = state.units.find((unit) => unit.owner === civ.id && unit.id !== escort.id &&
         unit.q === escort.q && unit.r === escort.r &&
         (unitIsCivilian(unit) || UNIT_BY_ID[unit.type]?.class === 'support') &&
         !movementEscortBlocker(state, escort, unit));
-      while (passenger) {
-        formMovementEscort(state, escort, passenger);
-        passenger = state.units.find((unit) => unit.owner === civ.id && unit.id !== escort.id &&
-          unit.q === escort.q && unit.r === escort.r &&
-          (unitIsCivilian(unit) || UNIT_BY_ID[unit.type]?.class === 'support') &&
-          !movementEscortBlocker(state, escort, unit));
-      }
     }
   }
   adoptBestGovernment(state, civ);
@@ -2517,6 +3873,16 @@ export function aiTurn(state: GameState, civ: Civ, observeTrade?: AITradeObserve
       (civ.techs.includes('shipbuilding') || state.units.some((unit) =>
         unit.owner === civ.id && unit.type === 'settler' && !!unit.aiSettleTarget))) {
     delete civ.flags.aiSeafaringBootstrapPending;
+  }
+  const cartographySettlerId = civ.flags.aiCartographyForSettlement === undefined
+    ? undefined : civ.flags.aiCartographyForSettlement - 1;
+  const cartographySettler = cartographySettlerId === undefined ? undefined
+    : state.units.find((unit) => unit.id === cartographySettlerId && unit.owner === civ.id && unit.type === 'settler');
+  if (civ.techs.includes('cartography') || cartographySettlerId !== undefined &&
+      (!cartographySettler || !!cartographySettler.aiSettleTarget) ||
+      !state.units.some((unit) => unit.owner === civ.id && unit.type === 'settler') ||
+      state.cities.filter((city) => city.owner === civ.id).length >= desiredAICityCount(civ)) {
+    delete civ.flags.aiCartographyForSettlement;
   }
   // Shipbuilding unlocks embarked land units; Cartography unlocks ocean
   // access. A normal Settler triggers this only when directly adjacent to
@@ -2533,29 +3899,65 @@ export function aiTurn(state: GameState, civ: Civ, observeTrade?: AITradeObserve
   });
   const navigationGoal = !civ.techs.includes('shipbuilding') ? 'shipbuilding'
     // Cartography is a long Renaissance route. Do not let one stranded
-    // Settler derail the whole early technology tree; pursue ocean access only
-    // after the empire has established a basic research base.
-    : civ.techs.length >= 12 && !civ.techs.includes('cartography') ? 'cartography' : undefined;
+    // Settler derail the whole early technology tree unless a Settler probe
+    // proved that Cartography opens a legal reachable city site. Without that
+    // specific expansion need, wait until the empire has a basic research base.
+    : (civ.techs.length >= 12 || civ.flags.aiCartographyForSettlement !== undefined) &&
+      !civ.techs.includes('cartography') ? 'cartography' : undefined;
   if (needsEmbarkation && navigationGoal && civ.researchGoal !== navigationGoal &&
       techRoute(state, civ, navigationGoal)) {
     startResearch(state, civ, navigationGoal);
   }
-  // Make sure something is always being researched.
-  if (!civ.researching) {
-    const target = preferredAITechGoal(state, civ, civ.aiVictoryGoal!);
-    if (target) startResearch(state, civ, target);
+  // Let the early empire collect affordable foundation technologies before
+  // locking back onto a long victory route. Reasserting a distant goal after
+  // every completion left broad early tech coverage far below the benchmark
+  // gate. Once a Science, Culture, or Religion AI has twelve technologies, or
+  // a Domination war is active, the victory route is urgent enough to override
+  // the normal affordable pick.
+  const uniqueTechTarget = preferredUniqueTechGoal(state, civ);
+  const uniqueTechRoute = uniqueTechTarget ? techRoute(state, civ, uniqueTechTarget) : undefined;
+  const nearUniqueTechTarget = uniqueTechRoute && uniqueTechRoute.length <= 3 ? uniqueTechTarget : undefined;
+  // Writing unlocks the Campus, the largest missing early Science multiplier
+  // in recent self-play traces. Do not let a far-era Unique Unit package pull
+  // research past this basic yield foundation; resume the generic unique
+  // planner immediately after Writing is complete.
+  const writingFoundation = !civ.techs.includes('writing') && civ.techs.length < 6 &&
+    !!techRoute(state, civ, 'writing') ? 'writing' : undefined;
+  const techTarget = needsEmbarkation && navigationGoal ? navigationGoal
+    : writingFoundation ?? nearUniqueTechTarget ?? preferredAITechGoal(state, civ, civ.aiVictoryGoal!);
+  const urgentTechPath = needsEmbarkation || !!nearUniqueTechTarget ||
+    ['science', 'culture', 'religion'].includes(civ.aiVictoryGoal!) && civ.techs.length >= 12 ||
+    civ.aiVictoryGoal === 'domination' && Object.values(civ.diplomacy).some((relation) => relation.war);
+  if (techTarget && civ.researchGoal !== techTarget && (urgentTechPath || !civ.researching)) {
+    startResearch(state, civ, techTarget);
   }
-  if (!civ.civic) {
-    const target = preferredAICivicGoal(state, civ, civ.aiVictoryGoal!);
-    if (target) startCivic(state, civ, target);
-  }
+  // Avoid locking into a distant victory Civic before the empire has a basic
+  // policy and culture foundation. In the Standard benchmark, most Science
+  // AIs targeted Space Race at 7–9 completed Civics and none had unlocked the
+  // Civil Service culture card Meritocracy by turn 100. Revisit the victory
+  // route after twelve Civics; Domination civic routing is unchanged.
+  const strategicCivicTarget = preferredAICivicGoal(state, civ, civ.aiVictoryGoal!);
+  const uniqueCivicTarget = preferredUniqueCivicGoal(state, civ);
+  const uniqueCivicRoute = uniqueCivicTarget ? civicRoute(state, civ, uniqueCivicTarget) : undefined;
+  const expansionCivicFoundationReady = civ.civics.includes('earlyEmpire') && civ.civics.includes('politicalPhilosophy');
+  const nearUniqueCivicTarget = expansionCivicFoundationReady && uniqueCivicRoute && uniqueCivicRoute.length <= 5
+    ? uniqueCivicTarget : undefined;
+  const delayVictoryCivicPath = civ.civics.length < 12 &&
+    ['science', 'culture', 'religion'].includes(civ.aiVictoryGoal!);
+  const civicTarget = delayVictoryCivicPath
+    ? nearUniqueCivicTarget ?? preferredAIFoundationCivic(state, civ) : strategicCivicTarget;
+  if (civicTarget && civ.civicGoal !== civicTarget) startCivic(state, civ, civicTarget);
   aiReligion(state, civ);
   aiGreatPeople(state, civ);
   const productionCities = state.cities.filter((city) => city.owner === civ.id);
   let cachedHighestCityProduction: number | undefined;
   const highestCityProduction = () => cachedHighestCityProduction ??= Math.max(1,
     ...productionCities.map((city) => cityStats(state, city).yields.production));
-  for (const city of productionCities) aiCityProduction(state, civ, city, highestCityProduction);
+  const preferredSpaceportCityId = bestScienceSpaceportCityId(state, civ);
+  const scienceProjectPlan = bestScienceProjectPlan(state, civ);
+  for (const city of productionCities) {
+    aiCityProduction(state, civ, city, highestCityProduction, preferredSpaceportCityId, scienceProjectPlan);
+  }
   aiSpendGold(state, civ);
   aiDiplomacy(state, civ, observeTrade, observePeace);
   aiEspionage(state, civ);
@@ -2566,9 +3968,11 @@ export function aiTurn(state: GameState, civ: Civ, observeTrade?: AITradeObserve
       attacks: unit.attacksThisTurn ?? 0, escorted: unit.escortedBy !== undefined };
     let decisionReason: string | undefined;
     let decisionTarget: { q: number; r: number } | undefined;
+    const decisionEvents: { reason: string; target?: { q: number; r: number } }[] = [];
     aiUnit(state, civ, unit, observeUnit ? (reason, target) => {
       decisionReason = reason;
       decisionTarget = target;
+      decisionEvents.push({ reason, ...(target ? { target } : {}) });
     } : undefined);
     if (observeUnit) {
       const observation: AIUnitTurnObservation = {
@@ -2576,6 +3980,7 @@ export function aiTurn(state: GameState, civ: Civ, observeTrade?: AITradeObserve
         movesBefore: before.moves, movesAfter: unit.moves, hpBefore: before.hp, hpAfter: unit.hp,
         escortedBefore: before.escorted, attacked: (unit.attacksThisTurn ?? 0) > before.attacks,
         moved: unit.q !== before.q || unit.r !== before.r,
+        ...(decisionEvents.length ? { decisionEvents } : {}),
         ...(decisionReason ? { decisionReason } : {}),
         ...(decisionTarget ? { decisionTarget } : {}),
         ...(!before.escorted && before.hp > 0 && before.moves > 0 ? {} : {

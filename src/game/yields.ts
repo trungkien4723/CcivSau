@@ -11,7 +11,7 @@ import { PROJECT_BY_ID } from './data/projects';
 import { civMods, cityStateYieldBonus, getSuzerain, hasSuzerainBonus } from './mods';
 import { effectiveEnvoyCount, hasAmaniCityStatePromotion } from './governors';
 import { getCiv, getCity, getTile, hasCivic, hasTech, isWater, riverBetween, tileDistance, tileNeighbors } from './map';
-import { hexDistance } from './hex';
+import { hexDistance, hexSpiral } from './hex';
 import { gameSpeedCostMultiplier } from './speed';
 import { routeYields } from './trade';
 import { cityFollowerBeliefReligions, cityFollowers, housedRelicCount, religiousTourism, swedishThemedRelicCount } from './religion';
@@ -1583,13 +1583,14 @@ function activeCitySpecialists(state: GameState, city: City, slots = citySpecial
  * worked by any of that civilization's cities within three hexes, regardless
  * of which city's territorial expansion originally claimed it.
  */
-function workedTilesByCity(state: GameState, ownerId: number): Map<number, { tile: Tile; yields: Yields }[]> {
+function workedTilesByCity(state: GameState, ownerId: number, targetCityId?: number): Map<number, { tile: Tile; yields: Yields }[]> {
   const cities = state.cities.filter((candidate) => candidate.owner === ownerId)
     .slice().sort((a, b) => a.foundedTurn - b.foundedTurn || a.id - b.id);
   const owner = getCiv(state, ownerId);
   const reservedCenters = new Set(cities.map((candidate) => `${candidate.q},${candidate.r}`));
   const available = state.tiles.filter((tile) => tile.owner === ownerId && !reservedCenters.has(`${tile.q},${tile.r}`) &&
     tileCanBeWorkedByCiv(tile, owner));
+  const availableByPosition = new Map(available.map((tile) => [`${tile.q},${tile.r}`, tile]));
   const assigned = new Set<string>();
   const result = new Map<number, { tile: Tile; yields: Yields }[]>();
 
@@ -1599,7 +1600,7 @@ function workedTilesByCity(state: GameState, ownerId: number): Map<number, { til
     const center = getTile(state, city.q, city.r);
     const specialistCount = Object.values(activeCitySpecialists(state, city)).reduce((sum, value) => sum + (value ?? 0), 0);
     const locked = (city.workedTileLocks ?? []).slice(0, Math.max(0, city.pop - specialistCount))
-      .map((key) => available.find((tile) => `${tile.q},${tile.r}` === key))
+      .map((key) => availableByPosition.get(key))
       .filter((tile): tile is Tile => !!tile && !!center && tileDistance(tile, center) <= 3 && !assigned.has(`${tile.q},${tile.r}`));
     for (const tile of locked) assigned.add(`${tile.q},${tile.r}`);
     lockedByCity.set(city.id, locked);
@@ -1615,7 +1616,9 @@ function workedTilesByCity(state: GameState, ownerId: number): Map<number, { til
     }
     const specialists = activeCitySpecialists(state, city);
     const specialistCount = Object.values(specialists).reduce((sum, value) => sum + (value ?? 0), 0);
-    const candidates = available.filter((tile) => !assigned.has(`${tile.q},${tile.r}`) && tileDistance(tile, center) <= 3)
+    const candidates = hexSpiral(center.q, center.r, 3)
+      .map(({ q, r }) => availableByPosition.get(`${q},${r}`))
+      .filter((tile): tile is Tile => !!tile && !assigned.has(`${tile.q},${tile.r}`))
       .map((tile) => {
         const yields = tileYields(state, tile, civ);
         if (buildings.includes('lighthouse') && tile.terrain === 'coast') yields.food += 1;
@@ -1644,11 +1647,14 @@ function workedTilesByCity(state: GameState, ownerId: number): Map<number, { til
     const chosen = [...locked, ...candidates.slice(0, Math.max(0, city.pop - specialistCount - locked.length))];
     for (const entry of chosen) assigned.add(`${entry.tile.q},${entry.tile.r}`);
     result.set(city.id, chosen.map(({ tile, yields }) => ({ tile, yields })));
+    if (city.id === targetCityId) break;
   }
   return result;
 }
 
-export function cityStats(state: GameState, city: City): CityStats {
+type WorkedTileAssignments = Map<number, { tile: Tile; yields: Yields }[]>;
+
+export function cityStats(state: GameState, city: City, assignments?: WorkedTileAssignments): CityStats {
   const civ = getCiv(state, city.owner);
   const mods = civ ? civMods(state, civ) : {};
   const buildings = cityBuildings(state, city);
@@ -1682,7 +1688,7 @@ export function cityStats(state: GameState, city: City): CityStats {
   // The City Center is always worked for free. Population Citizens are
   // assigned to owned tiles within three hexes, with empire-wide duplicate
   // assignments prevented by workedTilesByCity.
-  const citizenTiles = workedTilesByCity(state, city.owner).get(city.id) ?? [];
+  const citizenTiles = (assignments ?? workedTilesByCity(state, city.owner, city.id)).get(city.id) ?? [];
   for (const citizenTile of citizenTiles) {
     addYields(y, citizenTile.yields);
     grossFood += citizenTile.yields.food;
@@ -2763,9 +2769,18 @@ export function civYields(state: GameState, civ: Civ): CivYields {
   const greatPeople: Record<GreatPersonClass, number> = {
     scientist: 0, engineer: 0, merchant: 0, general: 0, admiral: 0, prophet: 0, writer: 0, artist: 0, musician: 0,
   };
+  const workedAssignments = new Map<number, WorkedTileAssignments>();
+  const assignmentsFor = (ownerId: number): WorkedTileAssignments => {
+    let assignments = workedAssignments.get(ownerId);
+    if (!assignments) {
+      assignments = workedTilesByCity(state, ownerId);
+      workedAssignments.set(ownerId, assignments);
+    }
+    return assignments;
+  };
   for (const city of state.cities) {
     if (city.owner !== civ.id) continue;
-    const st = cityStats(state, city);
+    const st = cityStats(state, city, assignmentsFor(civ.id));
     addYields(total, st.yields);
     maintenance += st.maintenance;
     tourism += st.tourism;
@@ -2778,7 +2793,7 @@ export function civYields(state: GameState, civ: Civ): CivYields {
     const religiousAlliance = allianceAgreement(relation, 'religious');
     if (culturalAlliance && culturalAlliance.turns > 0 && culturalAlliance.level >= 3) {
       for (const allyCity of state.cities.filter((city) => city.owner === ally.id)) {
-        const allyCityStats = cityStats(state, allyCity);
+        const allyCityStats = cityStats(state, allyCity, assignmentsFor(ally.id));
         total.culture += allyCityStats.yields.culture * 0.1;
         tourism += allyCityStats.tourism * 0.2;
       }

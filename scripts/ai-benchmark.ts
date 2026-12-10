@@ -1,17 +1,18 @@
 import { createGame, civDisplayName } from '../src/game/state';
-import { desiredAICityCount, resourceTradeNeed, resourceTradeNeeds, type AIPeaceObservation, type AITradeObservation, type AIUnitTurnObservation } from '../src/game/ai';
+import { aiVictoryGoalScores, desiredAICityCount, resourceTradeNeed, resourceTradeNeeds, type AIPeaceObservation, type AITradeObservation, type AIUnitTurnObservation } from '../src/game/ai';
 import { endTurn } from '../src/game/turn';
 import { victoryProgress } from '../src/game/victory';
 import { cityStats, civYields } from '../src/game/yields';
 import { civicCost, techCost } from '../src/game/research';
-import { availableUnitsForCiv, bestSettleSpot, canFoundCity, captureCity, productionCost } from '../src/game/cities';
+import { availableUnitsForCiv, bestSettleSpot, canFoundCity, captureCity, productionCost, unitBuildBlocker } from '../src/game/cities';
 import { canEnterTile, findPath, findPathToAdjacent, getTile, reachableTiles, tileNeighbors, tileMovementCost, movementCostForTurnStep } from '../src/game/map';
-import { tileKey } from '../src/game/types';
+import { tileKey, type SelectableVictoryType } from '../src/game/types';
 import { declareWar, ensureDiplomacy } from '../src/game/diplomacy';
 import { UNIT_BY_ID } from '../src/game/data/units';
+import { CIV_BY_ID } from '../src/game/data/civs';
 import { bestAttackOption } from '../src/game/combat';
 import { canHarvestFeature, validImprovementsForTile } from '../src/game/units';
-import { strategicResourceAccessCount } from '../src/game/resources';
+import { strategicResourceAccessCount, strategicResourceTargetForUnit } from '../src/game/resources';
 import { acceptTradeOfferAction, rejectTradeOfferAction } from '../src/game/actions';
 import { tradeRouteCapacity, tradeRouteOptions } from '../src/game/trade';
 import { RESOURCE_BY_ID, resourceImprovementForTile } from '../src/game/data/terrain';
@@ -25,21 +26,27 @@ const [seedArg = '12345', civArg = '6', cityStateArg = '6', turnsArg = '100'] = 
 // the explicit `<turns> <width> <height> <difficulty>` form. Treating the
 // difficulty token as a width silently created invalid zero-turn benchmarks.
 const compactDifficulty = args[4] && !Number.isFinite(Number(args[4])) ? args[4] : undefined;
+const dominationOnly = args.includes('domination-only');
+const aiRoster = args.find((arg) => arg.startsWith('ai-roster='))?.slice('ai-roster='.length)
+  .split(',').filter(Boolean);
 const warStressEnabled = args.includes('war-stress');
 const peaceCityStressEnabled = args.includes('peace-city-stress');
 const warRallyStressEnabled = args.includes('war-rally-stress');
 const cityAssaultStressEnabled = args.includes('city-assault-stress');
+const dominationCampaignTraceEnabled = args.includes('domination-campaign-trace');
 const expansionDiagnosticsEnabled = args.includes('expansion-diagnostics');
 const settlementDiagnosticsEnabled = args.includes('settlement-site-diagnostics');
+const researchDiagnosticsEnabled = args.includes('research-diagnostics');
 const disableAISettlerEscort = args.includes('no-settler-escort');
 const aiTradeStressGSEnabled = args.includes('ai-trade-stress-gs');
+const aiTradePartialStressEnabled = args.includes('ai-trade-partial-stress');
 const aiTradeMultiNeedStressEnabled = args.includes('ai-trade-multi-need-stress');
 const aiTradeHumanBuyerEnabled = args.includes('ai-trade-human-buyer');
 const aiTradeHumanSellerEnabled = args.includes('ai-trade-human-seller');
 const aiTradeHumanDecision = args.includes('ai-trade-human-accept') ? 'accept'
   : args.includes('ai-trade-human-reject') ? 'reject' : undefined;
 const aiTradeStressEnabled = args.includes('ai-trade-stress') || aiTradeStressGSEnabled ||
-  aiTradeMultiNeedStressEnabled || aiTradeHumanBuyerEnabled || aiTradeHumanSellerEnabled;
+  aiTradePartialStressEnabled || aiTradeMultiNeedStressEnabled || aiTradeHumanBuyerEnabled || aiTradeHumanSellerEnabled;
 const widthArg = compactDifficulty ? undefined : args[4];
 const heightArg = compactDifficulty ? undefined : args[5];
 const difficulty = (compactDifficulty ?? args[6] ?? 'prince');
@@ -67,10 +74,54 @@ type UnitActionSnapshot = {
 for (const seed of seeds) {
   const state = createGame({ seed, civCount: options.civCount, cityStateCount: options.cityStateCount,
     difficulty: options.difficulty, width: options.width, height: options.height,
+    ...(aiRoster ? { spectator: true, aiCivs: aiRoster } : {}),
+    ...(dominationOnly ? { victoryTypes: ['domination'] as SelectableVictoryType[] } : {}),
     ...(aiTradeStressGSEnabled ? { ruleset: 'gatheringStorm' as const } : {}) });
   if (state.tiles.length === 0) throw new Error(`Seed ${seed} created an empty map; refusing invalid benchmark.`);
   for (const civ of state.civs) civ.isHuman = false;
+  const cityOwnerHistory: { turn: number; cityId: number; city: string; originalOwner: string | null;
+    from: string; to: string; originalCapital: boolean }[] = [];
+  const previousCityOwners = new Map(state.cities.map((city) => [city.id, city.owner]));
   if (disableAISettlerEscort) for (const civ of state.civs) civ.flags.disableAISettlerEscort = 1;
+  const goalHistory = new Map<number, { turn: number; goal: string }[]>();
+  const priorGoals = new Map<number, string>();
+  const researchProgressAudit = new Map<number, {
+    maxTechZeroProgressStreak: number; maxCivicZeroProgressStreak: number;
+    techZeroProgressStreak: number; civicZeroProgressStreak: number;
+    stalledTechs: Array<{ id: string; startTurn: number; endTurn: number }>;
+    stalledCivics: Array<{ id: string; startTurn: number; endTurn: number }>;
+  }>();
+  let progressBeforeTurn: Map<number, { tech: string | null; techProgress: number; science: number;
+    civic: string | null; civicProgress: number; culture: number }> | undefined;
+  const activeWarPairs = new Map<string, { civA: string; civB: string; declaredBy: string; declaredByCivId: number | null;
+    bySuzerainty: boolean }>();
+  const dominationCampaignTrace: Array<Record<string, unknown>> = [];
+  const warStartHistory: { turn: number; civA: string; civB: string;
+    declaredBy: string; declaredByCivId: number | null; bySuzerainty: boolean;
+    forceA: { cities: number; strength: number; capturers: number; rangedOrSiege: number; units: Record<string, number> };
+    forceB: { cities: number; strength: number; capturers: number; rangedOrSiege: number; units: Record<string, number> } }[] = [];
+  const warEndHistory: { turn: number; civA: string; civB: string; declaredBy: string; declaredByCivId: number | null;
+    bySuzerainty: boolean }[] = [];
+  const warForceSnapshot = (civId: number) => {
+    const units = state.units.filter((unit) => {
+      const def = UNIT_BY_ID[unit.type];
+      return unit.owner === civId && !!def && !!(def.strength || def.rangedStrength || def.bombardStrength);
+    });
+    const unitsByType: Record<string, number> = {};
+    let strength = 0;
+    let capturers = 0;
+    let rangedOrSiege = 0;
+    for (const unit of units) {
+      const def = UNIT_BY_ID[unit.type];
+      if (!def) continue;
+      unitsByType[unit.type] = (unitsByType[unit.type] ?? 0) + 1;
+      strength += (def.strength ?? 0) + (def.rangedStrength ?? def.bombardStrength ?? 0) * 0.5;
+      if (def.class === 'melee' || def.class === 'antiCavalry' || def.class === 'cavalry' && def.cavalryRole !== 'ranged') capturers++;
+      if (def.class === 'siege' || (def.rangedStrength ?? 0) > 0) rangedOrSiege++;
+    }
+    return { cities: state.cities.filter((city) => city.owner === civId).length,
+      strength: Number(strength.toFixed(1)), capturers, rangedOrSiege, units: unitsByType };
+  };
   const started = Date.now();
   const campResponse = new Map<number, { eligible: number; successful: number; routeEligible: number;
     routeProgressed: number; failedExamples: unknown[] }>();
@@ -119,6 +170,8 @@ for (const seed of seeds) {
   const expansionTimeline = new Map<number, Array<Record<string, unknown>>>();
   const unitTurnObservations = new Map<number, Map<number, AIUnitTurnObservation>>();
   const unitDecisionReasonCounts = new Map<number, Map<string, number>>();
+  const dominationCombatTrace: Array<Record<string, unknown>> = [];
+  const builderDecisionHistory = new Map<number, Array<Record<string, unknown>>>();
   const campDecisionTargetCounts = new Map<number, Map<string, number>>();
   const campRetreatTargetCounts = new Map<number, Map<string, number>>();
   const nearestCampPathCost = (army: typeof state.units, camp: { q: number; r: number }): number | null => {
@@ -136,7 +189,7 @@ for (const seed of seeds) {
       nearbyMilitaryActions?: { unitId: number; type: string; q: number; r: number; movesBefore: number; movesAfter: number;
         hpBefore: number; hpAfter: number; moved: boolean; attacked: boolean; decisionReason?: string }[] }[] }>();
   const settlerLossTotals = new Map<number, { captured: number; killed: number }>();
-  const observeAIUnit = (_currentState: typeof state, civ: (typeof state.civs)[number], observation: AIUnitTurnObservation) => {
+  const observeAIUnit = (currentState: typeof state, civ: (typeof state.civs)[number], observation: AIUnitTurnObservation) => {
     const observations = unitTurnObservations.get(civ.id) ?? new Map<number, AIUnitTurnObservation>();
     observations.set(observation.unitId, observation);
     unitTurnObservations.set(civ.id, observations);
@@ -144,6 +197,33 @@ for (const seed of seeds) {
       const reasons = unitDecisionReasonCounts.get(civ.id) ?? new Map<string, number>();
       reasons.set(observation.decisionReason, (reasons.get(observation.decisionReason) ?? 0) + 1);
       unitDecisionReasonCounts.set(civ.id, reasons);
+    }
+    for (const event of observation.decisionEvents ?? []) {
+      const parts = event.reason.split(':');
+      const capitalStrike = event.reason.startsWith('domination-capital-strike-resolved:');
+      const cityDamage = event.reason.startsWith('domination-city-damage:');
+      const rangedApproach = event.reason.startsWith('domination-ranged-approach:');
+      const rangedNoPath = event.reason.startsWith('domination-ranged-no-path:');
+      if (!capitalStrike && !cityDamage && !rangedApproach && !rangedNoPath) continue;
+      const cityIdIndex = capitalStrike || rangedApproach || rangedNoPath ? 2 : 1;
+      const cityIdValue = Number(parts[cityIdIndex]);
+      const cityId = Number.isFinite(cityIdValue) ? cityIdValue : null;
+      const city = cityId === null ? undefined : currentState.cities.find((candidate) => candidate.id === cityId);
+      dominationCombatTrace.push({ turn: currentState.turn, civ: civDisplayName(civ), unitId: observation.unitId,
+        type: observation.type, q: observation.q, r: observation.r, cityId,
+        cityName: city?.name ?? null, cityHpAfter: city?.hp ?? null, result: event.reason });
+    }
+    if (observation.type === 'builder') {
+      const builder = currentState.units.find((unit) => unit.id === observation.unitId);
+      const history = builderDecisionHistory.get(civ.id) ?? [];
+      history.push({ turn: currentState.turn, unitId: observation.unitId,
+        q: observation.q, r: observation.r, movesBefore: observation.movesBefore,
+        movesAfter: observation.movesAfter, moved: observation.moved,
+        charges: builder?.charges ?? 0, decisionReason: observation.decisionReason ?? null,
+        decisionTarget: observation.decisionTarget ?? null,
+        decisionEvents: observation.decisionEvents ?? [] });
+      if (history.length > 500) history.shift();
+      builderDecisionHistory.set(civ.id, history);
     }
     if (observation.decisionReason === 'camp-target-selected' && observation.decisionTarget) {
       const targets = campDecisionTargetCounts.get(civ.id) ?? new Map<string, number>();
@@ -312,8 +392,16 @@ for (const seed of seeds) {
     if (aiTradeStressEnabled && !aiTradeStress && turn === options.turns - 2) {
       const [buyer, seller] = state.civs.filter((candidate) => !candidate.isCityState && candidate.alive).slice(0, 2);
       if (buyer && seller) {
+        const resourceRevealTechs = [...new Set(Object.values(RESOURCE_BY_ID)
+          .filter((resource) => resource.kind === 'strategic' && !!resource.revealTech)
+          .map((resource) => resource.revealTech!))];
         buyer.techs = [...new Set([...buyer.techs, 'bronzeWorking', 'ironWorking', ...(aiTradeMultiNeedStressEnabled ? ['horsebackRiding'] : [])])];
         seller.techs = [...new Set([...seller.techs, 'bronzeWorking', 'ironWorking', ...(aiTradeMultiNeedStressEnabled ? ['horsebackRiding'] : [])])];
+        // A resource-import fixture must reveal the tested resource to both
+        // parties; otherwise an apparent AI trade failure is only hidden-map
+        // knowledge blocking the ordinary tradeable-resource list.
+        buyer.techs = [...new Set([...buyer.techs, ...resourceRevealTechs])];
+        seller.techs = [...new Set([...seller.techs, ...resourceRevealTechs])];
         if (aiTradeStressGSEnabled) buyer.strategicStockpile.iron = 0;
         const buyerNeeds = resourceTradeNeeds(state, buyer);
         if (aiTradeMultiNeedStressEnabled && buyerNeeds.length < 2) {
@@ -340,19 +428,27 @@ for (const seed of seeds) {
           if (aiTradeStressGSEnabled) {
             const sellerReserve = Math.max(10, ...(availableUnitsForCiv(state, seller)
               .filter((unit) => unit.resource === need.resourceId).map((unit) => (unit.resourceCost ?? 1) * 2)));
-            seller.strategicStockpile[need.resourceId] = sellerReserve + need.amount;
+            seller.strategicStockpile[need.resourceId] = sellerReserve +
+              (aiTradePartialStressEnabled ? Math.min(1, need.amount) : need.amount);
           } else {
             const resource = RESOURCE_BY_ID[need.resourceId];
-            const sellerTiles = state.tiles.filter((tile) => tile.owner === seller.id && !tile.resource && !tile.improvement &&
+            const sellerReserve = availableUnitsForCiv(state, seller).filter((unit) => unit.resource === need.resourceId)
+              .reduce((maximum, unit) => Math.max(maximum, strategicResourceTargetForUnit(state, seller, unit)), 0);
+            const fixtureSupply = aiTradePartialStressEnabled ? Math.min(1, need.amount) : need.amount;
+            const resourceCopiesToAdd = Math.max(2, sellerReserve + fixtureSupply -
+              strategicResourceAccessCount(state, seller, need.resourceId));
+            const sellerTiles = state.tiles.filter((tile) => (tile.owner === seller.id || tile.owner === undefined) &&
+              !tile.resource && !tile.improvement &&
               !tile.improvementPillaged && !tile.district && !tile.wonder && !tile.naturalWonder &&
               !state.cities.some((city) => city.q === tile.q && city.r === tile.r) &&
-              !!resource && !!resourceImprovementForTile(resource, tile)).slice(0, 2);
+              !!resource && !!resourceImprovementForTile(resource, tile)).slice(0, resourceCopiesToAdd);
             for (const sellerTile of sellerTiles) {
+              sellerTile.owner = seller.id;
               sellerTile.resource = need.resourceId;
               sellerTile.improvement = resourceImprovementForTile(resource!, sellerTile);
               delete sellerTile.improvementPillaged;
             }
-            if (sellerTiles.length < 2) throw new Error(`Multi-need trade fixture could not place two improved ${need.resourceId} copies.`);
+            if (sellerTiles.length < resourceCopiesToAdd) throw new Error(`Trade fixture could not place ${resourceCopiesToAdd} improved ${need.resourceId} copies.`);
           }
           // Keep the stress relation isolated from pre-existing diplomacy so the
           // observation is attributable to this one buyer/seller pair.
@@ -586,6 +682,14 @@ for (const seed of seeds) {
             .map((ally) => ({ id: ally.id, type: ally.type, q: ally.q, r: ally.r, moves: ally.moves, hp: ally.hp })),
         };
       }) : undefined;
+    if (researchDiagnosticsEnabled) {
+      progressBeforeTurn = new Map(state.civs.filter((civ) => !civ.isCityState && !civ.isHuman && civ.alive)
+        .map((civ) => {
+          const yields = civYields(state, civ);
+          return [civ.id, { tech: civ.researching, techProgress: civ.researchProgress, science: yields.science,
+            civic: civ.civic, civicProgress: civ.civicProgress, culture: yields.culture }] as const;
+        }));
+    }
     endTurn(state, observeAITurn, observeAITrade, observeAIUnit, (currentState, civ, observation) => {
       const transferredCityId = observation.outcome === 'accepted'
         ? observation.terms?.cityFromOffererId ?? observation.terms?.cityFromRecipientId : undefined;
@@ -594,6 +698,124 @@ for (const seed of seeds) {
       aiPeaceObservations.push({ turn: currentState.turn, civId: civ.id, observation,
         ...(transferredCityId !== undefined ? { cityOwnerAfter } : {}) });
     });
+    if (dominationCampaignTraceEnabled && state.turn % 5 === 0) {
+      const majorCivs = state.civs.filter((candidate) => !candidate.isCityState && candidate.alive);
+      const combatUnits = (ownerId: number) => state.units.filter((unit) => unit.owner === ownerId && (() => {
+        const def = UNIT_BY_ID[unit.type];
+        return !!def && !!(def.strength || def.rangedStrength || def.bombardStrength) && def.class !== 'support';
+      })());
+      for (const attacker of majorCivs) for (const defender of majorCivs) {
+        if (attacker.id === defender.id || attacker.id > defender.id || !attacker.diplomacy[defender.id]?.war) continue;
+        const nearestCities = (ownerId: number, enemyId: number) => {
+          const cities = state.cities.filter((city) => city.owner === enemyId);
+          return cities.map((city) => {
+            const troops = combatUnits(ownerId).map((unit) => ({ unit, distance: hexDistance(unit, city) }))
+              .sort((a, b) => a.distance - b.distance || a.unit.id - b.unit.id);
+            const capturers = troops.filter(({ unit }) => {
+              const cls = UNIT_BY_ID[unit.type]?.class;
+              const def = UNIT_BY_ID[unit.type];
+              return cls === 'melee' || cls === 'antiCavalry' || cls === 'cavalry' && def?.cavalryRole !== 'ranged';
+            });
+            const defenders = state.units.filter((unit) => unit.owner === enemyId && hexDistance(unit, city) <= 1);
+            return { id: city.id, name: city.name, q: city.q, r: city.r, population: city.pop,
+              capital: !!city.isCapital, hp: city.hp, wallHp: city.wallHp ?? 0,
+              urbanDefenseHp: city.urbanDefenseHp ?? 0, nearestUnitDistance: troops[0]?.distance ?? null,
+              nearestCapturerDistance: capturers[0]?.distance ?? null, defendersWithin1: defenders.length,
+              nearestUnits: troops.slice(0, 3).map(({ unit, distance }) => ({ id: unit.id, type: unit.type,
+                q: unit.q, r: unit.r, hp: unit.hp, moves: unit.moves, distance,
+                canCapture: UNIT_BY_ID[unit.type]?.class === 'melee' || UNIT_BY_ID[unit.type]?.class === 'antiCavalry' ||
+                  UNIT_BY_ID[unit.type]?.class === 'cavalry' && UNIT_BY_ID[unit.type]?.cavalryRole !== 'ranged' })) };
+          }).sort((a, b) => Number(b.capital) - Number(a.capital) ||
+            (a.nearestUnitDistance ?? Infinity) - (b.nearestUnitDistance ?? Infinity));
+        };
+        const relation = attacker.diplomacy[defender.id];
+        const declaredBy = state.civs.find((candidate) => candidate.id === relation?.warDeclaredBy);
+        dominationCampaignTrace.push({ turn: state.turn - 1, civA: civDisplayName(attacker), civB: civDisplayName(defender),
+          warTurns: relation?.warTurns ?? 0, declaredBy: declaredBy ? civDisplayName(declaredBy) : 'unknown',
+          sideA: { cities: state.cities.filter((city) => city.owner === attacker.id).length,
+            units: combatUnits(attacker.id).length, targets: nearestCities(attacker.id, defender.id) },
+          sideB: { cities: state.cities.filter((city) => city.owner === defender.id).length,
+            units: combatUnits(defender.id).length, targets: nearestCities(defender.id, attacker.id) } });
+      }
+    }
+    for (const city of state.cities) {
+      const previousOwner = previousCityOwners.get(city.id);
+      if (previousOwner !== undefined && previousOwner !== city.owner) {
+        const previousOwnerCiv = state.civs.find((candidate) => candidate.id === previousOwner);
+        const currentOwnerCiv = state.civs.find((candidate) => candidate.id === city.owner);
+        const originalOwnerCiv = state.civs.find((candidate) => candidate.id === city.originalOwner);
+        cityOwnerHistory.push({ turn: state.turn - 1, cityId: city.id, city: city.name,
+          originalOwner: originalOwnerCiv ? civDisplayName(originalOwnerCiv) : null,
+          from: previousOwnerCiv ? civDisplayName(previousOwnerCiv) : String(previousOwner),
+          to: currentOwnerCiv ? civDisplayName(currentOwnerCiv) : String(city.owner),
+          originalCapital: !!city.originalCapital });
+      }
+      previousCityOwners.set(city.id, city.owner);
+    }
+    if (progressBeforeTurn) {
+      for (const civ of state.civs.filter((candidate) => !candidate.isCityState && !candidate.isHuman)) {
+        const before = progressBeforeTurn.get(civ.id);
+        if (!before) continue;
+        const audit = researchProgressAudit.get(civ.id) ?? {
+          maxTechZeroProgressStreak: 0, maxCivicZeroProgressStreak: 0,
+          techZeroProgressStreak: 0, civicZeroProgressStreak: 0,
+          stalledTechs: [], stalledCivics: [],
+        };
+        const techStalled = civ.alive && !!before.tech && before.science > 0 &&
+          civ.researching === before.tech && civ.researchProgress <= before.techProgress;
+        const civicStalled = civ.alive && !!before.civic && before.culture > 0 &&
+          civ.civic === before.civic && civ.civicProgress <= before.civicProgress;
+        if (techStalled) {
+          audit.techZeroProgressStreak++;
+          audit.maxTechZeroProgressStreak = Math.max(audit.maxTechZeroProgressStreak, audit.techZeroProgressStreak);
+          if (audit.techZeroProgressStreak === 5) audit.stalledTechs.push({
+            id: before.tech!, startTurn: state.turn - 5, endTurn: state.turn - 1,
+          });
+        } else audit.techZeroProgressStreak = 0;
+        if (civicStalled) {
+          audit.civicZeroProgressStreak++;
+          audit.maxCivicZeroProgressStreak = Math.max(audit.maxCivicZeroProgressStreak, audit.civicZeroProgressStreak);
+          if (audit.civicZeroProgressStreak === 5) audit.stalledCivics.push({
+            id: before.civic!, startTurn: state.turn - 5, endTurn: state.turn - 1,
+          });
+        } else audit.civicZeroProgressStreak = 0;
+        researchProgressAudit.set(civ.id, audit);
+      }
+    }
+    const currentWarPairs = new Map<string, { civA: string; civB: string; declaredBy: string; declaredByCivId: number | null;
+      bySuzerainty: boolean }>();
+    for (const civ of state.civs.filter((candidate) => !candidate.isCityState)) {
+      if (civ.aiVictoryGoal) {
+        const prior = priorGoals.get(civ.id);
+        if (prior !== civ.aiVictoryGoal) {
+          const history = goalHistory.get(civ.id) ?? [];
+          history.push({ turn: state.turn - 1, goal: civ.aiVictoryGoal });
+          goalHistory.set(civ.id, history);
+          priorGoals.set(civ.id, civ.aiVictoryGoal);
+        }
+      }
+      for (const other of state.civs) {
+        if (other.isCityState || other.id <= civ.id || !civ.diplomacy[other.id]?.war) continue;
+        const pairKey = `${civ.id}:${other.id}`;
+        const relation = civ.diplomacy[other.id];
+        const declaringCiv = relation?.warDeclaredBy === undefined ? undefined :
+          state.civs.find((candidate) => candidate.id === relation.warDeclaredBy);
+        const pair = { civA: civDisplayName(civ), civB: civDisplayName(other),
+          declaredBy: declaringCiv ? civDisplayName(declaringCiv) : 'unknown',
+          declaredByCivId: declaringCiv?.id ?? null, bySuzerainty: !!relation?.warBySuzerainty };
+        currentWarPairs.set(pairKey, pair);
+        if (!activeWarPairs.has(pairKey)) warStartHistory.push({ turn: state.turn - 1, ...pair,
+          forceA: warForceSnapshot(civ.id), forceB: warForceSnapshot(other.id) });
+      }
+    }
+    for (const [pairKey, pair] of activeWarPairs) {
+      if (!currentWarPairs.has(pairKey)) warEndHistory.push({ turn: state.turn - 1, ...pair });
+    }
+    activeWarPairs.clear();
+    for (const [pairKey, pair] of currentWarPairs) activeWarPairs.set(pairKey, pair);
+    if ((turn + 1) % 10 === 0) {
+      console.error(`[ai-benchmark] seed=${seed} turn=${state.turn - 1}/${options.turns} elapsed=${Math.round((Date.now() - started) / 1000)}s`);
+    }
     if (warRallyStress) {
       const attacker = state.civs.find((candidate) => candidate.id === warRallyStress!.attackerId)!;
       const relation = attacker.diplomacy[warRallyStress.defenderId];
@@ -895,10 +1117,58 @@ for (const seed of seeds) {
     const yields = civYields(state, civ);
     const unitTypeCounts = Object.fromEntries([...new Set(state.units.filter((unit) => unit.owner === civ.id).map((unit) => unit.type))]
       .map((type) => [type, state.units.filter((unit) => unit.owner === civ.id && unit.type === type).length]));
+    const civDef = CIV_BY_ID[civ.civ];
+    const declaredUniqueUnitIds = [...new Set([
+      civDef?.uniqueUnit, civDef?.leaderUniqueUnit, ...(civDef?.additionalUniqueUnits ?? []),
+    ].filter((id): id is string => !!id))];
+    const availableUnitIds = new Set(availableUnitsForCiv(state, civ).map((unit) => unit.id));
+    const uniqueMilitaryUnitStatus = declaredUniqueUnitIds.flatMap((id) => {
+      const unit = UNIT_BY_ID[id];
+      if (!unit || (!unit.strength && !unit.rangedStrength && !unit.bombardStrength)) return [];
+      const fielded = state.units.filter((candidate) => candidate.owner === civ.id && candidate.type === id).length;
+      const queued = cities.reduce((count, city) => count + city.production.filter((item) => item.kind === 'unit' && item.id === id).length, 0);
+      const trainableCities = unit ? cities.filter((city) => unitBuildBlocker(state, civ, unit, city) === null) : [];
+      const buildBlockers = unit ? [...new Set(cities.map((city) => unitBuildBlocker(state, civ, unit, city)).filter((reason): reason is string => !!reason))] : [];
+      const resourceAccess = unit.resource ? strategicResourceAccessCount(state, civ, unit.resource) : undefined;
+      const resourceTiles = unit.resource ? state.tiles.filter((tile) => tile.resource === unit.resource) : [];
+      const builders = state.units.filter((candidate) => candidate.owner === civ.id && candidate.type === 'builder');
+      return [{ id, name: unit.name, era: unit.era, tech: unit.tech ?? null, civic: unit.civic ?? null,
+        techUnlocked: !unit.tech || civ.techs.includes(unit.tech), civicUnlocked: !unit.civic || civ.civics.includes(unit.civic),
+        resource: unit.resource ?? null, resourceAccess: resourceAccess ?? null,
+        resourceCopiesOnMap: resourceTiles.length,
+        resourceCopiesKnown: resourceTiles.filter((tile) => !!civ.explored[tileKey(tile.q, tile.r)]).length,
+        resourceCopiesOwned: resourceTiles.filter((tile) => tile.owner === civ.id).length,
+        resourceCopiesOwnedImproved: resourceTiles.filter((tile) => tile.owner === civ.id && tile.improvement && !tile.improvementPillaged).length,
+        resourceTiles: resourceTiles.map((tile) => ({ q: tile.q, r: tile.r, owner: tile.owner ?? null,
+          terrain: tile.terrain, feature: tile.feature ?? null, cityId: tile.cityId ?? null,
+          improvement: tile.improvement ?? null, pillaged: !!tile.improvementPillaged,
+          known: !!civ.explored[tileKey(tile.q, tile.r)],
+          occupants: state.units.filter((candidate) => candidate.q === tile.q && candidate.r === tile.r)
+            .map((candidate) => ({ id: candidate.id, type: candidate.type, owner: candidate.owner })),
+          builderOptions: builders.flatMap((builder) => validImprovementsForTile(state,
+            { ...builder, q: tile.q, r: tile.r }, tile).map((improvement) => improvement.id)),
+          nearestBuilderDistance: builders.length ? Math.min(...builders.map((builder) => hexDistance(builder, tile))) : null,
+          builderPaths: builders.map((builder) => ({ builderId: builder.id,
+            steps: findPath(state, builder, tile.q, tile.r)?.tiles.length ?? null })) })),
+        builders: builders.map((builder) => ({ q: builder.q, r: builder.r, charges: builder.charges ?? 0,
+          moves: builder.moves, sleeping: !!builder.sleeping })),
+        availableNow: availableUnitIds.has(id), trainableNow: trainableCities.length > 0,
+        trainableCityCount: trainableCities.length, buildBlockers, fielded, queued }];
+    });
     const districtCounts = state.tiles.filter((tile) => tile.owner === civ.id && tile.district?.complete && !tile.district.pillaged)
       .reduce<Record<string, number>>((counts, tile) => {
         const type = DISTRICT_BY_ID[tile.district!.type]?.replaces ?? tile.district!.type;
         counts[type] = (counts[type] ?? 0) + 1;
+        return counts;
+      }, {});
+    const declaredUniqueDistrictIds = new Set([
+      civDef?.uniqueDistrict, ...(civDef?.additionalUniqueDistricts ?? []),
+    ].filter((id): id is string => !!id));
+    const uniqueDistrictCounts = state.tiles.filter((tile) => tile.owner === civ.id && tile.district?.complete &&
+      !tile.district.pillaged && declaredUniqueDistrictIds.has(tile.district.type))
+      .reduce<Record<string, number>>((counts, tile) => {
+        const id = tile.district!.type;
+        counts[id] = (counts[id] ?? 0) + 1;
         return counts;
       }, {});
     const progress = victoryProgress(state, civ);
@@ -937,8 +1207,11 @@ for (const seed of seeds) {
         currentCivic: civ.civic ?? null,
         unlockedPolicyIds: unlockedPolicies(state, civ).map((policy) => policy.id),
         districtCounts,
+        uniqueDistrictCounts,
       } : {}),
-      technologies: civ.techs.length, civics: civ.civics.length, military: military.length,
+      era: civ.era, technologies: civ.techs.length, civics: civ.civics.length, military: military.length,
+      aiVictoryGoal: civ.aiVictoryGoal ?? null, civicGoal: civ.civicGoal ?? null, currentCivic: civ.civic ?? null,
+      uniqueMilitaryUnitStatus,
       barbarianCampsWithin8: nearbyCamps.length, militaryUnitsWithin3OfThoseCamps: fieldUnitsNearCamps,
       barbarianCamp15TurnResponse: (() => {
         const response = campResponse.get(civ.id) ?? { eligible: 0, successful: 0, routeEligible: 0,
@@ -962,9 +1235,12 @@ for (const seed of seeds) {
         return { ...control, rate: control.eligible ? Number((control.acted / control.eligible).toFixed(3)) : null };
       })(),
       unitDecisionReasons: Object.fromEntries(unitDecisionReasonCounts.get(civ.id) ?? []),
+      ...(expansionDiagnosticsEnabled ? { builderDecisionHistory: builderDecisionHistory.get(civ.id) ?? [] } : {}),
       campDecisionTargets: Object.fromEntries(campDecisionTargetCounts.get(civ.id) ?? []),
       campRetreatTargets: Object.fromEntries(campRetreatTargetCounts.get(civ.id) ?? []),
       plan: civ.aiVictoryGoal,
+      victoryGoalScores: Object.fromEntries(Object.entries(aiVictoryGoalScores(state, civ))
+        .map(([goal, score]) => [goal, Number(score.toFixed(2))])),
       religion: {
         pantheon: civ.pantheon,
         founded: state.religions.some((religion) => religion.founder === civ.id),
@@ -1014,9 +1290,32 @@ for (const seed of seeds) {
     counts.byKind[observation.kind]++;
     return counts;
   }, {
-    'no-stock': 0, 'reserved-for-own-demand': 0, 'offer-pending': 0, 'blocked-by-pending-offer': 0, completed: 0, 'transfer-failed': 0,
+    'no-stock': 0, 'reserved-for-own-demand': 0, 'blocked-by-war': 0,
+    'offer-pending': 0, 'blocked-by-pending-offer': 0, completed: 0, 'transfer-failed': 0,
     byKind: { luxury: 0, strategic: 0 },
   });
+  const tradeEvaluationByResource = aiTradeObservations.reduce<Record<string, {
+    name: string; kind: 'luxury' | 'strategic'; outcomes: Record<string, number>;
+    requestedCopiesEvaluated: number; completedCopies: number; offeredCopies: number;
+    partialFills: number; pairs: Record<string, number>;
+  }>>((groups, observation) => {
+    const resource = RESOURCE_BY_ID[observation.resourceId];
+    const group = groups[observation.resourceId] ??= {
+      name: resource?.name ?? observation.resourceId, kind: observation.kind,
+      outcomes: {}, requestedCopiesEvaluated: 0, completedCopies: 0, offeredCopies: 0, partialFills: 0, pairs: {},
+    };
+    group.outcomes[observation.outcome] = (group.outcomes[observation.outcome] ?? 0) + 1;
+    group.requestedCopiesEvaluated += observation.requestedAmount ?? observation.amount;
+    if (observation.outcome === 'completed') group.completedCopies += observation.amount;
+    if (observation.outcome === 'offer-pending') group.offeredCopies += observation.amount;
+    if (observation.amount < (observation.requestedAmount ?? observation.amount) &&
+        ['completed', 'offer-pending'].includes(observation.outcome)) group.partialFills++;
+    const buyer = state.civs.find((civ) => civ.id === observation.buyerId);
+    const seller = state.civs.find((civ) => civ.id === observation.sellerId);
+    const pair = `${buyer ? civDisplayName(buyer) : observation.buyerId} -> ${seller ? civDisplayName(seller) : observation.sellerId}`;
+    group.pairs[pair] = (group.pairs[pair] ?? 0) + 1;
+    return groups;
+  }, {});
   if (aiTradeStress && !aiTradeStress.humanRole) {
     const stressObservations = aiTradeObservations.filter((entry) => entry.buyerId === aiTradeStress!.buyerId &&
       entry.sellerId === aiTradeStress!.sellerId && entry.resourceId === aiTradeStress!.resourceId);
@@ -1097,7 +1396,14 @@ for (const seed of seeds) {
     else counts.aiToAI++;
     return counts;
   }, { aiToAI: 0, aiToHuman: 0, humanToAI: 0, humanToHuman: 0 });
-  console.log(JSON.stringify({ seed, turn: state.turn - 1, elapsedMs: Date.now() - started,
+  console.log(JSON.stringify({ seed, turn: state.turn - 1, victoryTypes: state.victoryTypes,
+    elapsedMs: Date.now() - started,
+    goalHistory: Object.fromEntries([...goalHistory].map(([civId, history]) => [
+      civDisplayName(state.civs.find((candidate) => candidate.id === civId)!), history,
+    ])), warStartHistory, warEndHistory,
+    peaceEvents: aiPeaceObservations.map(({ turn, civId, observation }) => ({
+      turn, civ: civDisplayName(state.civs.find((candidate) => candidate.id === civId)!), ...observation,
+    })),
     aiTradeHumanResolution,
     aiTradeStress: aiTradeStress ? { ...aiTradeStress, checks: aiTradeStressChecks,
       buyerStock: state.civs.find((civ) => civ.id === aiTradeStress!.buyerId)?.strategicStockpile[aiTradeStress.resourceId] ?? 0,
@@ -1147,12 +1453,17 @@ for (const seed of seeds) {
       : warRallyStressEnabled ? { result: 'no eligible 1.25x force advantage by turn 80' } : null,
     ...(expansionDiagnosticsEnabled ? { expansionTimeline: Object.fromEntries([...expansionTimeline].map(([id, entries]) => [
       civDisplayName(state.civs.find((civ) => civ.id === id)!), entries])) } : {}),
+    ...(researchDiagnosticsEnabled ? { researchProgressAudit: Object.fromEntries([...researchProgressAudit].map(([id, audit]) => [
+      civDisplayName(state.civs.find((civ) => civ.id === id)!), audit])) } : {}),
     totalCities: state.cities.length, winner: state.winner?.type ?? null,
+    cityOwnerHistory,
+    ...(dominationCampaignTraceEnabled ? { dominationCampaignTrace, dominationCombatTrace } : {}),
     barbarianCamps: state.tiles.filter((tile) => tile.barbCamp).length,
     activeResourceDeals: activeResourceDeals.length,
     activeGoldPerTurnDeals: (state.goldPerTurnDeals ?? []).filter((deal) => deal.turnsRemaining > 0).length,
     resourceDealDirectionCounts: dealDirectionCounts,
     aiResourceTradeEvaluations: tradeEvaluationCounts,
+    aiResourceTradeByResource: tradeEvaluationByResource,
     averages: {
       cities: Number((summary.reduce((sum, civ) => sum + civ.cities, 0) / Math.max(1, summary.length)).toFixed(2)),
       technologies: Number((summary.reduce((sum, civ) => sum + civ.technologies, 0) / Math.max(1, summary.length)).toFixed(2)),

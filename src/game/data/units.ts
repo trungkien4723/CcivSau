@@ -252,7 +252,7 @@ export const UNITS: UnitDef[] = [
   },
   {
     id: 'warCart', name: 'War-Cart', class: 'cavalry', cavalryRole: 'heavy', domain: 'land', era: 'ancient', cost: 55, maintenance: 0,
-    strength: 30, movement: 3, sight: 2, openTerrainMovementBonus: 1, uniqueTo: 'sumeria',
+    strength: 30, movement: 3, sight: 2, openTerrainMovementBonus: 1, uniqueTo: 'sumeria', combatTags: ['heavyChariot'],
     upgradesTo: 'knight', ignoresAntiCavalryBonus: true,
     desc: 'Sumerian unique Ancient Heavy Cavalry unit. Requires no strategic resource and no technology. Anti-Cavalry units receive no Combat Strength bonus against it. Gains +1 Movement when starting its turn on open terrain.',
     icon: '🛞',
@@ -446,6 +446,7 @@ export const UNITS: UnitDef[] = [
   {
     id: 'jong', name: 'Jong', class: 'navalRanged', domain: 'sea', era: 'medieval', cost: 300, maintenance: 5,
     strength: 45, rangedStrength: 55, range: 2, movement: 5, sight: 2, civic: 'mercantilism',
+    movementEscortCategories: ['civilian', 'support', 'landMilitary'], movementEscortCapacity: 1,
     uniqueTo: 'indonesia', replaces: 'frigate',
     desc: 'Indonesian unique naval ranged unit replacing the Frigate. Formations with a Jong inherit its Movement and gain +5 Combat Strength.',
     icon: '🚢',
@@ -733,6 +734,8 @@ export const UNITS: UnitDef[] = [
   {
     id: 'keshig', name: 'Keshig', class: 'cavalry', cavalryRole: 'ranged', domain: 'land', era: 'medieval', cost: 160, maintenance: 3,
     strength: 35, rangedStrength: 45, range: 2, movement: 4, sight: 2, tech: 'stirrups', resource: 'horses', resourceCost: 10,
+    movementEscortCategories: ['civilian', 'support'], movementEscortCapacity: 2, movementEscortMaxPerCategory: 1,
+    combatTags: ['mongolHordeEligible'],
     uniqueTo: 'mongolia', replaces: 'knight', upgradesTo: 'fieldCannon', obsoleteTech: 'advancedBallistics',
     desc: 'Mongolian unique Knight replacement. Ranged Cavalry that can escort civilian and Support units at its Movement speed.',
     icon: '🏹',

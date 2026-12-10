@@ -6,6 +6,7 @@ import { DISTRICT_BY_ID } from './data/districts';
 import { BUILDING_BY_ID } from './data/buildings';
 import { WONDER_BY_ID } from './data/wonders';
 import { IMPROVEMENT_BY_ID } from './data/terrain';
+import { CIV_BY_ID } from './data/civs';
 import { embarkedDefenseStrength, getCiv, getTile, hasTech, isAtWar, isWater, maoriToaAdjacencyPenalty, movementCostForTurnStep, nearestCityRefuge, riverBetween, tileDistance, tileMovementCost, tileNeighbors, unitVisibleToCiv, unitsAt, canEnterTile, unitOccupiesTile, usesQhapaqNanAttackPortal } from './map';
 import { cityBuildings, cityDefenseStrength, cityRangedStrength } from './yields';
 import { aztecLuxuryAttackBonus, civMods, getSuzerain, hasSuzerainBonus, governmentUnitCombatBonus, governmentUnitDefenseBonus } from './mods';
@@ -65,7 +66,82 @@ function receivesMongolHordeStrength(def: UnitDef | undefined): boolean {
   // not receive the Strength/capture ability. War-Cart has its own Heavy
   // Chariot tag rather than the Heavy Cavalry tag; Heavy Chariot itself has both.
   return ((def.cavalryRole === 'light' || def.cavalryRole === 'heavy') &&
-    def.id !== 'warCart' && def.promotionClass !== 'ranged') || def.id === 'keshig';
+    !def.combatTags?.includes('heavyChariot') && def.promotionClass !== 'ranged') ||
+    def.combatTags?.includes('mongolHordeEligible') === true;
+}
+
+/** Shared strategic estimate of combat-only abilities against a specific rival. */
+export function strategicCombatStrengthBonus(state: GameState, unit: Unit, opponentId?: number,
+  rangedAttack = false): number {
+  const civ = getCiv(state, unit.owner);
+  const def = UNIT_BY_ID[unit.type];
+  if (!civ || !def) return 0;
+  let bonus = 0;
+  const opponent = opponentId === undefined ? undefined : getCiv(state, opponentId);
+  if (opponent && !civ.isCityState && !opponent.isCityState) {
+    const visibilityAdvantage = Math.max(0,
+      diplomaticVisibilityLevel(state, civ, opponent.id) - diplomaticVisibilityLevel(state, opponent, civ.id));
+    bonus += visibilityAdvantage * (civ.civ === 'mongolia' ? 6 : 3);
+  }
+  // Mongol Horde adds Combat Strength rather than Ranged Strength.
+  if (civ.civ === 'mongolia' && civ.leader === 'Genghis Khan' && receivesMongolHordeStrength(def) && !rangedAttack) bonus += 3;
+  return bonus;
+}
+
+/** Shared strength loss from unit damage, also used by AI force estimates. */
+export function woundedUnitCombatStrengthPenalty(state: GameState, unit: Unit): number {
+  const def = UNIT_BY_ID[unit.type];
+  if (!def || unit.hp >= 100 || def.id === 'samurai' ||
+      unit.type === 'nihang' && unit.promotions.includes('sanjo')) return 0;
+  const penalty = Math.round((100 - unit.hp) / 10);
+  const civ = getCiv(state, unit.owner);
+  return civ && hasActivePolicy(civ, 'nationalIdentity') ? penalty * 0.5 : penalty;
+}
+
+/** Opponent-aware field estimate shared by war planning and peace evaluation. */
+export function strategicFieldStrengthEstimate(state: GameState, unit: Unit, opponentId?: number): number {
+  const def = UNIT_BY_ID[unit.type];
+  if (!def) return 0;
+  const woundedPenalty = woundedUnitCombatStrengthPenalty(state, unit);
+  const melee = (def.strength ?? 0) + strategicCombatStrengthBonus(state, unit, opponentId) - woundedPenalty;
+  const rangedBase = def.rangedStrength ?? def.bombardStrength ?? 0;
+  const ranged = rangedBase > 0
+    ? rangedBase + strategicCombatStrengthBonus(state, unit, opponentId, true) - woundedPenalty
+    : 0;
+  return Math.max(0, melee) + Math.max(0, ranged) * 0.5;
+}
+
+/** Aggregate field strength without repeating diplomacy lookups for every unit. */
+export function civFieldStrengthEstimate(state: GameState, civId: number, opponentId?: number): number {
+  const civ = getCiv(state, civId);
+  if (!civ) return 0;
+  const opponent = opponentId === undefined ? undefined : getCiv(state, opponentId);
+  const visibilityAdvantage = opponent && !civ.isCityState && !opponent.isCityState
+    ? Math.max(0, diplomaticVisibilityLevel(state, civ, opponent.id) -
+      diplomaticVisibilityLevel(state, opponent, civ.id)) : 0;
+  const visibilityBonus = visibilityAdvantage * (civ.civ === 'mongolia' ? 6 : 3);
+  const identityBonusActive = hasActivePolicy(civ, 'nationalIdentity');
+  let total = 0;
+  for (const unit of state.units) {
+    if (unit.owner !== civId) continue;
+    const def = UNIT_BY_ID[unit.type];
+    if (!def) continue;
+    const hasMeleeStrength = (def.strength ?? 0) > 0;
+    const rangedBase = def.rangedStrength ?? def.bombardStrength ?? 0;
+    if (!hasMeleeStrength && rangedBase <= 0) continue;
+    let woundedPenalty = 0;
+    if (unit.hp < 100 && def.id !== 'samurai' &&
+        !(unit.type === 'nihang' && unit.promotions.includes('sanjo'))) {
+      const rawPenalty = Math.round((100 - unit.hp) / 10);
+      woundedPenalty = identityBonusActive ? rawPenalty * 0.5 : rawPenalty;
+    }
+    const mongolHordeBonus = civ.civ === 'mongolia' && civ.leader === 'Genghis Khan' &&
+      receivesMongolHordeStrength(def) ? 3 : 0;
+    const melee = (def.strength ?? 0) + visibilityBonus + mongolHordeBonus - woundedPenalty;
+    const ranged = rangedBase > 0 ? rangedBase + visibilityBonus - woundedPenalty : 0;
+    total += Math.max(0, melee) + Math.max(0, ranged) * 0.5;
+  }
+  return total;
 }
 
 function isMongolCavalryCaptureClass(def: UnitDef | undefined): boolean {
@@ -582,7 +658,9 @@ function movementCostForAttack(state: GameState, unit: Unit, target: { q: number
   const from = getTile(state, unit.q, unit.r);
   const to = getTile(state, target.q, target.r);
   if (!from || !to || attackUsesRanged(unit, mode)) return 0;
-  if (usesQhapaqNanAttackPortal(state, from, to)) return movementCostForTurnStep(unit, 2);
+  if (hasQhapaqNanCombatAbility(state, unit) && usesQhapaqNanAttackPortal(state, from, to)) {
+    return movementCostForTurnStep(unit, 2);
+  }
   const cost = tileMovementCost(state, unit, from, to, {
     allowEnemyCity: isCity,
     amphibiousAttack: unit.promotions.includes('amphibious'),
@@ -590,8 +668,17 @@ function movementCostForAttack(state: GameState, unit: Unit, target: { q: number
   return movementCostForTurnStep(unit, cost);
 }
 
+/** Only Inca land melee units can make the extra attack through Qhapaq Ñan. */
+function hasQhapaqNanCombatAbility(state: GameState, unit: Unit): boolean {
+  const civ = getCiv(state, unit.owner);
+  const definition = civ && CIV_BY_ID[civ.civ];
+  return !!definition && (definition.uniqueImprovement === 'qhapaqNan' ||
+    !!definition.additionalUniqueImprovements?.includes('qhapaqNan'));
+}
+
 /** Inca's Qhapaq Ñan lets land melee units attack across a paired portal edge. */
 export function canMeleeAttackThroughQhapaqNan(state: GameState, attacker: Unit, defender: Unit, mode?: UnitAttackMode): boolean {
+  if (!hasQhapaqNanCombatAbility(state, attacker)) return false;
   const attackerDef = UNIT_BY_ID[attacker.type];
   const defenderDef = UNIT_BY_ID[defender.type];
   const from = getTile(state, attacker.q, attacker.r);
@@ -1144,14 +1231,8 @@ function effectiveStrength(state: GameState, unit: Unit, attacking: boolean, isD
   if (civ && targetCiv && !civ.isCityState && !targetCiv.isCityState) {
     if (targetKind === 'unit' && civ.civ === 'ottomans' && civ.leaderVariantId === 'suleimanMagnificent' &&
         !['golden', 'heroic'].includes(civ.age) && !['golden', 'heroic'].includes(targetCiv.age)) strength += 4;
-    const ourVisibility = diplomaticVisibilityLevel(state, civ, targetCiv.id);
-    const theirVisibility = diplomaticVisibilityLevel(state, targetCiv, civ.id);
-    // Only the civilization with higher visibility gains Strength; lower
-    // visibility does not impose a penalty. Mongolia doubles that bonus.
-    const visibilityAdvantage = Math.max(0, ourVisibility - theirVisibility);
-    const visibilityStrengthPerLevel = civ.civ === 'mongolia' ? 6 : 3;
-    strength += visibilityAdvantage * visibilityStrengthPerLevel;
   }
+  strength += strategicCombatStrengthBonus(state, unit, targetCiv?.id, rangedAttack);
   if (unit.type === 'hoplite') {
     const unitTile = getTile(state, unit.q, unit.r);
     if (unitTile && tileNeighbors(state, unitTile).some((neighbor) =>
@@ -1331,11 +1412,6 @@ function effectiveStrength(state: GameState, unit: Unit, attacking: boolean, isD
     // must likewise use their own tile rather than the attacker's tile.
     if (homeContinent !== undefined && unitTile?.continent === homeContinent) strength += 5;
   }
-  // Mongol Horde adds Combat Strength, not Ranged Strength. The Keshig gets
-  // its special +3 when defending, but not when resolving a ranged attack.
-  // The project maps Heavy Chariots into the broad cavalry class for shared
-  // combat logic, but Civ VI's class-targeted leader ability excludes them.
-  if (civ?.civ === 'mongolia' && civ.leader === 'Genghis Khan' && receivesMongolHordeStrength(def) && !rangedAttack) strength += 3;
   if (def.id === 'roughRider' && battleTile?.hills) strength += 10;
   if (def.id === 'mountie' && battleTile) {
     const parks = new Map<number, Tile[]>();
@@ -1427,10 +1503,7 @@ function effectiveStrength(state: GameState, unit: Unit, attacking: boolean, isD
     if (isDefending && (promo.defense ?? promo.strength)) strength += promo.defense ?? promo.strength ?? 0;
     if (attacking && promo.vsCity) strength += 0;
   }
-  if (unit.hp < 100 && def.id !== 'samurai' && !(unit.type === 'nihang' && unit.promotions.includes('sanjo'))) {
-    const woundedPenalty = Math.round((100 - unit.hp) / 10);
-    strength -= hasActivePolicy(civ, 'nationalIdentity') ? woundedPenalty * 0.5 : woundedPenalty;
-  }
+  strength -= woundedUnitCombatStrengthPenalty(state, unit);
   if (civ && !civ.isCityState) {
     const difficulty = DIFFICULTY_BY_ID[state.difficulty];
     strength += civ.isHuman ? difficulty?.playerCombat ?? 0 : difficulty?.aiCombat ?? 0;

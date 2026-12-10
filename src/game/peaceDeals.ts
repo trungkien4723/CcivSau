@@ -4,8 +4,11 @@ import { canMakePeace, ensureDiplomacy, makePeace } from './diplomacy';
 import { hexDistance } from './hex';
 import { getCiv } from './map';
 import { gameSpeedCostMultiplier } from './speed';
+import { civFieldStrengthEstimate } from './combat';
 
 export type AIPeaceOfferResolution = 'accepted' | 'rejected' | 'invalid';
+export type AIPeaceOfferBlocker = 'invalid-parties' | 'cannot-make-peace' | 'offer-pending' |
+  'declined-cooldown' | 'domination-goal' | 'invalid-terms';
 
 function cityValue(state: GameState, cityId: number | undefined, ownerId: number): number {
   const city = cityId === undefined ? undefined : state.cities.find((candidate) =>
@@ -13,6 +16,55 @@ function cityValue(state: GameState, cityId: number | undefined, ownerId: number
   if (!city) return 0;
   const districts = state.tiles.filter((tile) => tile.cityId === city.id && tile.district).length;
   return Math.round(city.pop * 90 + districts * 70 + (city.originalCapital ? 500 : 0));
+}
+
+function fieldStrength(state: GameState, ownerId: number, opponentId: number): number {
+  return civFieldStrengthEstimate(state, ownerId, opponentId);
+}
+
+function majorCapitalsStillNeeded(state: GameState, civId: number) {
+  return state.cities.filter((city) => city.originalCapital && city.owner !== civId &&
+    !getCiv(state, city.originalOwner)?.isCityState);
+}
+
+function hasActiveSiegePressure(state: GameState, attackerId: number, defenderId: number): boolean {
+  return state.cities.some((city) => {
+    if (city.owner !== defenderId) return false;
+    const attackers = state.units.filter((unit) => unit.owner === attackerId && unit.hp > 0 &&
+      !['settler', 'builder', 'trader', 'missionary', 'naturalist', 'archaeologist', 'rockBand', 'spy'].includes(unit.type) &&
+      hexDistance(unit.q, unit.r, city.q, city.r) <= (city.originalCapital ? 4 : 3)).length;
+    // A city can still be under an active offensive before its HP drops:
+    // attackers may be staging, moving through a congested siege ring, or
+    // recovering between attacks. Do not classify that front as stale solely
+    // because city healing has erased the previous turn's damage.
+    return attackers >= (city.originalCapital ? 1 : 2);
+  });
+}
+
+export function shouldContinueDominationWar(
+  state: GameState,
+  civId: number,
+  opponentId: number,
+  losing: boolean,
+  cityFromOffererId: number | undefined,
+  goldFromRecipient: number,
+): boolean {
+  const civ = getCiv(state, civId);
+  if (civ?.aiVictoryGoal !== 'domination') return false;
+  const offeredCity = cityFromOffererId === undefined ? undefined
+    : state.cities.find((city) => city.id === cityFromOffererId && city.owner === civId);
+  if (offeredCity?.originalCapital && offeredCity.originalOwner !== civId &&
+      !getCiv(state, offeredCity.originalOwner)?.isCityState) return true;
+  const war = civ?.diplomacy[opponentId];
+  // A Domination goal cannot keep blocking peace forever: after 30 war turns,
+  // let either side reset a stale front when there is no active city siege.
+  // Holding the opponent's original Capital is already lasting progress; it
+  // must not force the AI to fight over every secondary city before moving on.
+  if (war?.war && war.warTurns >= 30 && !hasActiveSiegePressure(state, civId, opponentId)) {
+    return false;
+  }
+  const capitalsStillNeeded = majorCapitalsStillNeeded(state, civId).length > 0;
+  return capitalsStillNeeded && !losing && goldFromRecipient < 150;
 }
 
 function peaceDealBlocker(state: GameState, terms: PeaceDealTerms): string | null {
@@ -34,20 +86,37 @@ function peaceDealBlocker(state: GameState, terms: PeaceDealTerms): string | nul
   return null;
 }
 
-export function createAIPeaceOffer(state: GameState, fromId: number, toId: number, losing: boolean): boolean {
+export function createAIPeaceOffer(state: GameState, fromId: number, toId: number, losing: boolean,
+  onBlocked?: (reason: AIPeaceOfferBlocker) => void): boolean {
   const from = getCiv(state, fromId);
   const to = getCiv(state, toId);
   if (!from || !to || from.isHuman || to.isHuman || from.isCityState || to.isCityState ||
-      !canMakePeace(state, fromId, toId)) return false;
+      !canMakePeace(state, fromId, toId)) {
+    onBlocked?.('invalid-parties');
+    return false;
+  }
   const relation = ensureDiplomacy(from, toId);
   const recipientRelation = ensureDiplomacy(to, fromId);
-  if (relation.peaceOfferPending || (relation.peaceOfferDeclinedUntilTurn ?? 0) > state.turn) return false;
+  if (relation.peaceOfferPending) {
+    onBlocked?.('offer-pending');
+    return false;
+  }
+  if ((relation.peaceOfferDeclinedUntilTurn ?? 0) > state.turn) {
+    onBlocked?.('declined-cooldown');
+    return false;
+  }
 
   const returnCity = losing && state.cities.filter((city) => city.owner === fromId).length > 1
-    ? state.cities.filter((city) => city.owner === fromId && city.originalOwner === toId && !city.isCapital)
+    ? state.cities.filter((city) => city.owner === fromId && city.originalOwner === toId && !city.isCapital &&
+      !(from.aiVictoryGoal === 'domination' && city.originalCapital))
       .sort((a, b) => a.pop - b.pop || a.id - b.id)[0]
     : undefined;
-  const amount = Math.min(Math.max(0, Math.floor(relation.warTurns * 10)), losing ? from.gold : to.gold);
+  const amount = Math.min(Math.max(0, Math.floor(relation.warTurns * 10)),
+    Math.max(0, Math.floor(losing ? from.gold : to.gold)));
+  if (shouldContinueDominationWar(state, fromId, toId, losing, returnCity?.id, losing ? 0 : amount)) {
+    onBlocked?.('domination-goal');
+    return false;
+  }
   const terms: PeaceDealTerms = {
     fromCivId: fromId,
     toCivId: toId,
@@ -55,7 +124,10 @@ export function createAIPeaceOffer(state: GameState, fromId: number, toId: numbe
     goldFromRecipient: losing ? 0 : amount,
     cityFromOffererId: returnCity?.id,
   };
-  if (peaceDealBlocker(state, terms)) return false;
+  if (peaceDealBlocker(state, terms)) {
+    onBlocked?.('invalid-terms');
+    return false;
+  }
   relation.peaceOfferPending = recipientRelation.peaceOfferPending = true;
   relation.peaceOfferTerms = recipientRelation.peaceOfferTerms = terms;
   return true;
@@ -69,6 +141,7 @@ export function resolveAIPeaceOffer(state: GameState, recipientId: number, offer
   const offererView = ensureDiplomacy(offerer, recipientId);
   const terms = view.peaceOfferTerms;
   if (!view.war || !view.peaceOfferPending || !terms || terms.toCivId !== recipientId || terms.fromCivId !== offererId) return 'invalid';
+  const warDuration = view.warTurns;
 
   const blocker = peaceDealBlocker(state, terms);
   const militaryCount = (ownerId: number) => state.units.filter((unit) => unit.owner === ownerId && unit.hp > 0 &&
@@ -81,17 +154,41 @@ export function resolveAIPeaceOffer(state: GameState, recipientId: number, offer
   // enemy city with multiple friendly units in striking distance is a concrete
   // sign that peace would throw away imminent military progress. A meaningful
   // city concession from the offerer can still make the deal acceptable.
-  const activeSiegePressure = state.cities.some((city) => city.owner === offererId && city.hp <= 160 &&
-    state.units.filter((unit) => unit.owner === recipientId && unit.hp > 0 &&
-      !['settler', 'builder', 'trader', 'missionary', 'naturalist', 'archaeologist', 'rockBand', 'spy'].includes(unit.type) &&
-      hexDistance(unit.q, unit.r, city.q, city.r) <= 3).length >= 2);
+  // A single attacker can be decisive against a damaged original capital;
+  // require a larger force before treating pressure on an ordinary city as
+  // an imminent siege. This protects a live assault from a small peace offer.
+  const activeSiegePressure = hasActiveSiegePressure(state, offererId, recipientId);
+  const recipientOffensivePressure = hasActiveSiegePressure(state, recipientId, offererId);
   const rejectsSmallOfferDuringSiege = activeSiegePressure && terms.cityFromOffererId === undefined &&
     terms.cityFromRecipientId === undefined && (terms.goldFromOfferer ?? 0) < 150;
-  const accepted = !blocker && !rejectsSmallOfferDuringSiege && recipientCost <= 150 + desperation;
+  const recipientIsPursuingDomination = recipient.aiVictoryGoal === 'domination';
+  const staleDominationWar = recipientIsPursuingDomination && warDuration >= 30 && !recipientOffensivePressure;
+  const givesAwayCapturedCapital = shouldContinueDominationWar(state, offererId, recipientId, true, terms.cityFromOffererId, 0) &&
+    !!state.cities.find((city) => city.id === terms.cityFromOffererId)?.originalCapital;
+  const capitalsStillNeeded = majorCapitalsStillNeeded(state, recipientId);
+  const resolvesDominationVictory = capitalsStillNeeded.length > 0 && capitalsStillNeeded.every((city) =>
+    city.id === terms.cityFromOffererId);
+  const isClearlyLosing = fieldStrength(state, recipientId, offererId) <
+    fieldStrength(state, offererId, recipientId) * 0.65;
+  // Keep a Domination AI from abandoning a viable conquest for a token payment.
+  // A city concession or at least 150 net Gold remains meaningful compensation;
+  // a badly outmatched force can still take a no-cost exit.
+  const rejectsUncompensatedPeaceDuringDomination = recipientIsPursuingDomination &&
+    capitalsStillNeeded.length > 0 && !resolvesDominationVictory && !isClearlyLosing && !staleDominationWar && recipientCost > -150;
+  const accepted = !blocker && !givesAwayCapturedCapital && !rejectsSmallOfferDuringSiege &&
+    !rejectsUncompensatedPeaceDuringDomination && recipientCost <= 150 + desperation;
   if (accepted) {
     const from = getCiv(state, terms.fromCivId)!;
     const to = getCiv(state, terms.toCivId)!;
     if (!makePeace(state, from.id, to.id)) return 'invalid';
+    if (warDuration >= 12 && terms.cityFromOffererId === undefined && terms.cityFromRecipientId === undefined) {
+      // A no-concession peace after a long stalemate needs breathing room
+      // beyond the standard treaty; otherwise the same fronts can reopen as
+      // soon as the ten-turn treaty expires, with no change in the situation.
+      const cooldownUntil = state.turn + 20;
+      view.aiWarCooldownUntilTurn = Math.max(view.aiWarCooldownUntilTurn ?? 0, cooldownUntil);
+      offererView.aiWarCooldownUntilTurn = Math.max(offererView.aiWarCooldownUntilTurn ?? 0, cooldownUntil);
+    }
     from.gold -= terms.goldFromOfferer ?? 0;
     to.gold += terms.goldFromOfferer ?? 0;
     to.gold -= terms.goldFromRecipient ?? 0;

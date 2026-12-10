@@ -324,6 +324,7 @@ export function createGame(options: NewGameOptions = {}): GameState {
     enabledContentPacks,
     startCount: civCount + cityStateCount,
     majorCivIds,
+    majorLeaderVariantIds: majorCivIds.map((civId) => leaderVariantByCiv.get(civId)),
     startBiases: majorStartBiases,
     startBiasHills: majorStartBiasHills,
     startBiasHillTerrains: majorStartBiasHillTerrains,
