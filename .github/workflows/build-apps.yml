@@ -27,8 +27,13 @@ jobs:
           accept-android-sdk-licenses: true
           packages: platform-tools platforms;android-35 build-tools;35.0.0
       - run: npm ci
-      - run: npm install --no-save --package-lock=false @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+      - run: npm install --no-save --package-lock=false @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/assets@4
       - run: npx cap add android
+      - name: Generate Android icon and splash assets
+        run: |
+          mkdir -p assets
+          cp public/icons/icon.svg assets/logo.svg
+          npx capacitor-assets generate --android --assetPath assets --iconBackgroundColor '#0b1118' --splashBackgroundColor '#0b1118'
       - run: npm run build:apk
       - uses: actions/upload-artifact@v4
         with:

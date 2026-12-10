@@ -365,7 +365,15 @@ export class GameApp {
         this.dragging = false;
         if (!wasDragging && ev.type === 'pointerup') {
           const tile = this.renderer.tileAtScreen(sx, sy);
-          if (tile) this.handleTileTap(tile);
+          if (tile) {
+            // On touch devices the browser dispatches a compatibility click
+            // immediately after pointerup. Defer the map selection until the
+            // next frame so a Move/Attack button created at the release point
+            // cannot receive that same physical tap.
+            if (ev.pointerType === 'touch' || ev.pointerType === 'pen') {
+              requestAnimationFrame(() => this.handleTileTap(tile));
+            } else this.handleTileTap(tile);
+          }
         }
       }
     };
