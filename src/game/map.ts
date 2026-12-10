@@ -20,6 +20,40 @@ import { gameHasExpansion } from './ruleset';
 const tileCaches = new WeakMap<GameState, Map<string, Tile>>();
 const mountainPortalCaches = new WeakMap<GameState, readonly Tile[]>();
 
+type UnitSpatialIndex = {
+  byTile: Map<string, Unit[]>;
+  groupsByUnitId: Map<number, { units: Unit[]; ids: Set<number> }>;
+};
+
+/** Build a stable unit-position snapshot for one path or reachability search. */
+function unitSpatialIndex(state: GameState): UnitSpatialIndex {
+  const byTile = new Map<string, Unit[]>();
+  const byId = new Map<number, Unit>();
+  const escortedBy = new Map<number, Unit[]>();
+  for (const unit of state.units) {
+    byId.set(unit.id, unit);
+    if (unit.hp > 0) {
+      const key = tileKey(unit.q, unit.r);
+      const occupants = byTile.get(key) ?? [];
+      occupants.push(unit);
+      byTile.set(key, occupants);
+    }
+    if (unit.escortedBy !== undefined) {
+      const group = escortedBy.get(unit.escortedBy) ?? [];
+      group.push(unit);
+      escortedBy.set(unit.escortedBy, group);
+    }
+  }
+  const groupsByUnitId = new Map<number, { units: Unit[]; ids: Set<number> }>();
+  for (const unit of state.units) {
+    const escort = unit.escortedBy === undefined ? unit : byId.get(unit.escortedBy) ?? unit;
+    const members = [escort, ...(escortedBy.get(escort.id) ?? [])];
+    const group = { units: members, ids: new Set(members.map((member) => member.id)) };
+    for (const member of members) groupsByUnitId.set(member.id, group);
+  }
+  return { byTile, groupsByUnitId };
+}
+
 export function tileMap(state: GameState): Map<string, Tile> {
   let m = tileCaches.get(state);
   if (!m) {
@@ -386,14 +420,19 @@ export function isInEnemyZoneOfControl(state: GameState, unit: Unit, tile: Tile)
   return isTileInEnemyZoneOfControl(state, unit.owner, tile, movingDef.domain, unit);
 }
 
-export function unitOccupiesTile(state: GameState, unit: Unit, tile: Tile): boolean {
-  const escort = unit.escortedBy === undefined ? unit :
-    state.units.find((candidate) => candidate.id === unit.escortedBy) ?? unit;
-  const group = escort === unit
-    ? [unit, ...state.units.filter((candidate) => candidate.escortedBy === unit.id)]
-    : [escort, ...state.units.filter((candidate) => candidate.escortedBy === escort.id)];
-  const groupIds = new Set(group.map((member) => member.id));
-  const occupants = unitsAt(state, tile.q, tile.r).filter((other) => !groupIds.has(other.id) &&
+export function unitOccupiesTile(state: GameState, unit: Unit, tile: Tile, spatialIndex?: UnitSpatialIndex): boolean {
+  const indexedGroup = spatialIndex?.groupsByUnitId.get(unit.id);
+  let group = indexedGroup?.units;
+  if (!group) {
+    const escort = unit.escortedBy === undefined ? unit :
+      state.units.find((candidate) => candidate.id === unit.escortedBy) ?? unit;
+    group = escort === unit
+      ? [unit, ...state.units.filter((candidate) => candidate.escortedBy === unit.id)]
+      : [escort, ...state.units.filter((candidate) => candidate.escortedBy === escort.id)];
+  }
+  const groupIds = indexedGroup?.ids ?? new Set(group.map((member) => member.id));
+  const tileUnits = spatialIndex?.byTile.get(tileKey(tile.q, tile.r)) ?? unitsAt(state, tile.q, tile.r);
+  const occupants = tileUnits.filter((other) => !groupIds.has(other.id) &&
     (UNIT_BY_ID[other.type]?.domain !== 'air' || other.airPatrolling) &&
     (UNIT_BY_ID[other.type]?.domain !== 'air' || other.owner !== unit.owner));
   if (occupants.length === 0) return false;
@@ -468,7 +507,8 @@ function canCrossForeignTerritory(state: GameState, unit: Unit, ownerId: number)
   return !!relation?.war || !!relation?.openBorders || !hasCivic(owner, 'earlyEmpire');
 }
 
-export function canEnterTile(state: GameState, unit: Unit, tile: Tile, ignoreUnits = false): boolean {
+export function canEnterTile(state: GameState, unit: Unit, tile: Tile, ignoreUnits = false,
+  spatialIndex?: UnitSpatialIndex): boolean {
   if (isImpassable(tile)) return false;
   const districtType = tile.district && (DISTRICT_BY_ID[tile.district.type]?.replaces ?? tile.district.type);
   if (tile.owner !== unit.owner && tile.district?.complete && !tile.district.pillaged && districtType === 'encampment') return false;
@@ -515,7 +555,7 @@ export function canEnterTile(state: GameState, unit: Unit, tile: Tile, ignoreUni
   if (unit.type !== 'trader' && tile.owner !== undefined && tile.owner !== unit.owner && ownerCiv) {
     if (!canCrossForeignTerritory(state, unit, tile.owner)) return false;
   }
-  if (!ignoreUnits && unitOccupiesTile(state, unit, tile)) return false;
+  if (!ignoreUnits && unitOccupiesTile(state, unit, tile, spatialIndex)) return false;
   return true;
 }
 
@@ -648,13 +688,14 @@ export function reachableTiles(state: GameState, unit: Unit): Map<string, Reacha
   const frontier: { tile: Tile; cost: number }[] = [{ tile: start, cost: 0 }];
   const best = new Map<string, number>([[startKey, 0]]);
   const portals = activeMountainPortals(state);
+  const spatialIndex = unitSpatialIndex(state);
   while (frontier.length > 0) {
     frontier.sort((a, b) => a.cost - b.cost);
     const cur = frontier.shift()!;
     if (cur.cost > movementUnit.moves) continue;
     if (cur.cost > 0 && isInEnemyZoneOfControl(state, unit, cur.tile)) continue;
     for (const next of movementPathNeighbors(state, cur.tile, portals)) {
-      if (unitOccupiesTile(state, unit, next)) continue;
+      if (unitOccupiesTile(state, unit, next, spatialIndex)) continue;
       const key = tileKey(next.q, next.r);
       const terrainCost = tileMovementCost(state, unit, cur.tile, next);
       const stepCost = movementCostForTurnStep(movementUnit, terrainCost, !!movementUnit.movedThisTurn || cur.cost > 0);
@@ -685,12 +726,13 @@ function findPathWithPortals(
   tr: number,
   opts: { maxCost?: number; ignoreUnits?: boolean; adjacentToTarget?: boolean } = {},
   portals: readonly Tile[],
+  spatialIndex = unitSpatialIndex(state),
 ): PathResult | null {
   const start = getTile(state, unit.q, unit.r);
   const goal = getTile(state, tq, tr);
   if (!start || !goal) return null;
   if (start.q === tq && start.r === tr) return { tiles: [], cost: 0 };
-  if (opts.adjacentToTarget || !canEnterTile(state, unit, goal, opts.ignoreUnits)) return null;
+  if (opts.adjacentToTarget || !canEnterTile(state, unit, goal, opts.ignoreUnits, spatialIndex)) return null;
 
   const h = (t: Tile) => portals.length ? 0 : hexDistance(t.q, t.r, tq, tr);
   type PathNode = { tile: Tile; g: number; f: number; order: number };
@@ -756,7 +798,7 @@ function findPathWithPortals(
       // Check every tile, including the destination. A path preview must not
       // make a closed foreign border look traversable just because it is the
       // requested endpoint.
-      if (!canEnterTile(state, unit, next, opts.ignoreUnits)) continue;
+      if (!canEnterTile(state, unit, next, opts.ignoreUnits, spatialIndex)) continue;
       const step = tileMovementCost(state, unit, cur.tile, next);
       if (step >= 999) continue;
       const ng = cur.g + step;
@@ -793,12 +835,13 @@ export function findPathToAdjacent(
   // rarely change, so scan the map once for the whole target query instead of
   // once per adjacent tile.
   const portals = activeMountainPortals(state);
+  const spatialIndex = unitSpatialIndex(state);
   let best: PathResult | null = null;
   for (const d of HEX_DIRS) {
     const adj = getTile(state, tq + d.q, tr + d.r);
     if (!adj) continue;
-    if (!canEnterTile(state, unit, adj, opts.ignoreUnits)) continue;
-    const p = findPathWithPortals(state, unit, adj.q, adj.r, opts, portals);
+    if (!canEnterTile(state, unit, adj, opts.ignoreUnits, spatialIndex)) continue;
+    const p = findPathWithPortals(state, unit, adj.q, adj.r, opts, portals, spatialIndex);
     if (!p) continue;
     if (!best || p.cost < best.cost) best = p;
   }
