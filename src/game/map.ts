@@ -668,12 +668,13 @@ export interface PathResult {
   cost: number;
 }
 
-export function findPath(
+function findPathWithPortals(
   state: GameState,
   unit: Unit,
   tq: number,
   tr: number,
   opts: { maxCost?: number; ignoreUnits?: boolean; adjacentToTarget?: boolean } = {},
+  portals: Tile[],
 ): PathResult | null {
   const start = getTile(state, unit.q, unit.r);
   const goal = getTile(state, tq, tr);
@@ -681,7 +682,6 @@ export function findPath(
   if (start.q === tq && start.r === tr) return { tiles: [], cost: 0 };
   if (opts.adjacentToTarget || !canEnterTile(state, unit, goal, opts.ignoreUnits)) return null;
 
-  const portals = activeMountainPortals(state);
   const h = (t: Tile) => portals.length ? 0 : hexDistance(t.q, t.r, tq, tr);
   type PathNode = { tile: Tile; g: number; f: number; order: number };
   const open: PathNode[] = [];
@@ -760,6 +760,16 @@ export function findPath(
   return null;
 }
 
+export function findPath(
+  state: GameState,
+  unit: Unit,
+  tq: number,
+  tr: number,
+  opts: { maxCost?: number; ignoreUnits?: boolean; adjacentToTarget?: boolean } = {},
+): PathResult | null {
+  return findPathWithPortals(state, unit, tq, tr, opts, activeMountainPortals(state));
+}
+
 export function findPathToAdjacent(
   state: GameState,
   unit: Unit,
@@ -769,12 +779,16 @@ export function findPathToAdjacent(
 ): PathResult | null {
   const goal = getTile(state, tq, tr);
   if (!goal) return null;
+  // A six-neighbor approach can run up to six A* searches. Mountain portals
+  // rarely change, so scan the map once for the whole target query instead of
+  // once per adjacent tile.
+  const portals = activeMountainPortals(state);
   let best: PathResult | null = null;
   for (const d of HEX_DIRS) {
     const adj = getTile(state, tq + d.q, tr + d.r);
     if (!adj) continue;
     if (!canEnterTile(state, unit, adj, opts.ignoreUnits)) continue;
-    const p = findPath(state, unit, adj.q, adj.r, opts);
+    const p = findPathWithPortals(state, unit, adj.q, adj.r, opts, portals);
     if (!p) continue;
     if (!best || p.cost < best.cost) best = p;
   }
