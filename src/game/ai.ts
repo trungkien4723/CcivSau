@@ -712,6 +712,9 @@ const AI_DOMINATION_STAGING_RANGE = 12;
 const aiWarRallyCityCache = new WeakMap<GameState, Map<string, {
   turn: number; owners: string; cityId: number;
 }>>();
+const aiWarRallyPathCooldownCache = new WeakMap<GameState, Map<string, Map<number, {
+  cityId: number; q: number; r: number; retryAfterTurn: number;
+}>>>();
 
 function canAIUnitCaptureCity(unit: Unit): boolean {
   const def = UNIT_BY_ID[unit.type];
@@ -1146,8 +1149,8 @@ function chooseBestMilitaryUnit(state: GameState, civ: Civ, city: City): UnitDef
   return candidates[0];
 }
 
-function aiBuildingScore(state: GameState, civ: Civ, city: City, building: NonNullable<(typeof BUILDING_BY_ID)[string]>): number {
-  const cityState = cityStats(state, city);
+function aiBuildingScore(state: GameState, civ: Civ, city: City, cityState: ReturnType<typeof cityStats>,
+  building: NonNullable<(typeof BUILDING_BY_ID)[string]>): number {
   const yields = buildingBaseYields(state, building);
   const weights: Record<string, number> = { food: 1.15, production: 1.8, science: 1.55, culture: 1.35, gold: 1.1, faith: civ.religion ? 0.9 : 0.45 };
   let value = Object.entries(yields).reduce((sum, [yieldType, amount]) => sum + (amount ?? 0) * (weights[yieldType] ?? 0.7), 0);
@@ -1902,7 +1905,7 @@ function aiCityProduction(state: GameState, civ: Civ, city: City, highestCityPro
     const scoredBuildings = buildings.map((building) => {
       const specialBonus = (building: (typeof buildings)[number]) => arabianReligion && building.worshipBelief &&
         arabianReligion.beliefs.includes(building.worshipBelief) ? 12 : 0;
-      return { building, score: aiBuildingScore(state, civ, city, building) + specialBonus(building) };
+      return { building, score: aiBuildingScore(state, civ, city, stats, building) + specialBonus(building) };
     }).sort((a, b) => b.score - a.score || a.building.id.localeCompare(b.building.id));
     const pick = scoredBuildings[0]?.building;
     if (pick) {
@@ -2529,41 +2532,50 @@ function aiMilitary(state: GameState, civ: Civ, unit: Unit, traceDecision?: AIUn
         const homeGuardIds = new Set(home ? army.slice().sort((a, b) =>
           hexDistance(a.q, a.r, home.q, home.r) - hexDistance(b.q, b.r, home.q, home.r) || a.id - b.id)
           .slice(0, reserveCount).map((candidate) => candidate.id) : []);
-        const rallyCandidatePool = army.filter((candidate) => (!homeGuardIds.has(candidate.id) ||
+        const cooldownCache = aiWarRallyPathCooldownCache.get(state) ??
+          new Map<string, Map<number, { cityId: number; q: number; r: number; retryAfterTurn: number }>>();
+        aiWarRallyPathCooldownCache.set(state, cooldownCache);
+        const cooldownKey = `${civ.id}:${rallyTargetId}`;
+        const cooldowns = cooldownCache.get(cooldownKey) ?? new Map<number, {
+          cityId: number; q: number; r: number; retryAfterTurn: number;
+        }>();
+        cooldownCache.set(cooldownKey, cooldowns);
+        const rallyCandidates = army.filter((candidate) => (!homeGuardIds.has(candidate.id) ||
             stagedCapturers + travellingCapturers < 2 && canAIUnitCaptureCity(candidate)) &&
           UNIT_BY_ID[candidate.type]?.domain === 'land' && candidate.escortedBy === undefined &&
-          !candidate.movedThisTurn &&
+            !candidate.movedThisTurn && (() => {
+              const failure = cooldowns.get(candidate.id);
+              if (!failure) return true;
+              if (failure.cityId !== targetCity.id || failure.q !== candidate.q || failure.r !== candidate.r ||
+                  failure.retryAfterTurn <= state.turn) {
+                cooldowns.delete(candidate.id);
+                return true;
+              }
+              return false;
+            })() &&
           !state.tiles.some((tile) => tile.barbCamp && hexDistance(candidate.q, candidate.r, tile.q, tile.r) <= 3))
           .sort((a, b) => Number(stagedCapturers + travellingCapturers < 2 && canAIUnitCaptureCity(b)) -
             Number(stagedCapturers + travellingCapturers < 2 && canAIUnitCaptureCity(a)) ||
             hexDistance(a.q, a.r, targetCity.q, targetCity.r) -
             hexDistance(b.q, b.r, targetCity.q, targetCity.r) || a.id - b.id)
-          .filter((candidate) => !isStaged(candidate));
-        // Select only units with a real route to an accessible staging tile.
-        // Otherwise the closest unit can repeatedly consume its turn failing
-        // the same path request while another army unit could make progress.
-        const rallyPaths: Array<{ unit: Unit; path: PathResult }> = [];
-        if (remainingRalliers > 0) {
-          for (const candidate of rallyCandidatePool) {
-            const path = aiWarStagingPath(state, candidate, rallyTargetId, targetCity);
-            if (path?.tiles.length) rallyPaths.push({ unit: candidate, path });
-            if (rallyPaths.length >= remainingRalliers) break;
-          }
-        }
-        const rallyPath = rallyPaths.find((entry) => entry.unit.id === unit.id)?.path;
-        if (rallyPath) {
-          if (moveAlongPath(state, unit, rallyPath.tiles)) {
+          .filter((candidate) => !isStaged(candidate))
+          .slice(0, remainingRalliers);
+        if (rallyCandidates.some((candidate) => candidate.id === unit.id)) {
+          const path = aiWarStagingPath(state, unit, rallyTargetId, targetCity);
+          if (path?.tiles.length && moveAlongPath(state, unit, path.tiles)) {
+            cooldowns.delete(unit.id);
             traceDecision?.('gather-for-domination', { q: targetCity.q, r: targetCity.r });
           } else {
             unit.moves = 0;
-            unit.movedThisTurn = true;
-            traceDecision?.('gather-for-domination-stalled', { q: targetCity.q, r: targetCity.r });
+            cooldowns.set(unit.id, { cityId: targetCity.id, q: unit.q, r: unit.r,
+              retryAfterTurn: state.turn + (path ? 1 : 3) });
+            traceDecision?.(path ? 'gather-for-domination-stalled' : 'gather-for-domination-no-reachable-path',
+              { q: targetCity.q, r: targetCity.r });
           }
           return;
         }
-        if (army.some((candidate) => candidate.id === unit.id) && remainingRalliers > 0 && rallyPaths.length === 0) {
-          traceDecision?.(rallyCandidatePool.length > 0 ? 'gather-for-domination-no-reachable-path' :
-            'gather-for-domination-no-eligible-units', { q: targetCity.q, r: targetCity.r });
+        if (army.some((candidate) => candidate.id === unit.id) && remainingRalliers > 0 && rallyCandidates.length === 0) {
+          traceDecision?.('gather-for-domination-no-eligible-units', { q: targetCity.q, r: targetCity.r });
         }
       }
     }
