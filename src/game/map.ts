@@ -18,6 +18,7 @@ import { receivesFounderBelief } from './beliefAccess';
 import { gameHasExpansion } from './ruleset';
 
 const tileCaches = new WeakMap<GameState, Map<string, Tile>>();
+const mountainPortalCaches = new WeakMap<GameState, readonly Tile[]>();
 
 export function tileMap(state: GameState): Map<string, Tile> {
   let m = tileCaches.get(state);
@@ -148,8 +149,17 @@ export function isImpassable(tile: Tile): boolean {
 }
 
 /** Active Mountain Tunnel and Qhapaq Ñan portals. */
-export function activeMountainPortals(state: GameState): Tile[] {
-  return state.tiles.filter((tile) => ['qhapaqNan', 'mountainTunnel'].includes(tile.improvement ?? '') && !tile.improvementPillaged);
+export function activeMountainPortals(state: GameState): readonly Tile[] {
+  const cached = mountainPortalCaches.get(state);
+  if (cached) return cached;
+  const portals = state.tiles.filter((tile) => ['qhapaqNan', 'mountainTunnel'].includes(tile.improvement ?? '') && !tile.improvementPillaged);
+  mountainPortalCaches.set(state, portals);
+  return portals;
+}
+
+/** Call when a Mountain Tunnel or Qhapaq Ñan is created or removed. */
+export function invalidateMountainPortalCache(state: GameState): void {
+  mountainPortalCaches.delete(state);
 }
 
 /** The territory owner controls a claimed portal; in neutral land the builder does. */
@@ -157,7 +167,7 @@ function mountainPortalOwner(tile: Tile): number | undefined {
   return tile.owner ?? tile.improvementOwner;
 }
 
-export function movementPathNeighbors(state: GameState, from: Tile, portals = activeMountainPortals(state)): Tile[] {
+export function movementPathNeighbors(state: GameState, from: Tile, portals: readonly Tile[] = activeMountainPortals(state)): Tile[] {
   if (portals.length === 0) return tileNeighbors(state, from);
   const neighbors = new Map<string, Tile>();
   for (const d of HEX_DIRS) {
@@ -674,7 +684,7 @@ function findPathWithPortals(
   tq: number,
   tr: number,
   opts: { maxCost?: number; ignoreUnits?: boolean; adjacentToTarget?: boolean } = {},
-  portals: Tile[],
+  portals: readonly Tile[],
 ): PathResult | null {
   const start = getTile(state, unit.q, unit.r);
   const goal = getTile(state, tq, tr);

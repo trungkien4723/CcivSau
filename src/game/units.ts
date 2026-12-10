@@ -16,7 +16,7 @@ import { cityBuildings, cityStats, districtAdjacencyYields, tileYields } from '.
 import { triggerBoost, scanBoosts, grantVillageBoost, triggerForeignContinentAerodromeBoost } from './boosts';
 import {
   canEnterTile, canShareMilitaryReligiousTile, cityAt, embarkedDefenseStrength, findPath, getCiv, getCity, getTile, hasCivic, hasTech, isAtWar, isWater, nearestFreeTile, riverBetween, unitOccupiesTile, unitVisibleToCiv,
-  isInEnemyZoneOfControl, isImpassable, embarkConsumesAllMovement, maoriToaAdjacencyPenalty, movementCostForTurnStep, reachableTiles, tileDistance, tileMovementCost, tileNeighbors, unitsAt, usesMountainPortal,
+  isInEnemyZoneOfControl, isImpassable, embarkConsumesAllMovement, invalidateMountainPortalCache, maoriToaAdjacencyPenalty, movementCostForTurnStep, reachableTiles, tileDistance, tileMovementCost, tileNeighbors, unitsAt, usesMountainPortal,
 } from './map';
 import { foundCity, canFoundCity, applyHarvestProduction, completeProductionItem, cultureBombAroundTile, harvestProductionOrderMultiplier, hasDistrict, hasResource, productionBlockerReason, productionCost, unitUnlocked } from './cities';
 import { removeUnit, spawnUnit } from './spawn';
@@ -1578,7 +1578,10 @@ export function buildImprovement(state: GameState, unit: Unit, impId: string, ta
   const firstMahavihara = imp.id === 'mahavihara' && !civ.flags['mahaviharaTechGranted'] &&
     (civ.flags['improvement:mahavihara'] ?? 0) === 0 &&
     !state.tiles.some((ownedTile) => ownedTile.owner === civ.id && ownedTile.improvement === 'mahavihara');
+  const previousImprovement = tile.improvement;
   tile.improvement = imp.id;
+  if (previousImprovement === 'qhapaqNan' || previousImprovement === 'mountainTunnel' ||
+      imp.id === 'qhapaqNan' || imp.id === 'mountainTunnel') invalidateMountainPortalCache(state);
   tile.improvementPillaged = false;
   if (imp.id === 'airstrip' || imp.id === 'qhapaqNan' || imp.id === 'mountainTunnel') tile.improvementOwner = civ.id;
   else delete tile.improvementOwner;
