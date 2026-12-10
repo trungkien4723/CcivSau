@@ -55,6 +55,13 @@ export function shouldContinueDominationWar(
     : state.cities.find((city) => city.id === cityFromOffererId && city.owner === civId);
   if (offeredCity?.originalCapital && offeredCity.originalOwner !== civId &&
       !getCiv(state, offeredCity.originalOwner)?.isCityState) return true;
+  // Do not let a Domination AI pay its opponent to end a war and hand back a
+  // city it just conquered. A weak field-strength estimate can mark the AI as
+  // "losing" immediately after a costly capture, but the territory itself is
+  // lasting campaign progress and is worth more than a small peace payment.
+  if (offeredCity?.originalOwner === opponentId && goldFromRecipient < cityValue(state, offeredCity.id, civId)) {
+    return true;
+  }
   const war = civ?.diplomacy[opponentId];
   // A Domination goal cannot keep blocking peace forever: after 30 war turns,
   // let either side reset a stale front when there is no active city siege.

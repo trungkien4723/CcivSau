@@ -699,6 +699,10 @@ function nearestEnemyCity(state: GameState, civ: Civ, from: Tile): City | undefi
 
 const AI_WAR_RALLY_TARGET_FLAG = 'aiWarRallyTargetCiv';
 const AI_WAR_RALLY_STARTED_FLAG = 'aiWarRallyStartedTurn';
+// Closed borders can make the 8-hex staging ring unreachable before war.
+// Stage the composed force on accessible terrain farther out, then approach
+// through the newly opened border after declaring.
+const AI_DOMINATION_STAGING_RANGE = 12;
 
 function canAIUnitCaptureCity(unit: Unit): boolean {
   const def = UNIT_BY_ID[unit.type];
@@ -769,19 +773,17 @@ function aiWarFrontReady(state: GameState, civ: Civ, targetCivId: number): boole
     // keep the supplying partner at peace until that deal expires or the unit
     // has actually deployed, so the resource doesn't vanish mid-preparation.
     if (activeUniqueResourceDeal || !uniquePackage.fielded && (uniquePackage.pending || uniquePackage.trainable)) return false;
-    // A city assault needs two nearby capturers and siege support that can
-    // reach the front. Counting units anywhere in the empire lets a distant
-    // Catapult satisfy readiness; it then spends dozens of turns walking while
-    // the lone forward attacker loses health and cities heal between strikes.
+    // Require actual city-capturing units near the target; a large army with
+    // only Archers cannot finish an assault. Siege remains a production goal,
+    // not a declaration prerequisite, so an unavailable early Catapult cannot
+    // stall the whole campaign.
     const capturers = army.filter(canAIUnitCaptureCity).length;
-    const siegeUnits = army.filter((unit) => UNIT_BY_ID[unit.type]?.class === 'siege').length;
-    const stagingRange = 8;
+    const stagingRange = AI_DOMINATION_STAGING_RANGE;
     const nearbyCapturers = army.filter((unit) => canAIUnitCaptureCity(unit) &&
       hexDistance(unit.q, unit.r, city.q, city.r) <= stagingRange).length;
-    const nearbySiege = army.filter((unit) => UNIT_BY_ID[unit.type]?.class === 'siege' &&
-      hexDistance(unit.q, unit.r, city.q, city.r) <= stagingRange).length;
-    return army.length >= 4 && capturers >= 2 && siegeUnits >= 1 &&
-      nearbyCapturers >= 2 && nearbySiege >= 1;
+    // Siege is valuable, but requiring a not-yet-unlocked Catapult/trebuchet
+    // before declaring can leave an otherwise capable army rallying forever.
+    return army.length >= 4 && capturers >= 2 && nearbyCapturers >= 2;
   }
   // Before war, the opponent's borders make its city-adjacent tiles illegal
   // destinations. Measure arrival at the nearest staging ring instead of
@@ -795,7 +797,7 @@ function aiWarFrontReady(state: GameState, civ: Civ, targetCivId: number): boole
 function aiWarStagingPath(state: GameState, unit: Unit, targetCivId: number, targetCity: City): PathResult | undefined {
   const candidates = state.tiles.filter((tile) => tile.owner !== targetCivId &&
     (tile.q !== targetCity.q || tile.r !== targetCity.r) &&
-    hexDistance(tile.q, tile.r, targetCity.q, targetCity.r) <= 8 &&
+    hexDistance(tile.q, tile.r, targetCity.q, targetCity.r) <= AI_DOMINATION_STAGING_RANGE &&
     !state.units.some((occupant) => occupant.id !== unit.id && occupant.q === tile.q && occupant.r === tile.r))
     .sort((a, b) => hexDistance(a.q, a.r, targetCity.q, targetCity.r) - hexDistance(b.q, b.r, targetCity.q, targetCity.r) ||
       hexDistance(unit.q, unit.r, a.q, a.r) - hexDistance(unit.q, unit.r, b.q, b.r) || a.q - b.q || a.r - b.r);
@@ -1059,6 +1061,7 @@ function chooseBestMilitaryUnit(state: GameState, civ: Civ, city: City): UnitDef
   const army = militaryUnits(state, civ);
   const rangedCount = army.filter((unit) => (UNIT_BY_ID[unit.type]?.rangedStrength ?? 0) > 0).length;
   const siegeCount = army.filter((unit) => UNIT_BY_ID[unit.type]?.class === 'siege').length;
+  const cityCapturerCount = army.filter(canAIUnitCaptureCity).length;
   const meleeCount = army.filter((unit) => (UNIT_BY_ID[unit.type]?.strength ?? 0) > 0 &&
     !(UNIT_BY_ID[unit.type]?.rangedStrength ?? 0) && UNIT_BY_ID[unit.type]?.class !== 'siege').length;
   const rangedShare = army.length ? rangedCount / army.length : 0;
@@ -1094,7 +1097,12 @@ function chooseBestMilitaryUnit(state: GameState, civ: Civ, city: City): UnitDef
     return strength + eraIndex(def.era) * 3 + roleBonus + uniqueUnitBonus - Math.max(0, turns - 5) * 1.6;
   };
   let candidates = forceCandidates;
-  if ((atWar || conquestFocus) && meleeShare < 0.35) {
+  // A blanket melee-share floor can starve siege weapons forever: a large
+  // Archer-heavy army stays below 35% melee and keeps choosing melee units,
+  // even after it already has the two units needed to capture a city. For a
+  // Domination campaign, fill the minimum capturer role first, then let the
+  // siege-share target bring actual city breakers into the force.
+  if ((conquestFocus && cityCapturerCount < 2 || atWar && !conquestFocus && meleeShare < 0.35)) {
     const meleeOptions = forceCandidates.filter((unit) => (unit.strength ?? 0) > 0 &&
       !(unit.rangedStrength ?? unit.bombardStrength ?? 0) && unit.class !== 'siege');
     if (meleeOptions.length) candidates = meleeOptions;
@@ -2470,21 +2478,18 @@ function aiMilitary(state: GameState, civ: Civ, unit: Unit, traceDecision?: AIUn
     if (targetCity && army.length >= 3) {
       const army = militaryUnits(state, civ).filter((candidate) => UNIT_BY_ID[candidate.type]?.domain === 'land');
       const needed = Math.min(army.length, 3);
-      const stagingRange = 8;
+      const stagingRange = AI_DOMINATION_STAGING_RANGE;
       const isStaged = (candidate: Unit) => hexDistance(candidate.q, candidate.r, targetCity.q, targetCity.r) <= stagingRange;
       const ready = army.filter(isStaged).length;
       const stagedCapturers = army.filter((candidate) => canAIUnitCaptureCity(candidate) && isStaged(candidate)).length;
-      const stagedSiege = army.filter((candidate) => UNIT_BY_ID[candidate.type]?.class === 'siege' && isStaged(candidate)).length;
       const needsCapturers = Math.max(0, 2 - stagedCapturers);
-      const needsSiege = Math.max(0, 1 - stagedSiege);
-      if (ready < needed || stagedCapturers < 2 || stagedSiege < 1) {
+      if (ready < needed || stagedCapturers < 2) {
         // Count units already sent this turn that are still travelling, so the
         // army moves no more than the required staging force each turn.
         const travelling = army.filter((candidate) => candidate.movedThisTurn && !isStaged(candidate));
         const travellingCapturers = travelling.filter(canAIUnitCaptureCity).length;
-        const travellingSiege = travelling.filter((candidate) => UNIT_BY_ID[candidate.type]?.class === 'siege').length;
         const alreadyTravelling = travelling.length;
-        const roleDeficit = Math.max(0, needsCapturers - travellingCapturers) + Math.max(0, needsSiege - travellingSiege);
+        const roleDeficit = Math.max(0, needsCapturers - travellingCapturers);
         const remainingRalliers = Math.max(0, needed - ready - alreadyTravelling, roleDeficit);
         const home = state.cities.find((city) => city.owner === civ.id && city.isCapital) ??
           state.cities.find((city) => city.owner === civ.id);
@@ -2499,8 +2504,6 @@ function aiMilitary(state: GameState, civ: Civ, unit: Unit, traceDecision?: AIUn
           !state.tiles.some((tile) => tile.barbCamp && hexDistance(candidate.q, candidate.r, tile.q, tile.r) <= 3))
           .sort((a, b) => Number(stagedCapturers + travellingCapturers < 2 && canAIUnitCaptureCity(b)) -
             Number(stagedCapturers + travellingCapturers < 2 && canAIUnitCaptureCity(a)) ||
-            Number(stagedSiege + travellingSiege < 1 && UNIT_BY_ID[b.type]?.class === 'siege') -
-            Number(stagedSiege + travellingSiege < 1 && UNIT_BY_ID[a.type]?.class === 'siege') ||
             hexDistance(a.q, a.r, targetCity.q, targetCity.r) -
             hexDistance(b.q, b.r, targetCity.q, targetCity.r) || a.id - b.id)
           .filter((candidate) => !isStaged(candidate))
