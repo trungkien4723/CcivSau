@@ -241,7 +241,7 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
         if (elevation > 0.7 && lat < 0.96) {
           mountainBaseTerrain = terrain;
           terrain = 'mountain';
-        } else if (elevation > 0.62 || (elevation > 0.56 && rng.chance(0.25))) {
+        } else if (elevation > 0.66 || (elevation > 0.62 && rng.chance(0.15))) {
           hills = true;
         }
       }
