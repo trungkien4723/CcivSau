@@ -166,10 +166,21 @@ export function resolveAIPeaceOffer(state: GameState, recipientId: number, offer
   // an imminent siege. This protects a live assault from a small peace offer.
   const activeSiegePressure = hasActiveSiegePressure(state, offererId, recipientId);
   const recipientOffensivePressure = hasActiveSiegePressure(state, recipientId, offererId);
+  const requiredCapital = majorCapitalsStillNeeded(state, recipientId)
+    .filter((city) => city.owner === offererId && city.originalCapital)
+    .sort((a, b) => a.id - b.id)[0];
+  // Peace is strategic relief only if it does not abandon a Capital this
+  // Domination AI still needs. Even without units adjacent to the Capital, tie
+  // the compensation floor to that city's value; otherwise a modest Gold
+  // offer can erase the final victory objective as soon as the front goes stale.
+  const dominationSiegeCompensation = requiredCapital
+    ? Math.max(150, Math.ceil(cityValue(state, requiredCapital.id, offererId) * 0.5))
+    : 150;
   const rejectsSmallOfferDuringSiege = activeSiegePressure && terms.cityFromOffererId === undefined &&
     terms.cityFromRecipientId === undefined && (terms.goldFromOfferer ?? 0) < 150;
   const recipientIsPursuingDomination = recipient.aiVictoryGoal === 'domination';
-  const staleDominationWar = recipientIsPursuingDomination && warDuration >= 30 && !recipientOffensivePressure;
+  const staleDominationWar = recipientIsPursuingDomination && warDuration >= 30 &&
+    !recipientOffensivePressure && !requiredCapital;
   const givesAwayCapturedCapital = shouldContinueDominationWar(state, offererId, recipientId, true, terms.cityFromOffererId, 0) &&
     !!state.cities.find((city) => city.id === terms.cityFromOffererId)?.originalCapital;
   const capitalsStillNeeded = majorCapitalsStillNeeded(state, recipientId);
@@ -178,10 +189,11 @@ export function resolveAIPeaceOffer(state: GameState, recipientId: number, offer
   const isClearlyLosing = fieldStrength(state, recipientId, offererId) <
     fieldStrength(state, offererId, recipientId) * 0.65;
   // Keep a Domination AI from abandoning a viable conquest for a token payment.
-  // A city concession or at least 150 net Gold remains meaningful compensation;
+  // Compensation scales with an original Capital under active pressure, while
   // a badly outmatched force can still take a no-cost exit.
   const rejectsUncompensatedPeaceDuringDomination = recipientIsPursuingDomination &&
-    capitalsStillNeeded.length > 0 && !resolvesDominationVictory && !isClearlyLosing && !staleDominationWar && recipientCost > -150;
+    capitalsStillNeeded.length > 0 && !resolvesDominationVictory && !isClearlyLosing && !staleDominationWar &&
+    recipientCost > -dominationSiegeCompensation;
   const accepted = !blocker && !givesAwayCapturedCapital && !rejectsSmallOfferDuringSiege &&
     !rejectsUncompensatedPeaceDuringDomination && recipientCost <= 150 + desperation;
   if (accepted) {
