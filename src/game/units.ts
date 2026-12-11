@@ -1,7 +1,7 @@
 import { hasActivePolicy } from './government';
 import type { Civ, City, GameState, ImprovementDef, RoadTier, Tile, Unit, UnitDef } from './types';
-import { advanceRoadTier, emptyYields, eraIndex, roadTierForEra, roadTierIndex, setRoadBaseTier } from './types';
-import { hexDistance } from './hex';
+import { advanceRoadTier, emptyYields, eraIndex, roadTierForEra, roadTierIndex, setRoadBaseTier, tileKey } from './types';
+import { hexDistance, hexSpiral } from './hex';
 import { UNIT_BY_ID, unitReplacementForRuleset, unitUpgradeTargetId, UNITS, PROMOTIONS, PROMOTION_BY_ID } from './data/units';
 import { TECH_BY_ID } from './data/techs';
 import { CIVIC_BY_ID } from './data/civics';
@@ -15,7 +15,7 @@ import { aztecLuxuryAttackBonus, civMods, getSuzerain, hasSuzerainBonus, governm
 import { cityBuildings, cityStats, districtAdjacencyYields, tileYields } from './yields';
 import { triggerBoost, scanBoosts, grantVillageBoost, triggerForeignContinentAerodromeBoost } from './boosts';
 import {
-  canEnterTile, canShareMilitaryReligiousTile, cityAt, embarkedDefenseStrength, findPath, getCiv, getCity, getTile, hasCivic, hasTech, isAtWar, isWater, nearestFreeTile, riverBetween, unitOccupiesTile, unitVisibleToCiv,
+  canEnterTile, canShareMilitaryReligiousTile, cityAt, computeVisibility, embarkedDefenseStrength, findPath, getCiv, getCity, getTile, hasCivic, hasTech, isAtWar, isWater, nearestFreeTile, riverBetween, unitOccupiesTile, unitVisibleToCiv,
   isInEnemyZoneOfControl, isImpassable, embarkConsumesAllMovement, invalidateMountainPortalCache, maoriToaAdjacencyPenalty, movementCostForTurnStep, reachableTiles, tileDistance, tileMovementCost, tileNeighbors, unitsAt, usesMountainPortal,
 } from './map';
 import { foundCity, canFoundCity, applyHarvestProduction, completeProductionItem, cultureBombAroundTile, harvestProductionOrderMultiplier, hasDistrict, hasResource, productionBlockerReason, productionCost, unitUnlocked } from './cities';
@@ -761,6 +761,10 @@ export function moveUnit(state: GameState, unit: Unit, tq: number, tr: number): 
 
 /** Continues a unit's multi-turn journey at the start of a new turn. */
 export function advanceUnitDestination(state: GameState, unit: Unit): void {
+  if (unit.automation === 'explore') {
+    advanceAutomatedExplore(state, unit);
+    return;
+  }
   const dest = unit.destination;
   if (!dest) return;
   if (unit.q === dest.q && unit.r === dest.r) {
@@ -782,6 +786,53 @@ export function advanceUnitDestination(state: GameState, unit: Unit): void {
   if (unit.q === dest.q && unit.r === dest.r) unit.destination = undefined;
 }
 
+export function canAutomateExplore(unit: Unit): boolean {
+  return UNIT_BY_ID[unit.type]?.class === 'scout' && unit.hp > 0;
+}
+
+/** Starts or cancels the persistent Scout exploration order. */
+export function setExploreAutomation(state: GameState, unit: Unit, enabled: boolean): { ok: boolean; reason?: string } {
+  if (!canAutomateExplore(unit)) return { ok: false, reason: 'Only a living Recon unit can automate exploration.' };
+  if (enabled) {
+    unit.automation = 'explore';
+    unit.sleeping = false;
+    delete unit.alerting;
+    delete unit.destination;
+    clearUnitFortification(unit);
+    advanceAutomatedExplore(state, unit);
+  } else {
+    delete unit.automation;
+  }
+  return { ok: true };
+}
+
+function advanceAutomatedExplore(state: GameState, unit: Unit): void {
+  if (unit.automation !== 'explore' || unit.moves <= 0) return;
+  const civ = getCiv(state, unit.owner);
+  const origin = getTile(state, unit.q, unit.r);
+  if (!civ || !origin || !canAutomateExplore(unit)) {
+    delete unit.automation;
+    return;
+  }
+  const sight = UNIT_BY_ID[unit.type]?.sight ?? 2;
+  const candidates = state.tiles.filter((tile) => !civ.explored[tileKey(tile.q, tile.r)] &&
+    tile.terrain !== 'ocean' && tile.terrain !== 'mountain' && tileDistance(origin, tile) <= 20)
+    .map((tile) => ({
+      tile,
+      value: hexSpiral(tile.q, tile.r, sight).reduce((count, nearby) =>
+        count + (!!getTile(state, nearby.q, nearby.r) && !civ.explored[tileKey(nearby.q, nearby.r)] ? 1 : 0), 0),
+      distance: tileDistance(origin, tile),
+    }))
+    .sort((a, b) => (b.value - a.distance * 0.35) - (a.value - b.distance * 0.35) ||
+      a.distance - b.distance || a.tile.q - b.tile.q || a.tile.r - b.tile.r);
+  for (const candidate of candidates.slice(0, 32)) {
+    const path = findPath(state, unit, candidate.tile.q, candidate.tile.r);
+    if (path?.tiles.length && moveAlongPath(state, unit, path.tiles)) return;
+  }
+  delete unit.automation;
+  unit.destination = undefined;
+}
+
 export function moveAlongPath(state: GameState, unit: Unit, path: Tile[]): boolean {
   if (unit.escortedBy !== undefined) {
     const escort = state.units.find((candidate) => candidate.id === unit.escortedBy);
@@ -791,6 +842,7 @@ export function moveAlongPath(state: GameState, unit: Unit, path: Tile[]): boole
   clampMovementEscortMovement(state, unit);
   if (path.length > 0) grantSupplyConvoyMovement(state, unit);
   let moved = false;
+  let foundGoodyHut = false;
   for (const next of path) {
     if (unit.moves <= 0) break;
     if (next.q === unit.q && next.r === unit.r) continue;
@@ -822,7 +874,24 @@ export function moveAlongPath(state: GameState, unit: Unit, path: Tile[]): boole
     }
     unit.movedThisTurn = true;
     moved = true;
-    if (next.goodyHut) collectGoodyHut(state, unit, next);
+    if (next.goodyHut) {
+      foundGoodyHut = foundGoodyHut || unit.automation === 'explore';
+      collectGoodyHut(state, unit, next);
+    }
+    if (unit.automation === 'explore') {
+      computeVisibility(state, unit.owner);
+      const civ = getCiv(state, unit.owner);
+      const sight = UNIT_BY_ID[unit.type]?.sight ?? 2;
+      const spottedEnemy = !!civ && state.units.some((other) => other.owner !== unit.owner &&
+        (other.owner < 0 || !!civ.diplomacy[other.owner]?.war) &&
+        hexDistance(unit.q, unit.r, other.q, other.r) <= sight && civ.visible[tileKey(other.q, other.r)]);
+      if (foundGoodyHut || spottedEnemy) {
+        delete unit.automation;
+        delete unit.destination;
+        unit.moves = 0;
+        break;
+      }
+    }
     if (next.barbCamp && !unitIsCivilian(unit)) clearBarbarianCamp(state, unit, next);
     syncMovementEscort(state, unit);
     if (unit.moves <= 0) break;
@@ -2150,7 +2219,8 @@ export function canFortifyUnit(state: GameState, unit: Unit): boolean {
 }
 
 export function unitAwaitsOrders(unit: Unit): boolean {
-  return unit.hp > 0 && unit.moves > 0 && unit.tradeRouteId === undefined && !unit.airPatrolling && !unit.sleeping && !unit.movedThisTurn &&
+  return unit.hp > 0 && unit.moves > 0 && unit.tradeRouteId === undefined && !unit.airPatrolling &&
+    unit.automation !== 'explore' && !unit.sleeping && !unit.movedThisTurn &&
     unit.fortifyOrder !== 'hold' && (unit.fortifyOrder !== 'heal' || unit.hp >= 100);
 }
 

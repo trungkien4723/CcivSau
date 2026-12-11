@@ -305,7 +305,9 @@ export function endTurn(state: GameState, observeAITurn?: AITurnObserver, observ
   for (const unit of state.units) {
     // A linked passenger shares its escort's destination and movement. Advance
     // the pair once through the escort, not once again through the passenger.
-    if (unit.owner >= 0 && unit.destination && unit.escortedBy === undefined) advanceUnitDestination(state, unit);
+    if (unit.owner >= 0 && (unit.destination || unit.automation === 'explore') && unit.escortedBy === undefined) {
+      advanceUnitDestination(state, unit);
+    }
   }
   spawnBarbarians(state);
   for (const civ of state.civs) {

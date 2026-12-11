@@ -13,7 +13,7 @@ import {
 import {
   buildImprovement, canConvertAdjacentBarbarians, canHarvestFeature, canHarvestResource, canHealReligiousUnits, canRushDistrictWithBuilder, canRushEngineeringDistrict, canRushWonderWithBuilder, canUseRoyalSociety, useRoyalSociety, convertAdjacentBarbarians, canManuallyDisbandUnit, disbandUnit, establishRouteWithUnit, canFortifyUnit, fortifyUnit, alertUnit, sleepUnit, wakeUnit, foundCityWithUnit, healReligiousUnits,
   harvestFeature, harvestResource, moveUnit, plantWoods, canPlantWoods, promoteUnit, repairPillagedImprovement, spreadReligionWithUnit, unitUpgradeInfos, upgradeUnit, validImprovementsForTile,
-  buildMilitaryRoute, canBuildMilitaryRoad, canBuildRailroad, canCondemnHeretic, canPillage, canRepairPillagedTile, condemnHeretic, pillageImprovement, rushDistrictWithBuilder, rushEngineeringDistrict, rushWonderWithBuilder, paradropUnit, canParadropTo, formMovementEscort, releaseMovementEscort,
+  buildMilitaryRoute, canBuildMilitaryRoad, canBuildRailroad, canCondemnHeretic, canPillage, canRepairPillagedTile, condemnHeretic, pillageImprovement, rushDistrictWithBuilder, rushEngineeringDistrict, rushWonderWithBuilder, paradropUnit, canParadropTo, formMovementEscort, releaseMovementEscort, setExploreAutomation,
   canExcavateAntiquitySite, excavateAntiquitySite, rebaseAircraftUnit, patrolAircraftUnit,
 } from './units';
 import { activateGreatWorkUnit, canActivateGreatWorkUnit } from './greatWorks';
@@ -305,6 +305,12 @@ export function wakeAction(state: GameState, unitId: number): ActionResult {
   if (!unit || !unit.sleeping && !unit.alerting) return { ok: false, reason: 'This unit is not sleeping or on Alert.' };
   wakeUnit(unit);
   return { ok: true };
+}
+
+export function automateExploreAction(state: GameState, unitId: number, enabled: boolean): ActionResult {
+  const unit = ownUnit(state, unitId);
+  if (!unit) return { ok: false, reason: 'No such unit.' };
+  return setExploreAutomation(state, unit, enabled);
 }
 
 export function disbandAction(state: GameState, unitId: number): ActionResult {

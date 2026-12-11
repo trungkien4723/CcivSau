@@ -1826,6 +1826,25 @@ function aiCityProduction(state: GameState, civ: Civ, city: City, highestCityPro
     if (defender && queueItem(state, city, { kind: 'unit', id: defender.id, progress: 0 })) return;
   }
 
+  // Establish one early Recon unit so the AI discovers settlement space,
+  // resources, city-states and natural wonders instead of using its only
+  // Warrior as a repeatedly recalled city guard. Reserve the best idle city
+  // and count both deployed and queued Scouts to prevent duplicate orders.
+  const scoutCommitments = state.units.filter((unit) => unit.owner === civ.id &&
+    UNIT_BY_ID[unit.type]?.class === 'scout').length + cities.reduce((count, ownedCity) =>
+    count + ownedCity.production.filter((item) => item.kind === 'unit' &&
+      UNIT_BY_ID[item.id]?.class === 'scout').length, 0);
+  if (state.turn < 40 && scoutCommitments === 0) {
+    const scout = availableUnitsForCiv(state, civ).find((unit) => unit.class === 'scout' &&
+      !unitBuildBlocker(state, civ, unit, city));
+    const scoutCity = scout && cities.filter((candidate) => candidate.production.length === 0 &&
+      !unitBuildBlocker(state, civ, scout, candidate))
+      .sort((a, b) => cityStats(state, b).yields.production - cityStats(state, a).yields.production || a.id - b.id)[0];
+    if (scout && scoutCity?.id === city.id && queueItem(state, city, {
+      kind: 'unit', id: scout.id, progress: 0,
+    })) return;
+  }
+
   if (projectedMilitary >= 1) {
     const uniquePackage = uniqueMilitaryWarPackage(state, civ, city);
     if (uniquePackage.trainable && queueItem(state, city, { kind: 'unit', id: uniquePackage.trainable.id, progress: 0 })) return;
@@ -3217,7 +3236,8 @@ function aiMilitary(state: GameState, civ: Civ, unit: Unit, traceDecision?: AIUn
     const nt = getTile(state, nearest.q, nearest.r);
     if (nt) {
       const defenders = state.units.filter((u) => u.owner === civ.id && isMilitary(u) && tileDistance(getTile(state, u.q, u.r)!, nt) <= 1).length;
-      if (defenders === 0 && tileDistance(here, nt) > 0) {
+      const hasAnotherFieldUnit = militaryUnits(state, civ).some((candidate) => candidate.id !== unit.id);
+      if (defenders === 0 && hasAnotherFieldUnit && tileDistance(here, nt) > 0) {
         if (!moveTowardOwnCity(state, unit, nearest)) {
           traceDecision?.('garrison-nearest-city-no-progress', { q: nearest.q, r: nearest.r });
         }

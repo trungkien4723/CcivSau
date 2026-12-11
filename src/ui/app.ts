@@ -12,7 +12,7 @@ import {
   openReligionPanel, openResearchPanel, openSavePanel,
 } from './panels';
 import {
-  activateGreatPersonAction, activateGreatWorkAction, airPillageAction, alertAction, attackCityAction, attackDefensibleDistrictAction, attackUnitAction, buildImprovementAction, buildMilitaryRoadAction, canLiberateCityAction, canRazeCityAction, condemnHereticAction, convertAdjacentBarbariansAction, disbandAction, endTurnAction, formMilitaryFormationAction, formMovementEscortAction, releaseMovementEscortAction, liberateCityAction, razeCityAction, retireGreatGeneralAction, retireGreatGeneralForPromotionAction, retireGreatGeneralForCombatStrengthAction, retireGreatAdmiralAction, retireGreatAdmiralForPromotionAction, retireGreatAdmiralToCityStateAction, evangelizeBeliefAction, foundReligionWithProphetAction, harvestFeatureAction, harvestResourceAction, healReligiousUnitsAction, launchInquisitionAction, plantWoodsAction, pillageImprovementAction, removeHeresyAction, repairImprovementAction, royalSocietyAction, rockBandConcertAction, rushDistrictAction, rushEngineeringDistrictAction, rushWonderAction, theologicalCombatAction, upgradeUnitAction, excavateAntiquitySiteAction,
+  activateGreatPersonAction, activateGreatWorkAction, airPillageAction, alertAction, automateExploreAction, attackCityAction, attackDefensibleDistrictAction, attackUnitAction, buildImprovementAction, buildMilitaryRoadAction, canLiberateCityAction, canRazeCityAction, condemnHereticAction, convertAdjacentBarbariansAction, disbandAction, endTurnAction, formMilitaryFormationAction, formMovementEscortAction, releaseMovementEscortAction, liberateCityAction, razeCityAction, retireGreatGeneralAction, retireGreatGeneralForPromotionAction, retireGreatGeneralForCombatStrengthAction, retireGreatAdmiralAction, retireGreatAdmiralForPromotionAction, retireGreatAdmiralToCityStateAction, evangelizeBeliefAction, foundReligionWithProphetAction, harvestFeatureAction, harvestResourceAction, healReligiousUnitsAction, launchInquisitionAction, plantWoodsAction, pillageImprovementAction, removeHeresyAction, repairImprovementAction, royalSocietyAction, rockBandConcertAction, rushDistrictAction, rushEngineeringDistrictAction, rushWonderAction, theologicalCombatAction, upgradeUnitAction, excavateAntiquitySiteAction,
   establishTradeRouteAction, fortifyAction, sleepAction, wakeAction, foundCityAction, moveUnitAction, paradropUnitAction, promoteAction, rebaseAircraftAction, patrolAircraftAction,
   cityBombardAction, encampmentBombardAction, oppidumBombardAction, declareWarAction, purchaseCityTileAction,
   setCityProductionAction, buyFaithDistrictAction, buyGoldDistrictAction, setCivicAction, setResearchAction, spreadReligionAction, designateNationalParkAction, unlockPolicyReconfigurationAction, greetAction,
@@ -2492,6 +2492,18 @@ export class GameApp {
         if (activeTradeRoute) return;
         this.openTradeRoutePicker(unit.id);
       }, { disabled: !view.canEstablishRoute }));
+    }
+    if (UNIT_BY_ID[unit.type]?.class === 'scout') {
+      const automated = unit.automation === 'explore';
+      actions.append(button(automated ? '⏹ Stop Auto Explore' : '🧭 Auto Explore',
+        automated ? 'btn btn-sm btn-ghost' : 'btn btn-sm', () => {
+          const result = automateExploreAction(this.state, unit.id, !automated);
+          if (!result.ok) toast(result.reason ?? 'Cannot change exploration automation.', 'bad');
+          this.updateOverlays();
+          this.refresh();
+        }, { title: automated
+          ? 'Cancel automatic exploration and return control of this Scout.'
+          : 'Automatically explore unknown land each turn. The Scout stops when it finds a Goody Hut or spots a foreign unit.' }));
     }
     const promos = availablePromotions(this.state, unit);
     if (promos.length > 0) {
