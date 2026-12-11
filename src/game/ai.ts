@@ -54,7 +54,7 @@ import { spawnUnit } from './spawn';
 import { RNG } from './rng';
 import { activateGreatWorkUnit, archaeologicalMuseumCapacity, canActivateGreatWorkUnit, greatWorkActivationTargets } from './greatWorks';
 import { strategicResourceAccessCount, strategicResourceTargetForUnit } from './resources';
-import { gameHasExpansion } from './ruleset';
+import { gameHasExpansion, resourceRevealTech } from './ruleset';
 import { agendaOpinion } from './agendas';
 import { createLuxuryResourceDeal, luxuryTradeOptions } from './luxuryDeals';
 import { ownedLuxuryCopies } from './luxuryDeals';
@@ -480,7 +480,7 @@ function uniqueMilitaryUnitsRelevantSoon(state: GameState, civ: Civ): UnitDef[] 
 function missingUniqueUnitResources(state: GameState, civ: Civ): Set<string> {
   return new Set(uniqueMilitaryUnitsRelevantSoon(state, civ)
     .filter((unit) =>
-      (!RESOURCE_BY_ID[unit.resource!]?.revealTech || civ.techs.includes(RESOURCE_BY_ID[unit.resource!]!.revealTech!)) &&
+      (!resourceRevealTech(state, RESOURCE_BY_ID[unit.resource!]!) || civ.techs.includes(resourceRevealTech(state, RESOURCE_BY_ID[unit.resource!]!)!)) &&
       !state.units.some((ownedUnit) => ownedUnit.owner === civ.id && ownedUnit.type === unit.id) &&
       !state.cities.some((city) => city.owner === civ.id && city.production.some((item) => item.kind === 'unit' && item.id === unit.id)) &&
       (gameHasExpansion(state, 'gatheringStorm')
@@ -587,7 +587,7 @@ function preferredUniqueTechGoal(state: GameState, civ: Civ): string | undefined
       !(unit.obsoleteTech && civ.techs.includes(unit.obsoleteTech)) &&
       !(unit.obsoleteCivic && civ.civics.includes(unit.obsoleteCivic)) &&
       strategicResourceAccessCount(state, civ, unit.resource) < 1)
-    .map((unit) => RESOURCE_BY_ID[unit.resource!]?.revealTech)
+    .map((unit) => RESOURCE_BY_ID[unit.resource!] && resourceRevealTech(state, RESOURCE_BY_ID[unit.resource!]!))
     .filter((id): id is string => viable(id))
     .sort((a, b) => (techRoute(state, civ, a)?.length ?? Infinity) - (techRoute(state, civ, b)?.length ?? Infinity) || a.localeCompare(b));
   // A civilization's replacement military unit is part of its kit even when

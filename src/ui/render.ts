@@ -4,6 +4,7 @@ import { HEX_DIRS, hexCornerIndexForEdge, hexCorners, hexToPixel, pixelToHex } f
 import { tileMap, getTile, isWater, tileNeighbors, unitVisibleToCiv } from '../game/map';
 import { tileYields } from '../game/yields';
 import { RESOURCE_BY_ID, NATURAL_WONDER_BY_ID } from '../game/data/terrain';
+import { resourceRevealTech } from '../game/ruleset';
 import { UNIT_BY_ID } from '../game/data/units';
 import { TECH_BY_ID } from '../game/data/techs';
 import {
@@ -70,8 +71,8 @@ function withAlpha(hex: string, alpha: number): string {
 function isRevealedResource(state: GameState, civ: Civ, id: string): boolean {
   const res = RESOURCE_BY_ID[id];
   if (!res) return true;
-  if (!res.revealTech) return true;
-  return civ.techs.includes(res.revealTech);
+  const revealTech = resourceRevealTech(state, res);
+  return !revealTech || civ.techs.includes(revealTech);
 }
 
 export class MapRenderer {

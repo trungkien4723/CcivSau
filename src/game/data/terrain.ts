@@ -136,36 +136,36 @@ export const RESOURCES: ResourceDef[] = [
   { id: 'perfume', name: 'Perfume', kind: 'luxury', requiresRuleset: 'gatheringStorm', offMap: true, terrain: [], amenities: 1, amenityCityCount: 6, montezumaAmenityCityBonus: 2, montezumaAttackBonus: true, icon: '🌸' },
 
   // Strategic resources
-  { id: 'horses', name: 'Horses', kind: 'strategic', terrain: ['grassland', 'plains'], placements: [{ terrain: ['grassland', 'plains'], featureless: true, hills: false }], yields: { food: 1, production: 1 }, improvement: 'pasture', revealTech: 'animalHusbandry', icon: '🐎', frequency: 6 },
-  { id: 'iron', name: 'Iron', kind: 'strategic', terrain: ['grassland', 'plains', 'desert', 'tundra'], placements: [{ terrain: ['grassland', 'plains', 'desert', 'tundra'], featureless: true, hills: true }], hills: true, yields: { science: 1 }, improvement: 'mine', revealTech: 'bronzeWorking', icon: '⛏️', frequency: 6 },
+  { id: 'horses', name: 'Horses', kind: 'strategic', terrain: ['grassland', 'plains'], placements: [{ terrain: ['grassland', 'plains'], featureless: true, hills: false }], yields: { food: 1, production: 1 }, improvement: 'pasture', revealTech: 'animalHusbandry', revealTechByRuleset: { base: null, riseAndFall: null, gatheringStorm: 'animalHusbandry' }, icon: '🐎', frequency: 11, frequencyByRuleset: { gatheringStorm: 12 } },
+  { id: 'iron', name: 'Iron', kind: 'strategic', terrain: ['grassland', 'plains', 'desert', 'tundra'], placements: [{ terrain: ['grassland', 'plains', 'desert', 'tundra'], featureless: true, hills: true }], hills: true, yields: { science: 1 }, improvement: 'mine', revealTech: 'bronzeWorking', icon: '⛏️', frequency: 10, frequencyByRuleset: { gatheringStorm: 12 } },
   { id: 'niter', name: 'Niter', kind: 'strategic', terrain: ['grassland', 'plains', 'desert', 'tundra'], placements: [
     { terrain: ['desert', 'grassland', 'plains', 'tundra'], featureless: true, hills: false },
     { terrain: ['grassland', 'plains'], feature: ['floodplains'], hills: false },
     { terrain: ['desert'], feature: ['floodplains'], hills: false },
-  ], yields: { food: 1, production: 1 }, improvement: 'mine', revealTech: 'militaryEngineering', icon: '🧪', frequency: 5 },
+  ], yields: { food: 1, production: 1 }, improvement: 'mine', revealTech: 'militaryEngineering', icon: '🧪', frequency: 10 },
   { id: 'coal', name: 'Coal', kind: 'strategic', terrain: ['grassland', 'plains', 'tundra'], placements: [
     { terrain: ['grassland', 'plains'], featureless: true, hills: true },
-    { terrain: ['grassland', 'plains', 'tundra'], feature: ['forest'] },
-  ], yields: { production: 2 }, improvement: 'mine', revealTech: 'industrialization', extractionRate: 3, icon: '⚫', frequency: 5 },
+    { terrain: ['grassland', 'plains'], feature: ['forest'], hills: true },
+  ], yields: { production: 2 }, improvement: 'mine', revealTech: 'industrialization', extractionRate: 3, icon: '⚫', frequency: 10 },
   { id: 'oil', name: 'Oil', kind: 'strategic', terrain: ['desert', 'grassland', 'tundra', 'snow', 'coast', 'lake'], placements: [
     { terrain: ['desert'], featureless: true, hills: false },
     { terrain: ['desert'], feature: ['floodplains'], hills: false },
     { terrain: ['grassland'], feature: ['marsh'], hills: false },
     { terrain: ['tundra', 'snow'], featureless: true, hills: false },
     { terrain: ['coast', 'lake'], featureless: true },
-  ], yields: { production: 3 }, improvement: 'oilWell', revealTech: 'refining', extractionRate: 3, icon: '🛢️', frequency: 4 },
+  ], yields: { production: 3 }, improvement: 'oilWell', revealTech: 'steel', revealTechByRuleset: { gatheringStorm: 'refining' }, extractionRate: 3, icon: '🛢️', frequency: 10, frequencyByRuleset: { gatheringStorm: 5 }, seaFrequency: 8 },
   { id: 'aluminum', name: 'Aluminum', kind: 'strategic', terrain: ['desert', 'plains', 'grassland'], placements: [
     { terrain: ['desert'], featureless: true, hills: false },
     { terrain: ['desert'], featureless: true, hills: true },
     { terrain: ['plains'], featureless: true, hills: false },
     { terrain: ['grassland', 'plains'], feature: ['rainforest'] },
-  ], yields: { science: 1 }, improvement: 'mine', revealTech: 'radio', extractionRate: 2, icon: '🔩', frequency: 4 },
+  ], yields: { science: 1 }, improvement: 'mine', revealTech: 'radio', extractionRate: 2, icon: '🔩', frequency: 7, frequencyByRuleset: { gatheringStorm: 10 } },
   { id: 'uranium', name: 'Uranium', kind: 'strategic', terrain: ['desert', 'grassland', 'plains', 'tundra', 'snow'], placements: [
     { terrain: ['desert', 'grassland', 'plains', 'tundra', 'snow'], featureless: true, hills: false },
     { terrain: ['desert', 'grassland', 'plains', 'tundra', 'snow'], featureless: true, hills: true },
     { terrain: ['grassland', 'plains', 'tundra'], feature: ['forest'] },
     { terrain: ['grassland', 'plains'], feature: ['rainforest'] },
-  ], yields: { production: 2 }, improvement: 'mine', revealTech: 'combinedArms', extractionRate: 3, icon: '☢️', frequency: 3 },
+  ], yields: { production: 2 }, improvement: 'mine', revealTech: 'combinedArms', extractionRate: 3, icon: '☢️', frequency: 5, frequencyByRuleset: { gatheringStorm: 10 } },
 ];
 
 export const RESOURCE_BY_ID: Record<string, ResourceDef> = Object.fromEntries(RESOURCES.map((r) => [r.id, r]));

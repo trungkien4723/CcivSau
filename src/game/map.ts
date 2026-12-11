@@ -894,15 +894,7 @@ export function computeVisibility(state: GameState, civId: number): void {
   const exploredContinents = new Set(state.tiles
     .filter((tile) => civ.explored[tileKey(tile.q, tile.r)] === 1)
     .map((tile) => tile.continent));
-  const blocksSight = (tile: Tile, observerHasVantage: boolean, sentry: boolean, ignoresWoods: boolean): boolean => {
-    if (tile.terrain === 'mountain' || !!tile.naturalWonder) return true;
-    const hasWoods = tile.feature === 'forest' || tile.feature === 'rainforest';
-    if (ignoresWoods && hasWoods) return false;
-    if (sentry && hasWoods && !tile.hills) return false;
-    if (observerHasVantage) return tile.hills && hasWoods;
-    return tile.hills || hasWoods;
-  };
-  const canSee = (origin: Tile, target: Tile, sentry = false, ignoresWoods = false): boolean => {
+  const canSee = (origin: Tile, target: Tile, ignoresWoods = false): boolean => {
     if (origin.q === target.q && origin.r === target.r) return true;
     const cityCenterVantage = cityCenterKeys.has(tileKey(origin.q, origin.r));
     const encampmentVantage = origin.owner === civId && !!origin.district?.complete && !origin.district.pillaged &&
@@ -910,16 +902,24 @@ export function computeVisibility(state: GameState, civId: number): void {
     const observerHasVantage = !!origin.hills || cityCenterVantage || encampmentVantage;
     // If a ray touches a hex vertex, one clear bordering line is enough; the
     // target is fully hidden only when both possible lines are obstructed.
-    return hexLines(origin.q, origin.r, target.q, target.r).some((line) =>
-      line.slice(1, -1).every((point) => {
+    return hexLines(origin.q, origin.r, target.q, target.r).some((line) => {
+      let blockers = 0;
+      for (const point of line.slice(1, -1)) {
         const between = getTile(state, point.q, point.r);
-        return !between || !blocksSight(between, observerHasVantage, sentry, ignoresWoods);
-      }));
+        if (!between) continue;
+        if (between.terrain === 'mountain' || !!between.naturalWonder) return false;
+        const hasWoods = between.feature === 'forest' || between.feature === 'rainforest';
+        if (ignoresWoods && hasWoods) continue;
+        if (!between.hills && !hasWoods) continue;
+        if (between.hills && hasWoods || !observerHasVantage || ++blockers > 1) return false;
+      }
+      return true;
+    });
   };
-  const reveal = (t: Tile, radius: number, sentry = false, scoutingUnit?: Unit) => {
+  const reveal = (t: Tile, radius: number, scoutingUnit?: Unit) => {
     for (const p of hexSpiral(t.q, t.r, radius)) {
       const tile = getTile(state, p.q, p.r);
-      if (!tile || !canSee(t, tile, sentry, !!scoutingUnit && !!UNIT_BY_ID[scoutingUnit.type]?.ignoresWoodsSight)) continue;
+      if (!tile || !canSee(t, tile, !!scoutingUnit && !!UNIT_BY_ID[scoutingUnit.type]?.ignoresWoodsSight)) continue;
       const k = tileKey(tile.q, tile.r);
       civ.visible[k] = 1;
       if (!civ.explored[k]) {
@@ -997,9 +997,8 @@ export function computeVisibility(state: GameState, civId: number): void {
     // unit panels and targeting previews.
     if (civ.civ === 'portugal') sight += 1;
     if (tile.hills) sight += 1;
-    const sentry = u.promotions.some((id) => id === 'sentry');
     sight += u.promotions.reduce((bonus, id) => bonus + (PROMOTION_BY_ID[id]?.sight ?? 0), 0);
-    reveal(tile, sight, sentry, u);
+    reveal(tile, sight, u);
   }
   for (const c of state.cities) {
     if (c.owner !== civId) continue;
@@ -1027,9 +1026,8 @@ export function computeVisibility(state: GameState, civId: number): void {
       if (!tile || !def) continue;
       let sight = def.sight ?? 2;
       if (tile.hills) sight += 1;
-      const sentry = unit.promotions.some((id) => id === 'sentry');
       sight += unit.promotions.reduce((bonus, id) => bonus + (PROMOTION_BY_ID[id]?.sight ?? 0), 0);
-      reveal(tile, sight, sentry);
+      reveal(tile, sight);
     }
   }
   // Sleep is persistent, but units wake when an enemy enters their sight.

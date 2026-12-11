@@ -24,7 +24,7 @@ import { formationProductionBlocker } from './formations';
 import { IMPROVEMENT_BY_ID, RESOURCE_BY_ID } from './data/terrain';
 import { DIFFICULTY_BY_ID } from './data/cityStates';
 import { GOVERNMENT_BY_ID } from './data/governments';
-import { contentPackIncludes, gameHasExpansion, rulesetIncludes, rulesetLabel, unitRequiredCivic, unitRequiredTech } from './ruleset';
+import { contentPackIncludes, gameHasExpansion, resourceRevealTech, rulesetIncludes, rulesetLabel, unitRequiredCivic, unitRequiredTech } from './ruleset';
 import { createSpy, spyCapacity } from './espionage';
 import { civMods, cityStateProductionBonus, hasSuzerainBonus } from './mods';
 import { netLuxuryCopies } from './luxuryDeals';
@@ -1735,7 +1735,7 @@ export function districtPlacementValid(state: GameState, city: City, tile: Tile,
   if (!owner) return false;
   if (owner.civ === 'gaul' && isSpecialDistrict(type) && tileNeighbors(state, tile).some((neighbor) =>
     state.cities.some((candidate) => candidate.q === neighbor.q && candidate.r === neighbor.r))) return false;
-  if (!districtOrWonderResourceAllowed(owner, tile)) return false;
+  if (!districtOrWonderResourceAllowed(state, owner, tile)) return false;
   if (owner.civ !== 'vietnam') {
     const featureRemovalTech = tile.feature === 'forest' ? 'mining'
       : tile.feature === 'rainforest' ? 'bronzeWorking'
@@ -1867,7 +1867,7 @@ export function wonderPlacementValid(state: GameState, city: City, tile: Tile, w
   const center = getTile(state, city.q, city.r);
   if (!center || tileDistance(center, tile) > 3) return false;
   const owner = getCiv(state, city.owner);
-  if (!owner || !districtOrWonderResourceAllowed(owner, tile)) return false;
+  if (!owner || !districtOrWonderResourceAllowed(state, owner, tile)) return false;
   const egyptianFloodplain = owner.civ === 'egypt' && tile.feature === 'floodplains';
   const gatheringStormFloodplain = gameHasExpansion(state, 'gatheringStorm') && tile.feature === 'floodplains';
   const desertFloodplainWonder = tile.terrain === 'desert' && tile.feature === 'floodplains' &&
@@ -1915,7 +1915,7 @@ export function wonderPlacementValid(state: GameState, city: City, tile: Tile, w
       if (!first || !second) continue;
       const canBuildConnectingCanal = (site: Tile) => site.cityId === city.id && site.owner === city.owner &&
         !site.district && !site.wonder && !site.naturalWonder && site.nationalParkId === undefined &&
-        districtOrWonderResourceAllowed(owner, site) && !!canalConnectionDirs(state, site, city, tile);
+        districtOrWonderResourceAllowed(state, owner, site) && !!canalConnectionDirs(state, site, city, tile);
       const secondEndpoint = isWater(second) || second.q === city.q && second.r === city.r || canBuildConnectingCanal(second);
       valid = canBuildConnectingCanal(first) && secondEndpoint || canBuildConnectingCanal(second) &&
         (isWater(first) || first.q === city.q && first.r === city.r || canBuildConnectingCanal(first));
@@ -2081,12 +2081,15 @@ export function wonderPlacementValid(state: GameState, city: City, tile: Tile, w
  * Bonus resources can be removed only after their harvest technology; hidden
  * Strategic resources remain placeable and become accessible when revealed.
  */
-function districtOrWonderResourceAllowed(owner: Civ, tile: Tile): boolean {
+function districtOrWonderResourceAllowed(state: GameState, owner: Civ, tile: Tile): boolean {
   if (!tile.resource) return true;
   const resource = RESOURCE_BY_ID[tile.resource];
   if (!resource) return true;
   if (resource.kind === 'luxury') return false;
-  if (resource.kind === 'strategic') return !resource.revealTech || !hasTech(owner, resource.revealTech);
+  if (resource.kind === 'strategic') {
+    const revealTech = resourceRevealTech(state, resource);
+    return !revealTech || !hasTech(owner, revealTech);
+  }
   return !resource.harvestTech || hasTech(owner, resource.harvestTech);
 }
 
@@ -2851,7 +2854,7 @@ export function completeProductionItem(state: GameState, city: City, item: Produ
       for (let direction = 0; direction < 6 && builtCanals.length < 2; direction++) {
         const site = getTile(state, tile.q + HEX_DIRS[direction].q, tile.r + HEX_DIRS[direction].r);
         if (!site || site.cityId !== city.id || site.owner !== city.owner || site.district || site.wonder || site.naturalWonder ||
-            !districtOrWonderResourceAllowed(civ, site)) continue;
+            !districtOrWonderResourceAllowed(state, civ, site)) continue;
         const dirs = canalConnectionDirs(state, site, city, tile);
         if (!dirs) continue;
         const other = dirs.find((dir) => {
@@ -4034,7 +4037,8 @@ export function bestSettleSpot(
         eraIndex(unit.era) > eraIndex(civ.era) + 1 ||
         state.units.some((ownedUnit) => ownedUnit.owner === civ.id && ownedUnit.type === unit.id)) return false;
     const resource = RESOURCE_BY_ID[unit.resource];
-    if (resource?.revealTech && !civ.techs.includes(resource.revealTech)) return false;
+    const revealTech = resource && resourceRevealTech(state, resource);
+    if (revealTech && !civ.techs.includes(revealTech)) return false;
     return gameHasExpansion(state, 'gatheringStorm')
       ? (civ.strategicStockpile[unit.resource] ?? 0) < strategicResourceTargetForUnit(state, civ, unit)
       : strategicResourceAccessCount(state, civ, unit.resource) < strategicResourceTargetForUnit(state, civ, unit);

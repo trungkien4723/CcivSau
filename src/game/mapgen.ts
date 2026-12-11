@@ -241,7 +241,7 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
         if (elevation > 0.7 && lat < 0.96) {
           mountainBaseTerrain = terrain;
           terrain = 'mountain';
-        } else if (elevation > 0.59 || (elevation > 0.55 && rng.chance(0.35))) {
+        } else if (elevation > 0.62 || (elevation > 0.56 && rng.chance(0.25))) {
           hills = true;
         }
       }
@@ -384,7 +384,9 @@ export function generateMap(opts: MapGenOptions): MapGenResult {
     if (!rng.chance(chance)) continue;
     const fits = RESOURCES.filter((res) => resourceAvailable(res) && resourceFits(tile, res));
     if (fits.length === 0) continue;
-    const weights = fits.map((r) => r.frequency ?? 3);
+    const weights = fits.map((r) => water && r.seaFrequency !== undefined
+      ? r.seaFrequency
+      : r.frequencyByRuleset?.[opts.ruleset] ?? r.frequency ?? 3);
     const res = rng.weighted(fits, weights);
     tile.resource = res.id;
   }

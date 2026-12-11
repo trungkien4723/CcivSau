@@ -1,5 +1,249 @@
 # AI benchmark and completion gates
 
+## Unciv design notes for civilization-specific planning
+
+The useful pattern in Unciv is data-driven strategic bias combined with shared
+automation. Civilization data can declare a preferred victory type, and a
+personality can independently tune economic stats, military investment,
+aggression in war, willingness to declare war, commerce, diplomacy, loyalty,
+and expansion. Those are separate levers: preferring military production does
+not automatically mean declaring wars or using units well. Unique abilities
+are also represented as structured data that shared systems can inspect.
+Policy-branch priorities combine personality and victory preferences.
+
+CcivSau currently has a similar first layer: per-civilization and per-leader
+victory priors, live yields/progress, and generic inspection of declared
+unique units, districts, buildings, improvements, great-person points, and
+structured civilization modifiers. The unique-unit path also considers
+unlock distance, era, resource constraints, mobility, combat role, and
+production cost. Resource-gated uniques can trigger a generic Builder/resource
+commitment. This is shared logic rather than a Mongolia/Keshig special case.
+
+The gap is execution and evidence. CcivSau still compresses many distinct
+unique effects into broad victory scores and does not yet have a complete
+personality model separating force investment, declaration appetite,
+operational aggression, trade, and expansion. Recent Domination traces also
+show that a naval-heavy roster can satisfy a generic military quota while
+lacking the land units needed to capture inland cities; those quotas are now
+being changed to count operational land combat units. Treat this as a
+candidate correction until rotated-seed outcomes improve.
+
+References: [Unciv civilization and personality data format](https://github.com/yairm210/Unciv/blob/master/docs/Modders/Mod-file-structure/2-Civilization-related-JSON-files.md)
+and [Unciv shared city construction automation](https://github.com/yairm210/Unciv/blob/master/core/src/com/unciv/logic/automation/city/ConstructionAutomation.kt).
+
+### Provisional: count land force separately from total military (2026-12-11)
+
+On rotated Prince seed **334455** (Mongolia, Aztec, Macedon, Zulu), the prior
+candidate reached turn 250 with only two secondary-city captures and no
+Capital captures. A new candidate now counts land combat units, rather than
+all military units, for field-force minimums, wartime/domination production
+targets, and the minimum force required before committing a Trader. Naval,
+Scout, and Support units cannot satisfy those land-force quotas.
+
+The replay still reached turn **250** without a winner and recorded exactly
+two secondary-city captures (Macedon→Aztec on turn 125, Mongolia→Aztec on turn
+230), with no Capital captures. At the final snapshot Macedon still had five
+Quadriremes but only two Hypaspists and one Bombard; Mongolia had two Keshigs,
+one Trebuchet, and one Spearman. Mean empire size was **6 cities**, mean net
+Gold **2.85**, and unit-action coverage **96.5%** (3,489/3,615). This quota fix
+did not improve the measured capture outcome on this seed. It narrows the
+diagnosis: composition selection and quota counting alone do not ensure that
+cities complete the needed production or that campaign forces reach targets.
+Keep this correction provisional and investigate production starvation,
+unit survival/reinforcement, and campaign pathing before judging it useful.
+
+The next source-level check found that the land-force chooser itself still
+admitted naval units, so a coastal city could fill a land quota with another
+Quadrireme. Restricted that chooser to land combat units while keeping the
+separate sea-gap planner responsible for naval units. The same-seed replay
+again ended without a winner and captured the same two secondary cities; at
+turn 250 Macedon had five Quadriremes, two Hypaspists, and one Bombard. This
+adds a Bombard to its surviving force but does not improve the campaign result.
+The trace shows its Hypaspists and Bombard reached within three tiles of
+Ulundi, but the Capital remained at 175 HP; force composition is no longer the
+only bottleneck. The candidate needs work on siege damage, sustaining a siege,
+and replacing units lost before city capture.
+
+A no-trace Prince replay of seed **334455** through turn **250** supplied the
+full diplomacy and ownership record. It captured four secondary cities, all
+through attacks on Macedon or Mongolia; no original Capital changed hands and
+no one won. The Aztec reached 11 cities (3 foreign), while Macedonia fell to 3
+cities and Mongolia held 7 after losing Merv. There were eight war starts and
+five completed wars by turn 250. Peace acceptance was not the sole failure:
+Macedonia paid **118 Gold** to Zulu after losing ground, while the Aztec took
+**166 Gold** from Zulu after capturing a city. Repeated 100-turn runs with the
+same seed and roster produced identical city, war, army, and unit-action
+summaries; adding the campaign-trace flag also produced the same 100-turn
+summary. Domination reliability remains unproven beyond the successful seed
+112233.
+
+On independent seed **445566** with the roster order rotated to Zulu, Macedon,
+Mongolia, Aztec, the current candidate had no winner at turn 250. Mongolia
+captured Zulu's Capital Ulundi at turn 231 but lost it at 243, then retook it at
+255 and 271. It captured Aztec's Capital Tenochtitlan at turn 264 and eliminated
+Aztec; by turn 300 Mongolia held **17 cities**, including **10 foreign-origin**
+cities, with **2 Keshigs, 12 Horsemen, and 11 Trebuchets**. Its Domination
+progress was 75, but Macedon's Capital remained, so there was still no winner.
+Zulu recaptured Ulundi twice before Mongolia held it again. The game then
+started a new Mongolia–Macedon war at turn 298. This is evidence that the
+shared UU/resource and army planner can support a strong Mongolian campaign in
+another roster order; it also shows capital recapture and the final required
+capital remain unresolved. Extending to turn **350** still produced no winner:
+Mongolia held Ulundi and Tenochtitlan and had 18 cities, while Macedon remained
+alive with its Capital and 9 cities. Mongolia captured one Macedonian
+secondary city, Cassandreia, at turn 316, then accepted Macedonia's **200 Gold**
+peace offer at turn 334 despite still needing Pella. It started another war
+against Zulu at 346 instead of immediately renewing the Macedonian campaign.
+This exposes a concrete peace-decision flaw: a stale-front exception and a
+flat compensation threshold let money interrupt an otherwise strong
+Domination run before its final Capital objective.
+
+The candidate now treats any opponent that still owns a required original
+Capital as an active strategic target even when the AI has no units nearby.
+The peace-compensation floor scales to half the remaining Capital's value, and
+the stale-war exception no longer bypasses that target. A badly outmatched AI
+can still accept peace. Re-run seed 445566 through turn 350 to measure whether
+this preserves the final-capital campaign; the rule remains provisional until
+it is verified on other seeds too.
+
+The first replay of that candidate also ended turn **350** without a winner,
+but its campaign diverged early: Macedonia eliminated Mongolia by turn 208,
+so the specific turn-334 Mongolian peace offer from the previous run never
+occurred. Macedonia ended at 20 cities (13 foreign) with Domination progress
+75, holding Karakorum and Ulundi, while Aztec survived with one city and its
+Capital. The Macedon–Aztec war was still active; Macedonia had captured five
+Aztec secondary cities but not Tenochtitlan. This run does not directly verify
+the changed rejection of peace for a required Capital. It does show the AI can
+conquer two Capitals and eliminate a rival while still failing to finish the
+last surviving Capital by turn 350.
+
+The earlier known winning seed **112233** was then rerun with the current
+candidate through turn **250** (Aztec, Mongolia, Zulu, Macedon; Domination-only).
+It did **not** reproduce the turn-178 win: Mongolia held 12 cities and two
+foreign Capitals (Pella and Ulundi), reaching 75 Domination progress, but the
+Aztec Capital remained at turn 250. Mongolia's army ended with **12 Trebuchets,
+6 Horsemen, and 1 Keshig**; it had captured Macedon's Capital on turn 205 and
+Zulu's on turn 209, then captured two more secondary cities late. The match
+recorded six city ownership changes, 4,728/4,784 unit actions, and no repeated
+no-op orders. This is a failed regression replay, not evidence that the
+peace-decision change caused the failure: several AI planner changes are
+present together and the game path diverged. It does expose a likely campaign
+composition problem: the AI accumulated many siege units while leaving the
+last required Capital untaken. Do not treat the earlier single-seed win as
+stable Domination capability.
+
+### Candidate: account for queued land-force roles (2026-12-11)
+
+The unit-composition chooser previously measured siege, ranged, and city-capture
+shares only from fielded units. Since each city's production plan runs before
+those units finish, several cities could respond to the same apparent siege
+shortage and independently queue siege units. The chooser now includes each
+city's current land-combat production commitment in its role shares and
+capturer quota.
+
+Replaying seed **112233** with all other candidate changes held constant
+produced a Domination victory for Mongolia at turn **247**, compared with no
+winner by turn 250 immediately before this change. Mongolia captured Ulundi at
+149, Pella at 182, and the final Capital Tenochtitlan at 247. Its final army
+had **9 Trebuchets, 2 Keshigs, 2 Horsemen, 5 Men-at-Arms, and 1 Bombard**,
+versus 12 Trebuchets and 1 Keshig in the failed replay. It held 14 cities,
+including 8 foreign-origin cities. There were 4,569/4,581 useful unit actions
+and no repeated no-op orders. This paired replay is encouraging evidence that
+accounting for production commitments improves this campaign, but it is one
+seed and the victory was late; verify the composition and win on independent
+seeds before accepting the change as broadly reliable.
+
+An independent replay on rotated seed **334455** (Mongolia, Aztec, Macedon,
+Zulu) also ended at turn 250 without a winner. It recorded five city captures,
+including Macedon taking Zulu's original Capital Ulundi at turn 234, but no
+Capital was captured by Mongolia; Mongolia remained at 7 cities with no
+foreign cities and one Keshig. The Aztec held 10 cities and two secondary
+cities; Macedon held 8 cities, including Ulundi, and had 50 Domination
+progress. No one captured a second required Capital. Unit actions were
+4,268/4,298 with no repeated no-op orders. This confirms that the queued-role
+change does not by itself solve Domination across roster orders. Inspect the
+campaign target and path traces next; do not yet generalize the seed-112233 win
+to other civilizations or maps.
+
+The requested campaign trace on the same seed explains this failure more
+specifically. Aztec declared war on Mongolia at turn **172**; by turn 174 the
+Aztec had 24 units against Mongolia's 8. Mongolia did reach within one tile of
+Aztec's secondary city Cholula, but over the next 20 turns its city-capturing
+units were lost or separated: by turn 199 the nearest Mongolian capturer was
+9 tiles from Cholula, and by turn 214 Mongolia had only two military units
+and no surviving capturer. The capital Tenochtitlan remained at 200 HP. Across
+the match, Mongolia logged 217 city-assault decisions, 19 siege-ring decisions,
+5 capital strikes, 52 rally path failures, and 107 turns with no eligible
+rally unit. Its war with Aztec ended at turn 227 and Aztec took Merv at turn
+226. This points to force survival and rally-path reliability under a stronger
+counterattack, rather than just the production role ratio, as the next
+Domination bottleneck.
+
+### Provisional: raise peaceful force investment under a stronger rival
+
+The same seed showed why goal preference must remain separate from willingness
+to declare war: Aztec had 24 land combat units against Mongolia's 8 when the
+war opened, and Mongolia's peaceful target was exactly one unit per city plus
+one. Added a shared strength-gap response that raises a Domination AI's
+peacetime land-force target when a met rival's field strength substantially
+exceeds its own. It does not change declaration or front-readiness checks.
+
+On seed **334455**, this candidate changed Mongolia's war with Aztec from a
+defensive war declared by Aztec at turn 172 to a prepared offensive declared by
+Mongolia at turn 177. Mongolia captured Cholula at 195, Tlatelolco at 215, and
+Tenochtitlan at 226; it ended turn 250 with 10 cities, 3 foreign-origin
+cities, **2 Keshigs, 6 Bombards, and 2 Trebuchets**. No one won: Macedonia held
+Zulu's Capital Ulundi, while Mongolia had not captured another required
+Capital. Across the match, unit actions were 4,707/4,761. Mean net Gold fell
+from **8.05** in the prior queued-role candidate to **3.82**, and mean
+Technologies fell from **21.25** to **19.00**. This is evidence of a stronger
+Mongolian campaign with a visible economy/research cost, not a net victory
+improvement yet. Extend the campaign and compare the full Domination finish
+before retaining the force target broadly.
+
+The same strength-responsive candidate continued to turn **300**. Mongolia
+captured Macedon's Capital Pella at turn **280**, bringing its Domination
+progress to **75** and its empire to 15 cities (8 foreign-origin). It had
+captured Aztec's Capital earlier at 226. Mongolia declared a new war against
+Macedon at turn 265 and against Zulu at 290; Macedonia still held Zulu's
+Capital Ulundi at turn 300, so no victory had occurred. The final reported
+force included 5 Bombards, 5 Field Cannons, 2 Musketmen, 1 Cuirassier, and 1
+Keshig. This is sustained multi-capital progress, but it leaves both the final
+Capital campaign and the earlier force/economy tradeoff unresolved.
+
+The first turn-350 replay exposed a target-selection flaw: Mongolia owned
+Tenochtitlan and Pella but reopened war with Aztec at turn 332 while Macedonia
+still held Ulundi. A shared Domination rule now filters new offensive
+declarations to civilizations that currently own one of the remaining
+required original Capitals, and evaluates those owners first. This keeps the
+victory condition itself as the campaign target rather than opening wars
+against already-conquered Capitals' original owners.
+
+On the same seed and roster, this candidate won Domination at turn **306**.
+After capturing Tenochtitlan at 226 and Pella at 280, Mongolia kept its active
+Macedonian front and captured Ulundi at 306. It did not reopen war with Aztec
+or declare against Zulu. The war-start history contains Mongolia–Aztec at 177
+and Mongolia–Macedon at 265; the latter supplied the final required Capital.
+Mongolia finished with **100 Domination progress**, 17 cities (10
+foreign-origin), and the match recorded 6,351/6,469 useful unit actions with
+no repeated no-op orders. This pairs with the turn-247 Mongolia win on seed
+112233 and supports the combined queued-composition, threat-responsive force,
+and required-Capital targeting changes. It remains a narrow result: both wins
+are Mongolia in Domination-only four-civ matches. Rotate the roster and test
+other victory paths before generalizing to the whole AI.
+
+The reordered independent seed **445566** did not produce a win by turn 350.
+Mongolia lost its Capital Karakorum to Zulu at turn **178** and ended with one
+city and no foreign cities. It declared on Aztec at turn 109 with only four
+land units (2 Warriors, 2 Archers; estimated strength 95 vs. Aztec's 28), then
+declared on Zulu at turn 111 with that same four-unit army while Zulu had only
+one Slinger (estimated strength 20). Macedonia attacked Mongolia at turn 137,
+and Zulu attacked at 166. Mongolia never captured a city. The ratio-based
+readiness check allowed a tiny force to start two offensive wars because both
+opponents looked weak in isolation; the later multi-front response overwhelmed
+it. The next candidate raises the absolute Domination campaign force floor as
+well as retaining the strength-ratio and staging checks.
+
 ### Provisional: honor each civilization's strongest preferred victory (2026-12-11)
 
 The goal scorer previously added small, independent civilization and leader
@@ -35,6 +279,60 @@ had positive net Gold, versus two in control. The capture is promising paired
 evidence that nation preferences can initiate and sustain a campaign, but it
 is one seed, comes with slower research, and does not prove a Domination win.
 Keep the prior provisional and test longer campaigns and additional rosters.
+
+The same candidate run reached turn **240** in **25.8 minutes**. Rome now held
+**11 cities**, including **4 foreign cities** and **2 foreign original
+Capitals** (Kongo's Mbanza-Kongo and Sweden's Stockholm); it had **50
+Domination progress** and a new war against Spain was still active. Spain's
+and Sumeria's selected plans were Science; Sweden and Kongo retained Culture,
+while Mapuche had pivoted from Domination to Culture. No civilization won.
+This extends the earlier single-capital result into a sustained campaign and
+demonstrates goal pivots, but it also shows the current system is not yet
+reliably converting national preferences into a competitive win: one AI
+captured four cities while the others remained far behind in victory progress.
+The long-run latency is material, so future campaign comparisons should
+prioritize targeted rosters and turn-level diagnostic traces rather than
+repeating broad 240-turn pools without a specific hypothesis.
+
+### Provisional: require persistent evidence before small goal pivots (2026-12-11)
+
+The earlier run showed Spain alternating between Religion and Science at
+60-turn intervals. Small strategic score leads now need to persist across two
+30-turn reviews before changing goals; a large lead of five points can still
+trigger an immediate pivot, preserving responses to strong live evidence such
+as a real war or substantial victory progress. The same Prince/Standard seed
+**23456** was replayed through turn **180**. Spain changed from Religion to
+Science at turn **91** and did not switch back by turn 180; the prior build
+changed to Science at turn 61 and back to Religion at turn 121. Rome's war
+declarations occurred on the same turns in both runs (61, 61, 89, 127, 150).
+In the new run Rome captured Kongo's Mbata on turn **170** and original Capital
+Mbanza-Kongo on turn **178**; the prior run captured only Mbanza-Kongo on turn
+172. Mean Technologies/Civics were **16.67/13.67** versus **16.33/14.00**;
+mean net Gold was **6.38** versus **7.25**, and positive-Gold majors were
+**5/6** versus **6/6**. Unit action coverage stayed above **99.9%** in both.
+This is promising evidence that the commitment rule reduces goal churn without
+delaying the tested military campaign, but one deterministic roster is not
+enough to establish a general benefit. Two more paired 100-turn replays kept
+all city, research, economy, war, and unit-action metrics identical to the
+prior build on each seed. On seed **12345**, Indonesia remained on Religion
+instead of switching to Science at turn 91; on seed **34567**, Byzantium
+remained on Religion instead of switching to Culture at turn 91. No match had
+a winner. This supports the narrow conclusion that the change suppresses
+single-review goal pivots without changing short-run empire development in
+these seeds; overall victory strength remains unproven and needs more campaign
+results.
+
+The empire-wide Unique Unit queue cleanup was also moved out of the per-city
+production planner and now runs once before each civilization's production
+loop. The same seed **23456** through turn **100** retained identical city,
+research, economy, war, settlement, and unit-action results (all **1,141/1,141**
+unit actions, no winner). Its measured runtime was **121.7s**, versus **95.0s**
+on the preceding run with the same strategic change; run-to-run variance means
+this does **not** establish a wall-clock speedup. The code now performs this
+global queue scan once per civilization turn rather than once for each city
+that reaches the ordinary production planner. Keep it as a redundant-work
+reduction, but require controlled repeated timing before claiming a measured
+performance gain.
 
 ## Provisional: advance Culture plans beyond the Theater Square (2026-12-10)
 
@@ -1376,3 +1674,203 @@ The exact rejected cap correction was independently rechecked on seed **56789** 
 Instrumented capital strikes and repeated seed **56789** to turn 140. Rome's Portugal war began at turn **101**. In the prior candidate it accepted a 117-Gold peace offer at turn **131**, despite units standing one hex from Lisbon; the stale-war detector required city damage and missed attackers approaching a fully healed city. Siege pressure now also counts military units within four hexes of an original Capital (three for other cities), so Rome rejected that offer and the war remained active through turn 140. This stopped the premature peace, but Rome still captured no city by turn 140.
 
 The strike trace exposed a second targeting error: the Domination capital selector was treating City-State capitals such as **Mitla** and **Nalanda** as required objectives, although the victory rule only counts major civilizations' original Capitals. The selector and peace-goal capital count now exclude City-State original owners. On the paired seed through turn 140, Rome's recorded capital strikes targeted Lisbon; two heavy-chariot strikes dealt predicted **34** and **30** City damage, but reduced that unit from 100 to 44 HP and did not lead to a capture. The ranged-unit trace found Catapults traversing approach paths with costs as high as **37 Movement** while city HP regenerated, and no Catapult strike was recorded by turn 140. Domination war readiness was tightened to require two city-capturing units and one siege unit within eight hexes of the target. A first attempt at the distance gate alone prevented all wars through turn 140 because rally logic only staged a generic three-unit force; that candidate was rejected. Rally staging now explicitly tracks two capturers plus one siege unit. In the turn-160 replay this produced a Rome–Mongolia war at turn **124** with estimated field strength **191 vs. 75**, and a Portugal–Mapuche war at turn **157**; neither front had captured a city by turn 160. Rome's Catapult dealt **31** damage once, then held fire when predicted enemy-unit retaliation exceeded its 52 remaining HP. This shows improved preparation, not a victory. These traces are from one shared-goal stress seed, not per-civilization victory evidence. The Domination gate remains failed pending tactical improvements and cross-seed, per-civ validation.
+### Provisional: scale Domination city-capturer composition with army size (2026-12-11)
+
+The baseline force builder stops forcing melee/city-capturing units after two are
+fielded. The first shared alternative counted queued capturers and targeted 30%
+of projected total military size (minimum 2, maximum 5) for any civilization
+whose selected victory goal is Domination. This first version included naval
+units and Scouts in the denominator; the land-force correction below supersedes
+that composition calculation. The role checks use unit metadata and never name
+a civilization or unique unit.
+
+On paired 150-turn seed **23456** with Rome, Mongolia, Zulu, Scythia, Macedon,
+and Gran Colombia, the candidate recorded **6 city captures including 2 original
+Capitals**, versus **4 captures including 1 Capital** in the baseline. Rome
+finished with 11 cities and 21 military units in the candidate, compared with
+10 cities and 26 military units in the baseline. The candidate had higher mean
+net Gold but slightly fewer mean cities, technologies, and civics across the
+full roster. Neither run produced a winner.
+
+On paired 120-turn seed **56789** with the same roster, both versions captured
+the same two original Capitals (Rome and Zulu). The candidate captured them on
+turns **85 and 105**, versus **86 and 112** in the baseline; neither run won.
+The candidate averaged 3.67 cities, 10.83 technologies, and 9.17 civics, versus
+3.50, 11.33, and 9.33 in the baseline. Net Gold was 8.92 versus 8.43. These
+two pairs suggest somewhat faster capital capture, with mixed economy/research
+and no demonstrated win-rate improvement. Keep the composition rule
+**provisional**; expand to more seeds and track capital captures, capture timing,
+war success, and victory outcomes before accepting it as reliable.
+
+The third paired seed, **67890** through turn 120, also produced one Capital
+capture in each version, but the baseline captured Rome's Capital on turn 102
+after first taking Antium, while the candidate captured Mongolia's Capital on
+turn 115. The candidate had 3.83 average cities, 11.33 Technologies, and 9.67
+Civics, versus 3.17, 10.17, and 9.00 in the baseline; both had approximately
+8.9 net Gold. Across the three pairs, the candidate recorded **5 original
+Capital captures and 9 total city captures**, compared with **4 Capitals and 8
+cities** in the baseline. All six runs ended without a winner. This is a small,
+mixed-scenario signal, not yet a reliable victory-rate improvement; continue
+paired seeds and extend promising campaigns beyond turn 120.
+
+On paired seed **13579** through turn 120, the baseline captured only Aigai and
+no Capital. The candidate captured five cities, including Zulu's Capital
+Ulundi on turn 113; Rome finished with seven cities, including three foreign
+cities, compared with four Roman cities and no foreign cities in the baseline.
+The candidate had higher mean Technologies and Gold, but lower mean cities,
+Civics, and population-2+ cities. Neither run won. On paired seed **24680**,
+the baseline captured Ulundi and Nobamba from Zulu, while the candidate captured
+no cities and declared two wars versus four in the baseline. The candidate had
+lower mean Technologies and Gold, the same mean cities and Civics, and more
+majors with three population-2+ cities. Neither run won. Across all six seed
+pairs, the candidate has **6 original Capital captures and 14 total city
+captures**, versus **5 Capitals and 11 cities** in the baseline. On paired seed
+**97531**, neither version captured a city by turn 120; the candidate had more
+mean Technologies but less Gold, fewer wars, and fewer successful nearby-camp
+responses. The candidate failed to capture a city in two of six seeds, while
+the baseline failed in one of six. All twelve 120-turn games remain winless. The
+aggregate capture lead is small and noisy, with mixed changes to war frequency,
+Gold, research, and camp response; keep the rule provisional and continue
+testing rather than calling it a reliable improvement.
+
+### Extended paired Domination result (2026-12-11)
+
+To determine whether a 120-turn capture lead could turn into an actual win, ran
+seed **112233** on a 32x22 Prince map with only Domination enabled and the same
+four-major roster (Aztec, Mongolia, Zulu, Macedon), once with the 30% capturer
+target and once with the two-capturer baseline. The candidate's Mongolia won on
+turn **178** after capturing Zulu's Capital Ulundi (turn 134), eliminating
+Zulu, taking Aztec's Capital Tenochtitlan (turn 169), then Macedon's Capital
+Pella (turn 178). Mongolia held 15 cities, including 9 foreign-origin cities,
+and fielded 3 Keshigs, 8 Horsemen, and 13 Archers at the final snapshot.
+
+The baseline reached turn **250** without a winner. Its three city ownership
+changes included Zulu taking Aztec's Capital; Mongolia captured only one
+secondary city and held no foreign Capital at the end. The candidate made nine
+captures and took all three rival Capitals. This same-seed comparison is strong
+evidence that the role-based composition change can turn a campaign into a
+Domination victory in this roster. It remains one long paired seed: repeat on
+different maps, roster orders, and opponents before concluding that it improves
+reliable win rate across civilizations. The preceding twelve 120-turn runs
+were winless; those shorter horizons did not reach this campaign outcome.
+
+### Land-force denominator and capital-siege compensation follow-up (2026-12-11)
+
+The 350-turn seed **223344** trace showed the total-force denominator was
+misleading: Aztec fielded 10 Quadriremes and 9 Scouts, which inflated the
+capturer target despite those units being unable to capture an inland Capital
+or cities at all. The chooser also included those units in its ranged/melee
+shares. Updated all three composition ratios to use land combat units only,
+excluding naval units, Scouts, and Support units. The same seed/roster reached
+turn 350 without a winner. Macedon held Zulu's Capital Ulundi and captured
+Mongolia's Capital Karakorum on turn **332**; Aztec held secondary Mongolian
+cities but no Capital. Compared with the total-force candidate at turn 350,
+which had Aztec holding Ulundi and Pella but not Karakorum, this shifts the
+campaign toward a different Capital set rather than completing the victory.
+Mean net Gold was **12.82** versus **3.80**, while nearby barbarian responses
+fell from **35/51** to **24/41**; cities averaged 6 in both runs. This is a
+meaningful role-composition correction with mixed campaign outcomes, not yet a
+win-rate pass.
+
+Replayed seed **112233** with the current land-force composition and
+capital-value peace compensation. Mongolia won Domination on turn **234** after
+taking Zulu's Capital on turn 142, Macedon's on turn 171, and Aztec's on turn
+234. Mongolia fielded **3 Keshigs** and **10 Trebuchets** at the end. This is a
+second successful execution of the same seed under a revised candidate; the
+earlier total-force version won that seed on turn 178. The revised candidate
+therefore preserves a real Domination win but is 56 turns slower on this map.
+The independent rotated seed 223344 remains winless through turn 350, so
+victory reliability across seeds and nations remains unproven.
+
+### Domination readiness minimum: reordered seed follow-up (2026-12-11)
+
+Tested an absolute land-force readiness floor on the independent reordered
+roster Zulu, Macedon, Mongolia, Aztec (seed **445566**, Prince, 32x22,
+Domination-only) through turn **300**. The game had no winner. Mongolia waited
+until turn **196** to declare against Zulu, with 7 cities, estimated land
+strength **279.5**, four city-capturers, and five ranged/siege units against
+Zulu's strength **203.5** and four capturers. This avoids the earlier turn-109
+declaration with only four Mongolian units, but did not ensure the force could
+survive the multi-front game: Aztec declared on Mongolia at turn **246** with
+estimated strength **308.5** against Mongolia's **107.5**, and Mongolia ended
+at 2 cities with no foreign cities. Zulu held 11 cities (4 foreign-origin),
+Macedon 9, and Aztec 7; none had captured the remaining required set of
+Capitals. This is evidence that delaying a weak opening invasion helps the
+declaration threshold, but the new minimum alone fails as a conquest solution
+and may expose Mongolia to losing the defensive race. Keep it provisional and
+investigate force sustainment, threat response, and simultaneous-front
+management before treating it as an improvement.
+
+### Siege-aware Domination force: reordered seed follow-up (2026-12-11)
+
+The next candidate adds siege-unit production priority and requires a siege
+unit at the staging line when one is already trainable. On the same seed and
+roster, Mongolia captured Zulu's secondary city KwaDukuza at turn **232**
+(later lost and recaptured it), then captured Ulundi at **285** and made peace
+with Zulu at **294**, retaining the Capital. It declared against Aztec at
+**297**, took Tenochtitlan at **315**, and held **16 cities**, including **7
+foreign-origin cities**, at turn 350. Aztec was reduced to one city. Mongolia
+had **75 Domination progress**, so Macedon's original Capital remained the
+final required objective; there was still no winner. The turn-196 opening
+force was unchanged and had no siege unit, showing that siege readiness was
+not yet available at that point; later the army fielded **7 Trebuchets**.
+This is a strong single-seed improvement over the prior candidate that lost
+Mongolia's Capital and ended with two cities, but it is not a completed victory
+or a reliable cross-seed result. Continue the same campaign to test switching
+from the depleted Aztec front to the remaining Macedonian Capital.
+
+### Reachable staging-ring ranking: campaign continuation (2026-12-11)
+
+Rally diagnostics at turn **360** showed why Mongolia did not advance on
+Macedon's remaining Capital after eliminating Aztec in the prior candidate:
+the rally target was Macedon, the Capital was **25** hexes from Mongolia's
+Capital, the field-strength ratio was **1.70**, and Mongolia had **9** city
+capturers but **0** within the fixed 12-hex staging radius. The old path search
+tested only the 24 ring tiles closest to the enemy city, which could fill the
+search window with inaccessible approaches. Re-ranked that bounded set using
+both source-to-tile and tile-to-city distance. In the paired seed 445566 run,
+recorded `gather-for-domination-no-reachable-path` decisions fell **41→3** by
+turn 360; Mongolia prepared an additional Macedonian front at turn **254** and
+declared on Aztec at **261**. It took Ulundi and Tenochtitlan, but also lost
+Ulundi temporarily to Macedon and took 3 secondary cities before turn 360.
+At turn 400 there was still no winner: Mongolia had **75 Domination progress**,
+13 cities and 5 foreign-origin cities, while both Macedonian and Aztec wars
+had ended without Pella being captured. The reranking repairs a real path
+selection failure but its current aggressive multi-front behavior has not
+improved the final victory result; do not treat it as accepted until the
+front-selection and force-loss regressions are addressed.
+
+### Keep the unresolved Capital as the active war objective (2026-12-11)
+
+The turn-400 replay showed a second-front delay of 15 turns was not enough: the
+Macedonian front still held Pella when the AI opened the Aztec front, and the
+Macedonian war ended without its Capital. Tightened Domination coordination so
+an active war against a civilization that still owns a required original
+Capital blocks a new offensive front until that Capital is captured or the
+front ends. Replaying seed **445566** through turn **400** captured Ulundi at
+**251**, then Macedon's secondary cities Philippi (**263**), Amphipolis
+(**269**), Olynthus (**279**), Thessalonica (**299**), and Aigai (**322**),
+before taking Pella at **332** and eliminating Macedon by **356**. Mongolia
+ended with **18 cities** and **10 foreign-origin cities**, compared with 13
+and 5 under the unrestricted path-ranking candidate. It still had only **75
+Domination progress** and no winner because Aztec's original Capital remained
+uncaptured; Mongolia had not declared on Aztec by turn 400. This is a strong
+single-seed correction to abandoned capital fronts, not a complete victory.
+The next diagnosis must identify why the post-Macedon Aztec campaign does not
+start despite Mongolia's large army.
+
+### AI work checkpoint before requested pause (2026-12-11)
+
+The requested final rally-diagnostics replay completed at turn **400**. The
+previous sentence's description is refined by that snapshot: Mongolia has
+already selected Aztec as its next rally target and began staging at turn
+**393**. It has **28** land units, **10** city-capturers, **4** capturers within
+12 hexes of Aztec's Capital, and a field-strength ratio of **2.86**. The
+nearest siege unit is still **15** hexes from that Capital, so the current
+trainable-siege readiness check is the remaining observed gate. No victory had
+occurred by turn 400. The AI work is paused here at the user's request; do not
+continue tuning, benchmarking, or claiming a Domination win until the user
+resumes that work. Current uncommitted AI edits are in `src/game/ai.ts` and
+`src/game/peaceDeals.ts`; the benchmark and experiments are recorded in this
+file. The last tested build passed `npm run build` before the capital-front
+400-turn replay.

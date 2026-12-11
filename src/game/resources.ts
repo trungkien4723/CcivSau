@@ -9,7 +9,7 @@ import { hasAmaniCityStatePromotion, hasGovernorPromotion } from './governors';
 import { WONDER_BY_ID } from './data/wonders';
 import { goldenAgeDedicationApplies } from './dedications';
 import { recordUnitFuelCO2 } from './climate';
-import { gameHasExpansion, rulesetIncludes } from './ruleset';
+import { gameHasExpansion, resourceRevealTech, rulesetIncludes } from './ruleset';
 import { DISTRICT_BY_ID } from './data/districts';
 import { BUILDING_BY_ID } from './data/buildings';
 
@@ -139,7 +139,8 @@ export function strategicResourceIncome(state: GameState, civ: Civ): Map<string,
     const foreignInvestorTile = !!tileOwner?.isCityState && hasAmaniCityStatePromotion(state, civ.id, tileOwner.id, 'foreignInvestor');
     if ((tile.owner !== civ.id && !suzerainTile && !foreignInvestorTile) || !tile.resource || tile.improvementPillaged) continue;
     const resource = RESOURCE_BY_ID[tile.resource];
-    if (resource?.kind !== 'strategic' || !resource.revealTech || !civ.techs.includes(resource.revealTech)) continue;
+    const revealTech = resource && resourceRevealTech(state, resource);
+    if (resource?.kind !== 'strategic' || !revealTech || !civ.techs.includes(revealTech)) continue;
     const isCityCenter = state.cities.some((city) => city.q === tile.q && city.r === tile.r);
     const automaticallyExtracted = isCityCenter || !!tile.wonder || !!tile.district?.complete;
     if (resource.improvement && tile.improvement !== resourceImprovementForTile(resource, tile) && !automaticallyExtracted) continue;
@@ -168,7 +169,7 @@ export function strategicResourceIncome(state: GameState, civ: Civ): Map<string,
     if (city.owner !== civ.id || !city.buildings.includes('grandBazaar') || cityBuildingIsPillaged(city, 'grandBazaar')) continue;
     const types = new Set(state.tiles.filter((tile) => tile.cityId === city.id && tile.owner === civ.id && tile.resource &&
       tile.improvement && !tile.improvementPillaged && RESOURCE_BY_ID[tile.resource]?.kind === 'strategic' &&
-      (!RESOURCE_BY_ID[tile.resource]?.revealTech || civ.techs.includes(RESOURCE_BY_ID[tile.resource]!.revealTech!)) &&
+      (!resourceRevealTech(state, RESOURCE_BY_ID[tile.resource]!) || civ.techs.includes(resourceRevealTech(state, RESOURCE_BY_ID[tile.resource]!)!)) &&
       tile.improvement === resourceImprovementForTile(RESOURCE_BY_ID[tile.resource]!, tile)).map((tile) => tile.resource!));
     for (const resourceId of types) income.set(resourceId, (income.get(resourceId) ?? 0) + 1);
   }
@@ -187,7 +188,8 @@ export function strategicResourceIncome(state: GameState, civ: Civ): Map<string,
   const hattusa = state.civs.find((cityState) => cityState.isCityState && cityState.civ === 'hattusa');
   if (hattusa && hasSuzerainBonus(state, civ.id, hattusa.id)) {
     for (const resource of Object.values(RESOURCE_BY_ID)) {
-      if (resource.kind !== 'strategic' || !resource.revealTech || !civ.techs.includes(resource.revealTech)) continue;
+      const revealTech = resourceRevealTech(state, resource);
+      if (resource.kind !== 'strategic' || !revealTech || !civ.techs.includes(revealTech)) continue;
       if (!income.has(resource.id)) income.set(resource.id, 2);
     }
   }
@@ -202,7 +204,8 @@ export function strategicResourceIncome(state: GameState, civ: Civ): Map<string,
       (hasResearchLab ? civ.flags.nobelResearchLabResourceAccumulation ?? 0 : 0);
     if (bonus <= 0) continue;
     for (const resource of Object.values(RESOURCE_BY_ID)) {
-      if (resource.kind !== 'strategic' || !resource.revealTech || !civ.techs.includes(resource.revealTech)) continue;
+      const revealTech = resourceRevealTech(state, resource);
+      if (resource.kind !== 'strategic' || !revealTech || !civ.techs.includes(revealTech)) continue;
       income.set(resource.id, (income.get(resource.id) ?? 0) + bonus);
     }
   }
@@ -217,7 +220,8 @@ export function processStrategicResourceIncome(state: GameState, civ: Civ): void
 /** Base/R&F strategic access is the number of improved, revealed copies. */
 export function strategicResourceAccessCount(state: GameState, civ: Civ, resourceId: string): number {
   const resource = RESOURCE_BY_ID[resourceId];
-  if (resource?.kind !== 'strategic' || resource.revealTech && !civ.techs.includes(resource.revealTech)) return 0;
+  const revealTech = resource && resourceRevealTech(state, resource);
+  if (resource?.kind !== 'strategic' || revealTech && !civ.techs.includes(revealTech)) return 0;
   const ownedCopies = state.tiles.filter((tile) => {
     const owner = tile.owner === undefined ? undefined : state.civs.find((candidate) => candidate.id === tile.owner);
     const cityStateAccess = !!owner?.isCityState && getSuzerain(state, owner.id) === civ.id;

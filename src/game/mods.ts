@@ -12,7 +12,7 @@ import { getCiv, getTile, hasTech } from './map';
 import { effectiveEnvoyCount } from './governors';
 import { allianceAgreement } from './alliances';
 import { founderBeliefReligions } from './beliefAccess';
-import { gameHasExpansion } from './ruleset';
+import { gameHasExpansion, resourceRevealTech } from './ruleset';
 import { addUserModModifiers } from './userMods';
 
 type NumericModKey = { [Key in keyof Mods]-?: Mods[Key] extends number | undefined ? Key : never }[keyof Mods];
@@ -87,7 +87,7 @@ export function aztecLuxuryAttackBonus(state: GameState, civ: Civ): number {
     .filter((tile) => {
       const resource = RESOURCE_BY_ID[tile.resource!];
       return resource?.kind === 'luxury' &&
-        (!resource.revealTech || hasTech(civ, resource.revealTech)) &&
+        (!resourceRevealTech(state, resource) || hasTech(civ, resourceRevealTech(state, resource)!)) &&
         tile.improvement === resourceImprovementForTile(resource, tile) &&
         !tile.improvementPillaged;
     })

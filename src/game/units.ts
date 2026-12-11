@@ -37,7 +37,7 @@ import { gainDiplomaticFavor } from './swedenCompetitions';
 import { formationMaintenanceMultiplier } from './formations';
 import { receivesFounderBelief } from './beliefAccess';
 import { greatPersonAuraMovement } from './greatGeneral';
-import { gameHasExpansion, improvementRequiredCivic, improvementRequiredTech, rulesetIncludes } from './ruleset';
+import { gameHasExpansion, improvementRequiredCivic, improvementRequiredTech, resourceRevealTech, rulesetIncludes } from './ruleset';
 import { recordRailroadCO2 } from './climate';
 import { claimCreeTraderTile } from './cree';
 import { archaeologicalMuseumCapacity, refreshGreatWorkCounts } from './greatWorks';
@@ -600,7 +600,11 @@ export function collectGoodyHut(state: GameState, unit: Unit, tile: Tile): void 
       [25, () => { unit.hp = 100; return 'A tribal village heals your unit.'; }],
       [20, () => {
         const order = ['uranium', 'aluminum', 'oil', 'coal', 'niter', 'iron', 'horses'];
-        const resource = order.find((id) => RESOURCE_BY_ID[id]?.revealTech && hasTech(civ, RESOURCE_BY_ID[id].revealTech!));
+        const resource = order.find((id) => {
+          const definition = RESOURCE_BY_ID[id];
+          const revealTech = definition && resourceRevealTech(state, definition);
+          return !!revealTech && hasTech(civ, revealTech);
+        });
         if (!resource) return grantGold(40);
         const supplied = addStrategicResource(state, civ, resource, 20);
         return `A tribal village supplies ${supplied} ${RESOURCE_BY_ID[resource].name}.`;
@@ -969,7 +973,8 @@ export function improvementValidForTile(state: GameState, civ: Civ, tile: Tile, 
       !tileNeighbors(state, tile).some((neighbor) => {
         if (!neighbor.resource || !isWater(neighbor)) return false;
         const resource = RESOURCE_BY_ID[neighbor.resource];
-        return !!resource && (!resource.revealTech || hasTech(civ, resource.revealTech));
+        const revealTech = resource && resourceRevealTech(state, resource);
+        return !!resource && (!revealTech || hasTech(civ, revealTech));
       }))) return false;
   if (imp.id === 'polder' && (!['coast', 'lake'].includes(tile.terrain) ||
       tileNeighbors(state, tile).filter((neighbor) => !isWater(neighbor) && !isImpassable(neighbor)).length < 3)) return false;

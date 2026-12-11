@@ -314,7 +314,18 @@ export function tradeRouteOptions(state: GameState, civ: Civ, fromCity: City): T
   return candidates.flatMap((city) => {
     const path = paths.get(city.id);
     return path ? [{ city, path }] : [];
-  });
+  }).map((option, index) => {
+    const preview = routeYields(state, civ, fromCity, option.city,
+      option.path.map(({ q, r }) => ({ q, r })));
+    const y = preview.yields;
+    // Put routes with the strongest combined per-turn yield first, with
+    // science/culture/faith slightly ahead of raw food. Keep original order as
+    // a stable tie-break so equally useful destinations do not jump around.
+    const value = y.gold + y.production * 1.1 + y.food * 0.8 + y.science * 1.4 +
+      y.culture * 1.3 + y.faith * 1.2;
+    return { ...option, value, index };
+  }).sort((a, b) => b.value - a.value || a.index - b.index)
+    .map(({ city, path }) => ({ city, path }));
 }
 
 export function tradeRouteTargets(state: GameState, civ: Civ, fromCity: City): City[] {

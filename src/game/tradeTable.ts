@@ -1,6 +1,6 @@
 import type { Civ, GameState } from './types';
 import { RESOURCE_BY_ID } from './data/terrain';
-import { gameHasExpansion } from './ruleset';
+import { gameHasExpansion, resourceRevealTech } from './ruleset';
 import { createLuxuryResourceDeal, luxuryTradeOptions } from './luxuryDeals';
 import { addStrategicResource, strategicResourceAccessCount, strategicResourceStockpileCap } from './resources';
 import { getCiv } from './map';
@@ -24,7 +24,8 @@ export function tradeableResourceOptions(state: GameState, civId: number): Trade
   }));
   const gatheringStorm = gameHasExpansion(state, 'gatheringStorm');
   for (const resource of Object.values(RESOURCE_BY_ID)) {
-    if (resource.kind !== 'strategic' || resource.revealTech && !civ.techs.includes(resource.revealTech)) continue;
+    const revealTech = resourceRevealTech(state, resource);
+    if (resource.kind !== 'strategic' || revealTech && !civ.techs.includes(revealTech)) continue;
     const available = gatheringStorm
       ? Math.max(0, Math.floor(civ.strategicStockpile[resource.id] ?? 0))
       : strategicResourceAccessCount(state, civ, resource.id);

@@ -551,8 +551,8 @@ function blocksRangedSight(tile: NonNullable<ReturnType<typeof getTile>>): boole
   return tile.terrain === 'mountain' || !!tile.naturalWonder || tile.hills || tile.feature === 'forest' || tile.feature === 'rainforest';
 }
 
-/** Ranged fire cannot pass through blocking hexes; hills let the shooter see over single blockers. */
-function hasRangedLineOfSight(state: GameState, from: NonNullable<ReturnType<typeof getTile>>, to: NonNullable<ReturnType<typeof getTile>>, sentry = false, shooterOwner?: number): boolean {
+/** Ranged fire can pass one ordinary blocker from elevated ground, but not a mountain or a hill covered by woods. */
+function hasRangedLineOfSight(state: GameState, from: NonNullable<ReturnType<typeof getTile>>, to: NonNullable<ReturnType<typeof getTile>>, shooterOwner?: number): boolean {
   const distance = tileDistance(from, to);
   if (distance <= 1) return true;
   const shooterHasVantage = !!from.hills || shooterOwner !== undefined && (
@@ -560,12 +560,16 @@ function hasRangedLineOfSight(state: GameState, from: NonNullable<ReturnType<typ
     from.owner === shooterOwner && isDefensibleDistrict(from)
   );
   const lineIsClear = (line: Array<{ q: number; r: number }>) => {
+    let blockers = 0;
     for (const point of line.slice(1, -1)) {
       const tile = getTile(state, point.q, point.r);
       if (!tile) continue;
       const woods = tile.feature === 'forest' || tile.feature === 'rainforest';
-      const blocks = blocksRangedSight(tile) && !(sentry && woods && !tile.hills);
-      if (blocks && (tile.terrain === 'mountain' || !shooterHasVantage || (tile.hills && woods))) return false;
+      if (!blocksRangedSight(tile)) continue;
+      if (tile.terrain === 'mountain' || !!tile.naturalWonder || (tile.hills && woods)) return false;
+      // Civ VI grants elevated shooters a view over one hill/wooded hex.
+      blockers++;
+      if (!shooterHasVantage || blockers > 1) return false;
     }
     return true;
   };
@@ -575,7 +579,7 @@ function hasRangedLineOfSight(state: GameState, from: NonNullable<ReturnType<typ
 /** GS ranged attacks with total Range 3+ can lob over terrain blockers. */
 function rangedAttackHasLine(state: GameState, attacker: Unit, from: NonNullable<ReturnType<typeof getTile>>, to: NonNullable<ReturnType<typeof getTile>>, mode?: UnitAttackMode): boolean {
   return attackRange(state, attacker, mode) >= 3 ||
-    hasRangedLineOfSight(state, from, to, attacker.promotions.includes('sentry'), attacker.owner);
+    hasRangedLineOfSight(state, from, to, attacker.owner);
 }
 
 function isCombatUnit(unit: Unit): boolean {
@@ -1048,7 +1052,7 @@ export function cityBombardTargets(state: GameState, city: City): Unit[] {
     if (!unitVisibleToCiv(state, unit, city.owner)) return false;
     if (isShelteredByCityOrEncampment(state, unit)) return false;
     const target = getTile(state, unit.q, unit.r);
-    if (!target || tileDistance(from, target) > 2 || !hasRangedLineOfSight(state, from, target)) return false;
+    if (!target || tileDistance(from, target) > 2 || !hasRangedLineOfSight(state, from, target, city.owner)) return false;
     if (city.owner < 0 || unit.owner < 0) return city.owner !== unit.owner;
     return !!getCiv(state, city.owner)?.diplomacy[unit.owner]?.war;
   });
@@ -1084,7 +1088,7 @@ function defensiveDistrictBombardTargets(state: GameState, city: City, type: 'en
     if (unit.owner === city.owner || unit.hp <= 0 || !unitVisibleToCiv(state, unit, city.owner)) return false;
     if (isShelteredByCityOrEncampment(state, unit)) return false;
     const target = getTile(state, unit.q, unit.r);
-    if (!target || tileDistance(from, target) > 2 || !hasRangedLineOfSight(state, from, target)) return false;
+    if (!target || tileDistance(from, target) > 2 || !hasRangedLineOfSight(state, from, target, city.owner)) return false;
     if (city.owner < 0 || unit.owner < 0) return city.owner !== unit.owner;
     return !!getCiv(state, city.owner)?.diplomacy[unit.owner]?.war;
   });

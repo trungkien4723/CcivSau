@@ -23,7 +23,7 @@ import { allianceAgreement, hasActiveAlliance, highestAllianceLevel } from './al
 import { goldenAgeDedicationApplies } from './dedications';
 import { formationCombatBonus, formationMaintenanceMultiplier } from './formations';
 import { cityHasGarrisonedMilitaryUnit } from './cityRules';
-import { gameHasExpansion } from './ruleset';
+import { gameHasExpansion, resourceRevealTech } from './ruleset';
 import { freeLuxuryResourceCopies, incomingLuxuryResourceIds } from './luxuryDeals';
 
 const ERA_ORDER = ['ancient', 'classical', 'medieval', 'renaissance', 'industrial', 'modern', 'atomic', 'information', 'future'] as const;
@@ -137,7 +137,7 @@ export function tileYields(state: GameState, tile: Tile, civ?: Civ): Yields {
       !cityBuildingIsPillaged(city, 'palgum') && tile.freshWater) y.food += 1;
   const staveChurchResource = tile.resource ? RESOURCE_BY_ID[tile.resource] : undefined;
   const visibleCoastalResource = !!civ && tile.terrain === 'coast' && staveChurchResource &&
-    (!staveChurchResource.revealTech || hasTech(civ, staveChurchResource.revealTech));
+    (!resourceRevealTech(state, staveChurchResource) || hasTech(civ, resourceRevealTech(state, staveChurchResource)!));
   const visibleShipwreck = !!civ && gameHasExpansion(state, 'riseAndFall') &&
     hasCivic(civ, 'culturalHeritage') && tile.antiquitySite?.kind === 'shipwreck';
   if (civ?.civ === 'norway' && city?.owner === civ.id &&
@@ -263,7 +263,8 @@ export function tileYields(state: GameState, tile: Tile, civ?: Civ): Yields {
   if (tile.resource) {
     const res = RESOURCE_BY_ID[tile.resource];
     if (res) {
-      const visible = !res.revealTech || !civ || hasTech(civ, res.revealTech);
+      const revealTech = resourceRevealTech(state, res);
+      const visible = !revealTech || !civ || hasTech(civ, revealTech);
       if (visible) {
         addYields(y, res.yields);
       }
@@ -788,7 +789,7 @@ export function districtAdjacencyYields(state: GameState, city: City, tile: Tile
     if (n.improvement === 'lumberMill' && !n.improvementPillaged) lumberMills++;
     const adjacentResource = n.resource ? RESOURCE_BY_ID[n.resource] : undefined;
     const resourceRevealed = !!adjacentResource &&
-      (!adjacentResource.revealTech || !!adjacencyOwner && hasTech(adjacencyOwner, adjacentResource.revealTech));
+      (!resourceRevealTech(state, adjacentResource) || !!adjacencyOwner && hasTech(adjacencyOwner, resourceRevealTech(state, adjacentResource)!));
     if (resourceRevealed && adjacentResource?.kind === 'strategic') strategicResources++;
     if (resourceRevealed && isWater(n)) seaResources++;
     if (resourceRevealed) adjacentResources++;
@@ -1395,7 +1396,8 @@ function luxuryAmenitiesForCity(state: GameState, civ: Civ, target: City): numbe
     const improvedResource = !!tile.improvement && tile.improvement === resourceImprovement && !tile.improvementPillaged;
     if (!cityCenter && !improvedResource) continue;
     const countsAsLuxury = resource?.kind === 'luxury' || (bonusResourcesAsLuxuries && resource?.kind === 'bonus');
-    if (countsAsLuxury && (cityCenter || !resource.revealTech || hasTech(civ, resource.revealTech))) {
+    const revealTech = resourceRevealTech(state, resource);
+    if (countsAsLuxury && (cityCenter || !revealTech || hasTech(civ, revealTech))) {
       // Montezuma's extra two cities apply to Luxuries in Aztec territory,
       // not to resources shared by a suzerained City-State.
       const cityCount = civ.civ === 'aztec' && ownedTile && resource?.kind === 'luxury' ? 6 : 4;
@@ -1407,7 +1409,8 @@ function luxuryAmenitiesForCity(state: GameState, civ: Civ, target: City): numbe
     for (const tile of state.tiles) {
       if (tile.owner !== cityState.id || !tile.resource) continue;
       const resource = RESOURCE_BY_ID[tile.resource];
-      if (resource?.kind !== 'luxury' || resource.revealTech && !hasTech(civ, resource.revealTech)) continue;
+      const revealTech = resource && resourceRevealTech(state, resource);
+      if (resource?.kind !== 'luxury' || revealTech && !hasTech(civ, revealTech)) continue;
       const cityCenter = state.cities.some((city) => city.owner === cityState.id && city.q === tile.q && city.r === tile.r);
       const resourceImprovement = resourceImprovementForTile(resource, tile);
       const improved = tile.improvement === resourceImprovement && !tile.improvementPillaged;

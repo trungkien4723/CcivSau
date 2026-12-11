@@ -791,6 +791,8 @@ export interface ResourceDef {
   alternateImprovements?: string[];
   tech?: string;
   revealTech?: string;
+  /** Strategic-resource reveal technology can differ between rulesets; null means visible from game start. */
+  revealTechByRuleset?: Partial<Record<RulesetId, string | null>>;
   extractionRate?: number;
   harvestTech?: string;
   amenities?: number;
@@ -801,7 +803,12 @@ export interface ResourceDef {
   /** This Great Merchant Luxury counts as an improved type for Montezuma's attack bonus. */
   montezumaAttackBonus?: boolean;
   icon: string;
+  /** Land spawn weight. This is a relative map-generation weight, not a tile count. */
   frequency?: number;
+  /** Optional Gathering Storm / expansion-specific land spawn weights. */
+  frequencyByRuleset?: Partial<Record<RulesetId, number>>;
+  /** Relative spawn weight on coastal/lake water tiles. */
+  seaFrequency?: number;
   desc?: string;
 }
 

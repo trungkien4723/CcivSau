@@ -1,4 +1,4 @@
-import type { ContentPackId, GameState, ImprovementDef, RulesetId, UnitDef } from './types';
+import type { ContentPackId, GameState, ImprovementDef, ResourceDef, RulesetId, UnitDef } from './types';
 
 export type ExpansionId = 'riseAndFall' | 'gatheringStorm';
 export const ALL_CONTENT_PACKS: ContentPackId[] = [
@@ -53,4 +53,11 @@ export function unitRequiredTech(state: Pick<GameState, 'ruleset'>, unit: UnitDe
 /** Resolves a unit's unlock civic for the active ruleset. */
 export function unitRequiredCivic(state: Pick<GameState, 'ruleset'>, unit: UnitDef): string | undefined {
   return unit.civicByRuleset?.[state.ruleset ?? 'gatheringStorm'] ?? unit.civic;
+}
+
+/** Resolves when a resource becomes visible in the selected ruleset. */
+export function resourceRevealTech(state: Pick<GameState, 'ruleset'>, resource: ResourceDef): string | undefined {
+  const ruleset = state.ruleset ?? 'gatheringStorm';
+  const configured = resource.revealTechByRuleset?.[ruleset];
+  return configured === null ? undefined : configured ?? resource.revealTech;
 }

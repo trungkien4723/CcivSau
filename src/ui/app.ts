@@ -15,11 +15,11 @@ import {
   activateGreatPersonAction, activateGreatWorkAction, airPillageAction, alertAction, attackCityAction, attackDefensibleDistrictAction, attackUnitAction, buildImprovementAction, buildMilitaryRoadAction, canLiberateCityAction, canRazeCityAction, condemnHereticAction, convertAdjacentBarbariansAction, disbandAction, endTurnAction, formMilitaryFormationAction, formMovementEscortAction, releaseMovementEscortAction, liberateCityAction, razeCityAction, retireGreatGeneralAction, retireGreatGeneralForPromotionAction, retireGreatGeneralForCombatStrengthAction, retireGreatAdmiralAction, retireGreatAdmiralForPromotionAction, retireGreatAdmiralToCityStateAction, evangelizeBeliefAction, foundReligionWithProphetAction, harvestFeatureAction, harvestResourceAction, healReligiousUnitsAction, launchInquisitionAction, plantWoodsAction, pillageImprovementAction, removeHeresyAction, repairImprovementAction, royalSocietyAction, rockBandConcertAction, rushDistrictAction, rushEngineeringDistrictAction, rushWonderAction, theologicalCombatAction, upgradeUnitAction, excavateAntiquitySiteAction,
   establishTradeRouteAction, fortifyAction, sleepAction, wakeAction, foundCityAction, moveUnitAction, paradropUnitAction, promoteAction, rebaseAircraftAction, patrolAircraftAction,
   cityBombardAction, encampmentBombardAction, oppidumBombardAction, declareWarAction, purchaseCityTileAction,
-  setCityProductionAction, buyFaithDistrictAction, buyGoldDistrictAction, setCivicAction, setResearchAction, spreadReligionAction, designateNationalParkAction,
+  setCityProductionAction, buyFaithDistrictAction, buyGoldDistrictAction, setCivicAction, setResearchAction, spreadReligionAction, designateNationalParkAction, unlockPolicyReconfigurationAction, greetAction,
   unitActionView, selectDedicationsAction,
 } from '../game/actions';
 import { dedicationsAvailableInEra, requiredDedicationCount } from '../game/dedications';
-import { gameHasExpansion, improvementRequiredCivic, improvementRequiredTech } from '../game/ruleset';
+import { gameHasExpansion, improvementRequiredCivic, improvementRequiredTech, resourceRevealTech } from '../game/ruleset';
 import { canActivateGreatPersonUnit, greatAdmiralCityStateTakeoverTargets, greatAdmiralPromotionTargets } from '../game/greatPeople';
 import { GREAT_PERSON_BY_ID } from '../game/data/greatPeople';
 import { aircraftAtBase, aircraftBaseCapacity } from '../game/aircraft';
@@ -153,6 +153,11 @@ export class GameApp {
   private spectatorTimer: number | null = null;
   private hotSeatHandoffActive = false;
   private lastNotificationId = 0;
+  private lastAutoGovernmentPrompt = '';
+  private lastEnvoyPromptedCount = -1;
+  private lastObservedTurn = 0;
+  private lastFocusedDefensiveNotificationId = 0;
+  private focusedCityIndex = -1;
   private unread = 0;
   private pointers = new Map<number, { x: number; y: number }>();
   private pointerStart: { x: number; y: number; camX: number; camY: number } | null = null;
@@ -162,6 +167,7 @@ export class GameApp {
 
   constructor(state: GameState) {
     this.state = state;
+    this.lastObservedTurn = state.turn;
     this.root = document.getElementById('app') ?? document.body;
   }
 
@@ -232,6 +238,10 @@ export class GameApp {
   replaceState(state: GameState): void {
     this.tilePurchase = null;
     this.state = state;
+    this.lastObservedTurn = state.turn;
+    this.lastAutoGovernmentPrompt = '';
+    this.lastEnvoyPromptedCount = -1;
+    this.lastFocusedDefensiveNotificationId = 0;
     this.pendingAttack = null;
     this.selectedUnitId = null;
     this.selectedCityId = null;
@@ -282,6 +292,16 @@ export class GameApp {
     }
     this.renderer.centerOn(q, r);
     this.renderer.invalidate();
+  }
+
+  private focusNextCity(): void {
+    const cities = this.state.cities.filter((city) => city.owner === this.human.id)
+      .sort((a, b) => Number(b.isCapital) - Number(a.isCapital) || a.id - b.id);
+    if (!cities.length) return;
+    this.focusedCityIndex = (this.focusedCityIndex + 1) % cities.length;
+    const city = cities[this.focusedCityIndex];
+    this.selectCity(city.id);
+    this.focus(city.q, city.r, true);
   }
 
   private bindResize(): void {
@@ -811,6 +831,12 @@ export class GameApp {
       }
 
       // Otherwise offer a choice on the clicked tile: move (or queue a march) or pick a unit.
+      if (selected.type === 'trader') {
+        this.selectedTileKey = tileKey(tile.q, tile.r);
+        this.updateOverlays();
+        this.refresh();
+        return;
+      }
       this.tileChoice = null;
       this.pendingMove = { unitId: selected.id, q: tile.q, r: tile.r };
       this.selectedTileKey = tileKey(tile.q, tile.r);
@@ -1151,8 +1177,45 @@ export class GameApp {
     this.renderTilePanel();
     this.renderTileActions();
     this.renderPlacementBanner();
+    this.handleTurnStartFocus();
+    this.handleEarnedChoices();
     if (this.state.winner || this.state.defeated) this.showVictory();
     this.scheduleSpectatorTurn();
+  }
+
+  private handleTurnStartFocus(): void {
+    if (this.state.turn === this.lastObservedTurn) return;
+    const previousTurn = this.lastObservedTurn;
+    this.lastObservedTurn = this.state.turn;
+    const newest = this.state.notifications
+      .filter((notification) => notification.civ === this.human.id && notification.q !== undefined && notification.r !== undefined &&
+        notification.turn >= previousTurn &&
+        notification.id > this.lastFocusedDefensiveNotificationId &&
+        (/attacked your /i.test(notification.text) || /was bombarded by /i.test(notification.text)))
+      .sort((a, b) => b.id - a.id)[0];
+    if (!newest || newest.q === undefined || newest.r === undefined) return;
+    this.lastFocusedDefensiveNotificationId = newest.id;
+    this.focus(newest.q, newest.r, true);
+  }
+
+  private handleEarnedChoices(): void {
+    if (this.state.spectator || document.querySelector('.modal-backdrop')) return;
+    const civ = this.human;
+    if (civ.freePolicyChangeAvailable) {
+      const key = `${this.state.turn}:${civ.policyChangeCostAnchorTurn ?? 0}:${civ.civics.length}`;
+      if (key !== this.lastAutoGovernmentPrompt) {
+        const unlocked = unlockPolicyReconfigurationAction(this.state);
+        if (!unlocked.ok) return;
+        this.lastAutoGovernmentPrompt = key;
+        openGovernmentPanel(this);
+      }
+      return;
+    }
+    if (this.lastEnvoyPromptedCount > civ.envoys) this.lastEnvoyPromptedCount = civ.envoys;
+    if (civ.envoys > 0 && civ.envoys > this.lastEnvoyPromptedCount) {
+      this.lastEnvoyPromptedCount = civ.envoys;
+      openDiplomacyPanel(this);
+    }
   }
 
   private renderTopbar(): void {
@@ -1237,6 +1300,8 @@ export class GameApp {
     };
 
     const right = el('div', { className: 'topbar-right' },
+      el('button', { className: 'icon-btn', title: 'Focus next city', attrs: { 'aria-label': 'Focus next city' },
+        onclick: () => this.focusNextCity() }, icon('🏙️')),
       el('button', {
         className: 'icon-btn notif-btn',
         title: 'Notifications',
@@ -1885,12 +1950,11 @@ export class GameApp {
         const candidateDef = UNIT_BY_ID[candidate.type];
         return candidate.owner === unit.owner && candidate.id !== unit.id && candidate.q === unit.q && candidate.r === unit.r &&
           !!candidateDef && !!(candidateDef.strength || candidateDef.rangedStrength || candidateDef.bombardStrength) &&
-          candidateDef.domain !== 'air' && !movementEscortBlocker(this.state, candidate, unit);
+          candidateDef.domain !== 'air';
       });
       const passenger = isCombatUnit
         ? this.state.units.find((candidate) => candidate.owner === unit.owner && candidate.id !== unit.id &&
-          candidate.q === unit.q && candidate.r === unit.r && (unitIsCivilian(candidate) || UNIT_BY_ID[candidate.type]?.class === 'support') &&
-          !movementEscortBlocker(this.state, unit, candidate))
+          candidate.q === unit.q && candidate.r === unit.r && (unitIsCivilian(candidate) || UNIT_BY_ID[candidate.type]?.class === 'support'))
         : escort ? unit : undefined;
       if (escort && passenger) {
         const escortBlocker = movementEscortBlocker(this.state, escort, passenger);
@@ -3054,7 +3118,8 @@ export class GameApp {
       ? this.state.units.find((unit) => unit.id === this.pendingMove?.unitId)
       : undefined;
     const res = tile.resource ? RESOURCE_BY_ID[tile.resource] : undefined;
-    const visibleRes = res && (!res.revealTech || hasTech(human, res.revealTech)) ? res : undefined;
+    const revealTech = res && resourceRevealTech(this.state, res);
+    const visibleRes = res && (!revealTech || hasTech(human, revealTech)) ? res : undefined;
     const droughtFoodProtected = !!city && this.state.tiles.some((candidate) => candidate.cityId === city.id && (
       candidate.improvement === 'stepwell' ||
       candidate.district?.complete && !candidate.district.pillaged &&
@@ -3310,6 +3375,12 @@ export class GameApp {
     for (const n of fresh) if (n.meetCiv !== undefined) candidates.add(n.meetCiv);
     for (const other of this.state.civs) {
       if (other.id === civ.id || !civ.diplomacy[other.id]?.met) continue;
+      // Saves made before the first-contact Continue button completed the
+      // formal greeting may already have this UI-seen flag. Finish that
+      // greeting once on load so diplomacy and trade offers can proceed.
+      if (!other.isCityState && civ.flags[`greeted:${other.id}`] && !civ.diplomacy[other.id]?.greeted) {
+        greetAction(this.state, other.id);
+      }
       if (civ.flags[`greeted:${other.id}`]) continue;
       candidates.add(other.id);
     }
@@ -3332,7 +3403,10 @@ export class GameApp {
       el('div', { className: 'small muted', text: `${civLeader(other)} · ${relationshipSummaryText(this.state, civ, other)} · attitude ${Math.round(d?.attitude ?? 0)}` }),
     );
     const actions = el('div', { className: 'meet-actions' });
-    const close = () => { m.close(); this.refresh(); };
+    const close = () => {
+      if (!other.isCityState && !d?.greeted) greetAction(this.state, other.id);
+      m.close(); this.refresh();
+    };
     actions.append(button('Continue', 'btn btn-ghost', close));
     m.body.append(actions);
     this.refresh();

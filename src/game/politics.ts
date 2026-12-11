@@ -33,7 +33,12 @@ export function policyReconfigurationCost(state: GameState, civ: Civ): number {
 
 /** Charge once to open this turn's complete Government/policy editor. */
 export function unlockPolicyReconfiguration(state: GameState, civ: Civ, waiveGold = false): { ok: boolean; reason?: string } {
-  if (civ.policyReconfigurationTurn === state.turn) return { ok: true };
+  if (civ.policyReconfigurationTurn === state.turn) {
+    // This turn's complete editor is already open, so a newly earned free
+    // change has been covered by that same unlock and should not linger.
+    civ.freePolicyChangeAvailable = false;
+    return { ok: true };
+  }
   if ((civ.anarchyTurnsRemaining ?? 0) > 0) return { ok: false, reason: 'Cannot change Government or policies during Anarchy.' };
   if (civ.freePolicyChangeAvailable) {
     civ.freePolicyChangeAvailable = false;

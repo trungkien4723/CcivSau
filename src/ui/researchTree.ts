@@ -13,7 +13,7 @@ import {
   availableCivics, availableTechs, civicCost, CIVIC_ENVOY_REWARDS, selectableCivics, selectableTechs,
   STANDARD_FUTURE_TECH_PREREQUISITES, civicRoute, techCost, techRoute,
 } from '../game/research';
-import { contentPackIncludes, gameHasExpansion, improvementRequiredCivic, improvementRequiredTech, rulesetIncludes } from '../game/ruleset';
+import { contentPackIncludes, gameHasExpansion, improvementRequiredCivic, improvementRequiredTech, resourceRevealTech, rulesetIncludes } from '../game/ruleset';
 import { setCivicAction, setResearchAction } from '../game/actions';
 import { civYields } from '../game/yields';
 import { allianceAgreement } from '../game/alliances';
@@ -118,7 +118,7 @@ function unlockList(state: GameState, civ: Civ, track: Track, id: string): HTMLE
     (track === 'tech' ? improvementRequiredTech(state, entry) : improvementRequiredCivic(state, entry)) === id));
   add('Projects', content(PROJECTS));
   if (track === 'tech') {
-    add('Reveals resources', content(RESOURCES, (entry) => entry.revealTech === id));
+    add('Reveals resources', content(RESOURCES, (entry) => resourceRevealTech(state, entry) === id));
     add('Allows harvesting', content(RESOURCES, (entry) => entry.harvestTech === id));
   } else {
     add('Governments', GOVERNMENTS.filter((entry) => entry.civic === id && rulesetIncludes(state, entry.requiresRuleset)).map((entry) => entry.name));
